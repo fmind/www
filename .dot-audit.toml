@@ -1,2 +1,0 @@
-[waivers]
-"mise-size:mise.toml" = "Multi-stack site spanning Python, Tailwind, Playwright, Lighthouse, Docker, OpenTofu, and Cloud Run"

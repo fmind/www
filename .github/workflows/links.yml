@@ -26,7 +26,7 @@ jobs:
         with:
           persist-credentials: false # the checker only reads the tree
       - name: Set up link checker
-        uses: $/.github/actions/setup-mise
+        uses: fmind/.github/actions/setup-mise@14333076f41b81cbd784d076f68983ed24c1f884 # v1.1.0
         with:
           tools: lychee
       - name: Check external content links

@@ -5,24 +5,19 @@ license: MIT
 metadata:
   kind: task
   author: Médéric HURIER (Fmind)
-  source: github.com/fmind/www
+  source: github.com/fmind/www/tree/main/.agents/skills/release
   created: "2026-08-02"
-  updated: "2026-11-22"
+  updated: "2026-11-29"
 ---
 
 # Release
 
-Run only with explicit owner release authorization; deploy-only requests follow [README deployment](../../../README.md#deployment) without tagging.
+Repo-specific checklist for **explicitly authorized** `www.fmind.dev` releases; deploy-only runs follow [README deployment](../../../README.md#deployment) without tagging, and generic versioning lives in global `git-delivery` (`release`).
 
-1. **Inspect state**: verify `main`, upstream, working tree, accounts, and tags; never move an existing release tag.
-1. **Reconcile infra**: apply any `infra/` changes via [infra](../infra/SKILL.md) first.
-1. **Run local gates**: pass `mise run all` and `mise run check:links` without suppressing warnings, plus relevant browser/Lighthouse checks.
-1. **Commit and derive version**: commit reviewed code with Conventional Commits; use the owner's version or `mise exec -- git-cliff --config ~/.config/git-cliff/cliff.toml --unreleased --bumped-version`.
-1. **Update release metadata**: bump `pyproject.toml` + `uv.lock` (`uv version <version>`) and `server.json`; prepend `CHANGELOG.md` once via `mise exec -- git-cliff --config ~/.config/git-cliff/cliff.toml --unreleased --tag v<version> --prepend CHANGELOG.md` (UTC date; replace only the new section on retry, and never regenerate the whole file with `-o CHANGELOG.md`, which restores redacted historical subjects).
-1. **Push and watch CI**: pass `mise run all`, commit `chore(release): vX.Y.Z`, push `main`, and watch `gh run list --workflow deploy.yml --commit <sha>` + `gh run watch <run-id> --exit-status` (rerun `--failed` only after transient GitHub 5xx download errors; watch the newest commit if superseded).
-1. **Review logs**: CI runs image smoke and `test:deployed`; inspect Cloud Run error logs separately with the owner identity.
-1. **Qualify live production**: probe apex DNS/TLS/redirect, `/agents`, `/llms.txt`, `/sitemap.xml`, feeds, and archive indexes, then dispatch `gh workflow run quality.yml -f target=production` ([README](../../../README.md#tasks)); any failure blocks tagging, so fix forward on a new commit.
-1. **Tag and publish GitHub release**: push an annotated tag without `--force`, run `gh release create v<version> --verify-tag --notes-file <temp-file>`, verify target, and delete `<temp-file>`.
-1. **Publish to MCP Registry**: run `mise install --locked github:modelcontextprotocol/registry`, `mise exec -- mcp-publisher validate server.json`, `MCP_GITHUB_TOKEN="$(gh auth token)" mise exec -- mcp-publisher login github` (`fmind` account), and `mise exec -- mcp-publisher publish server.json` (never pass tokens in args or edit token files). Confirm the [latest registry entry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.fmind%2Fportfolio/versions/latest) and skill index digest match live output.
+## Workflow
 
-CI never auto-rolls back after promotion; follow the manual rollback steps in [README deployment](../../../README.md#deployment).
+1. **Reconcile infra and gate locally**: apply any `infra/` changes via [infra](../infra/SKILL.md), then pass `mise run all`, `mise run check:links`, and relevant browser/Lighthouse checks with zero warnings.
+1. **Bump metadata and changelog**: run `uv version X.Y.Z` (`pyproject.toml` + `uv.lock`), update `server.json`, and prepend `CHANGELOG.md` once (`mise exec -- git-cliff --config ~/.config/git-cliff/cliff.toml --unreleased --tag vX.Y.Z --prepend CHANGELOG.md`; never `-o CHANGELOG.md`, which restores redacted history).
+1. **Deploy and qualify production**: commit `chore(release): vX.Y.Z`, push `main`, watch `deploy.yml` on exact `HEAD`, inspect Cloud Run error logs, probe apex DNS/TLS/redirect + `/agents`, `/llms.txt`, `/sitemap.xml`, feeds, and dispatch `gh workflow run quality.yml -f target=production` (fix forward on failure; CI never auto-rolls back).
+1. **Tag and publish GitHub Release**: push annotated `vX.Y.Z` without `--force`, run `gh release create vX.Y.Z --verify-tag --notes-file <temp>`, verify, and delete `<temp>`.
+1. **Publish MCP Registry**: run `mise install --locked github:modelcontextprotocol/registry`, `mise exec -- mcp-publisher validate server.json`, `MCP_GITHUB_TOKEN="$(gh auth token)" mise exec -- mcp-publisher login github`, and `mise exec -- mcp-publisher publish server.json`. Confirm the [latest registry entry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.fmind%2Fportfolio/versions/latest) and skill digest match live output.
