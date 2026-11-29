@@ -79,11 +79,7 @@ def nodes_for_model(model: FrontierModel, node: GKENodePool, required_memory: fl
     return nodes
 
 
-def configuration_issue(inputs: HostingInputs, *, check_workload: bool = True) -> str:
-    """Fail closed on known checkpoint, kernel, topology and delivery constraints."""
-    model = find_model(inputs.model_id)
-    node = find_node_pool(inputs.node_pool_id)
-    quantization = find_quantization(inputs.quantization_id)
+def _hardware_precision_issue(model: FrontierModel, node: GKENodePool, quantization: Quantization) -> str:
     if quantization.id not in model.supported_quantizations:
         return f"{model.name} has no verified {quantization.name} checkpoint in this catalog"
     if model.required_node_ids and node.id not in model.required_node_ids:
@@ -110,6 +106,17 @@ def configuration_issue(inputs: HostingInputs, *, check_workload: bool = True) -
         )
     if quantization.id == "nvfp4" and node.id not in ("g4-standard-48", "a4"):
         return f"{quantization.name} requires Blackwell hardware in this conservative compatibility snapshot"
+    return ""
+
+
+def _topology_and_workload_issue(
+    inputs: HostingInputs,
+    model: FrontierModel,
+    node: GKENodePool,
+    quantization: Quantization,
+    *,
+    check_workload: bool,
+) -> str:
     for node_id, context_limit in model.node_context_limits:
         if (
             check_workload
@@ -128,6 +135,16 @@ def configuration_issue(inputs: HostingInputs, *, check_workload: bool = True) -
     if inputs.billing_plan is BillingPlan.FLEX and inputs.api_mode is not APIMode.BATCH:
         return "Flex-start queues bounded jobs and does not support this interactive serving comparison; select batch or reserved capacity"
     return ""
+
+
+def configuration_issue(inputs: HostingInputs, *, check_workload: bool = True) -> str:
+    """Fail closed on known checkpoint, kernel, topology and delivery constraints."""
+    model = find_model(inputs.model_id)
+    node = find_node_pool(inputs.node_pool_id)
+    quantization = find_quantization(inputs.quantization_id)
+    return _hardware_precision_issue(model, node, quantization) or _topology_and_workload_issue(
+        inputs, model, node, quantization, check_workload=check_workload
+    )
 
 
 def automatic_node(

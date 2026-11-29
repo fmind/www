@@ -5,20 +5,17 @@ import asyncio
 import http.client
 import json
 import os
-import re
 import secrets
 import signal
-import subprocess
 import sys
 import time
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from tempfile import TemporaryFile
 from types import FrameType
-from typing import NoReturn, Protocol, override
+from typing import NoReturn, override
 
 import anyio
 import httpx2
@@ -27,285 +24,80 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mcp_types import Implementation, TextContent, TextResourceContents
 
+from scripts._image_docker import (
+    COMMAND_OUTPUT_LIMIT as COMMAND_OUTPUT_LIMIT,
+)
+from scripts._image_docker import (
+    CONTAINER_PORT as CONTAINER_PORT,
+)
+from scripts._image_docker import (
+    EXPECTED_UID as EXPECTED_UID,
+)
+from scripts._image_docker import (
+    HEALTH_TIMEOUT_SECONDS as HEALTH_TIMEOUT_SECONDS,
+)
+from scripts._image_docker import (
+    IMAGE_ARCHIVE as IMAGE_ARCHIVE,
+)
+from scripts._image_docker import (
+    CommandResult as CommandResult,
+)
+from scripts._image_docker import (
+    Runner as Runner,
+)
+from scripts._image_docker import (
+    SmokeError as SmokeError,
+)
+from scripts._image_docker import (
+    SubprocessRunner as SubprocessRunner,
+)
+from scripts._image_docker import (
+    TerminationRequestedError as TerminationRequestedError,
+)
+from scripts._image_docker import (
+    assert_runtime_read_only as assert_runtime_read_only,
+)
+from scripts._image_docker import (
+    container_guard as container_guard,
+)
+from scripts._image_docker import (
+    container_is_running as _container_is_running,
+)
+from scripts._image_docker import (
+    image_platform as image_platform,
+)
+from scripts._image_docker import (
+    parse_configured_user as parse_configured_user,
+)
+from scripts._image_docker import (
+    parse_container_id as parse_container_id,
+)
+from scripts._image_docker import (
+    parse_image_id as parse_image_id,
+)
+from scripts._image_docker import (
+    parse_loaded_reference as parse_loaded_reference,
+)
+from scripts._image_docker import (
+    parse_published_port as parse_published_port,
+)
+from scripts._image_docker import (
+    resolve_image_id as resolve_image_id,
+)
+from scripts._image_docker import (
+    validate_image_reference as validate_image_reference,
+)
+from scripts._image_docker import (
+    wait_for_health as wait_for_health,
+)
 from www.mcp import MCP_PROFILE_URI, MCP_PROTOCOL_VERSION
 
-# This is a repository qualification command, so resolve its artifact from the
-# task working directory rather than from an editable-install source path. mise.toml
-# sets IMAGE_ARCHIVE for build:image and check:image; this default only serves runs
-# outside mise.
-IMAGE_ARCHIVE = Path("tmp/www-image.tar")
-# Mirrors the mise `IMAGE_PLATFORM` default; local archives follow the host override.
-_DEFAULT_IMAGE_PLATFORM = "linux/amd64"
-_IMAGE_PLATFORM = re.compile(r"linux/(amd64|arm64)\Z")
-CONTAINER_PORT = 8080
-EXPECTED_UID = 10001
-HEALTH_TIMEOUT_SECONDS = 120
-COMMAND_OUTPUT_LIMIT = 16 * 1024
 RESPONSE_BODY_LIMIT = 2 * 1024 * 1024
 HOMEPAGE_TITLE_PREFIX = "<title>Médéric Hurier (Fmind)".encode()
-# Image IDs and repository digests share the same SHA-256 form.
-_IMAGE_DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
-_IMAGE_REFERENCE_CHARS = re.compile(r"[A-Za-z0-9][A-Za-z0-9_./:@-]*\Z")
-_CONTAINER_ID = re.compile(r"[0-9a-f]{12,64}\Z")
 _EXPECTED_MCP_TOOLS = frozenset(("get_profile", "search_articles"))
 _EXPECTED_MCP_PROMPTS = frozenset(("assess_fit", "brief_me"))
 _MCP_SEARCH_QUERY = "kubeflow"
 _MCP_FIT_BRIEF = "Secure an enterprise agent platform"
-_READ_ONLY_FILE_PROBE = """\
-import errno
-import os
-import stat
-from pathlib import Path
-
-for path in Path("/usr").rglob("*"):
-    if path.is_file() and path.stat().st_mode & (stat.S_ISUID | stat.S_ISGID):
-        raise SystemExit(4)
-
-paths = (
-    Path("/app/.venv/lib/python3.14/site-packages/www/app.py"),
-    next(Path("/app/content/articles").glob("*.md"), Path("/missing-content")),
-    Path("/app/static/dist/styles.css"),
-)
-for path in paths:
-    if not path.is_file():
-        raise SystemExit(2)
-    try:
-        descriptor = os.open(path, os.O_WRONLY | os.O_APPEND)
-    except OSError as error:
-        if error.errno in {errno.EACCES, errno.EPERM, errno.EROFS}:
-            continue
-        raise
-    os.close(descriptor)
-    raise SystemExit(3)
-"""
-
-
-class SmokeError(RuntimeError):
-    """A safe, user-facing image qualification failure."""
-
-
-class TerminationRequestedError(SmokeError):
-    """A termination signal received while a container may be running."""
-
-    def __init__(self, signal_number: int) -> None:
-        self.signal_number = signal_number
-        super().__init__(f"received {signal.Signals(signal_number).name}")
-
-
-@dataclass(frozen=True, slots=True)
-class CommandResult:
-    """Bounded output from one argument-vector process invocation."""
-
-    returncode: int
-    output: str
-
-
-class Runner(Protocol):
-    """Narrow command seam used by Docker-free unit tests."""
-
-    def run(self, arguments: Sequence[str], *, timeout: float, check: bool = True) -> CommandResult: ...
-
-
-class SubprocessRunner:
-    """Run commands without a shell while retaining only a bounded output tail."""
-
-    def run(self, arguments: Sequence[str], *, timeout: float, check: bool = True) -> CommandResult:
-        if not arguments:
-            raise ValueError("command arguments must not be empty")
-        label = " ".join(arguments[:2])
-        with TemporaryFile() as output:
-            process = subprocess.Popen(  # noqa: S603 - every caller supplies fixed Docker argv.
-                tuple(arguments),
-                stdin=subprocess.DEVNULL,
-                stdout=output,
-                stderr=subprocess.STDOUT,
-                shell=False,
-            )
-            try:
-                returncode = process.wait(timeout=timeout)
-            except subprocess.TimeoutExpired as error:
-                _terminate_process(process)
-                raise SmokeError(f"{label} timed out after {timeout:g} seconds") from error
-            except BaseException:
-                _terminate_process(process)
-                raise
-
-            size = output.tell()
-            output.seek(max(0, size - COMMAND_OUTPUT_LIMIT))
-            bounded_output = output.read(COMMAND_OUTPUT_LIMIT).decode("utf-8", errors="replace")
-
-        if check and returncode != 0:
-            # Docker diagnostics may echo credentials from a misconfigured host;
-            # keep the public failure bounded to the command and exit status.
-            raise SmokeError(f"{label} failed with exit code {returncode}")
-        return CommandResult(returncode=returncode, output=bounded_output)
-
-
-def _terminate_process(process: subprocess.Popen[bytes]) -> None:
-    if process.poll() is not None:
-        return
-    process.terminate()
-    try:
-        process.wait(timeout=3)
-    except subprocess.TimeoutExpired:
-        process.kill()
-        process.wait(timeout=3)
-
-
-def parse_loaded_reference(output: str) -> str:
-    """Extract exactly one image reference reported by `docker image load`."""
-    prefixes = ("Loaded image: ", "Loaded image ID: ")
-    references = {
-        line.removeprefix(prefix).strip()
-        for line in output.splitlines()
-        for prefix in prefixes
-        if line.startswith(prefix)
-    }
-    if not references:
-        raise SmokeError("docker image load did not report a loaded image reference")
-    if len(references) != 1:
-        raise SmokeError("docker image load reported multiple image references")
-    reference = references.pop()
-    if not reference or len(reference) > 512 or any(character.isspace() for character in reference):
-        raise SmokeError("docker image load reported an invalid image reference")
-    return reference
-
-
-def validate_image_reference(reference: str) -> None:
-    """Ensure the target image reference is safe and well-formed."""
-    if not reference or len(reference) > 512 or any(character.isspace() for character in reference):
-        raise SmokeError("invalid image reference")
-    if not _IMAGE_REFERENCE_CHARS.fullmatch(reference):
-        raise SmokeError(f"image reference contains invalid characters: {reference!r}")
-    if "@" in reference:
-        repository, _, digest = reference.rpartition("@")
-        if not repository or not _IMAGE_DIGEST.fullmatch(digest):
-            raise SmokeError(f"invalid image digest: {digest}")
-
-
-def image_platform() -> str:
-    """Read the Docker platform shared with the mise image tasks, rejecting anything but Linux amd64/arm64."""
-    platform = os.environ.get("IMAGE_PLATFORM") or _DEFAULT_IMAGE_PLATFORM
-    if not _IMAGE_PLATFORM.fullmatch(platform):
-        raise SmokeError(f"IMAGE_PLATFORM must be linux/amd64 or linux/arm64, got {platform!r}")
-    return platform
-
-
-def _is_archive_target(target: str | Path | None) -> bool:
-    if target is None:
-        return True
-    path = Path(target)
-    return path.suffix == ".tar" or path.is_file()
-
-
-def resolve_image_id(runner: Runner, target: str | Path | None = None) -> str:
-    """Resolve the immutable Docker image ID from an archive or remote reference."""
-    if _is_archive_target(target):
-        archive_path = Path(target if target is not None else os.environ.get("IMAGE_ARCHIVE") or IMAGE_ARCHIVE)
-        if archive_path.is_symlink() or not archive_path.is_file():
-            raise SmokeError(f"{archive_path} is missing; run mise run check:image first")
-        load = runner.run(("docker", "image", "load", "--input", os.fspath(archive_path)), timeout=120)
-        reference = parse_loaded_reference(load.output)
-        return parse_image_id(
-            runner.run(("docker", "image", "inspect", "--format", "{{.Id}}", reference), timeout=30).output
-        )
-
-    image_reference = str(target).strip()
-    validate_image_reference(image_reference)
-    runner.run(("docker", "pull", "--platform", image_platform(), image_reference), timeout=180)
-    return parse_image_id(
-        runner.run(("docker", "image", "inspect", "--format", "{{.Id}}", image_reference), timeout=30).output
-    )
-
-
-def parse_image_id(output: str) -> str:
-    """Require one immutable Docker image ID."""
-    image_id = output.strip()
-    if not _IMAGE_DIGEST.fullmatch(image_id):
-        raise SmokeError("docker image inspect did not return a valid image ID")
-    return image_id
-
-
-def parse_configured_user(output: str) -> tuple[int, int]:
-    """Require the image's configured numeric UID and GID to be 10001."""
-    try:
-        value = json.loads(output)
-    except json.JSONDecodeError as error:
-        raise SmokeError("image runtime user must be configured as 10001:10001") from error
-    if value != f"{EXPECTED_UID}:{EXPECTED_UID}":
-        raise SmokeError("image runtime user must be configured as 10001:10001")
-    return EXPECTED_UID, EXPECTED_UID
-
-
-def parse_container_id(output: str) -> str:
-    """Require the detached container ID without exposing Docker output."""
-    container_id = output.strip()
-    if not _CONTAINER_ID.fullmatch(container_id):
-        raise SmokeError("docker run did not return a valid container ID")
-    return container_id
-
-
-def parse_published_port(output: str) -> int:
-    """Require one Docker-assigned TCP port bound only to IPv4 loopback."""
-    lines = [line.strip() for line in output.splitlines() if line.strip()]
-    if len(lines) != 1:
-        raise SmokeError("docker did not report exactly one published port")
-    host, separator, raw_port = lines[0].rpartition(":")
-    if separator != ":" or host != "127.0.0.1" or not raw_port.isascii() or not raw_port.isdecimal():
-        raise SmokeError("docker published port must use 127.0.0.1")
-    port = int(raw_port)
-    if not 1 <= port <= 65535:
-        raise SmokeError("docker published port must be between 1 and 65535")
-    return port
-
-
-@contextmanager
-def container_guard(runner: Runner, name: str) -> Generator[None]:
-    """Force-remove the uniquely named container on every exit path."""
-    body_error: BaseException | None = None
-    try:
-        yield
-    except BaseException as error:
-        body_error = error
-        raise
-    finally:
-        try:
-            result = runner.run(
-                ("docker", "container", "rm", "--force", "--volumes", name),
-                timeout=30,
-                check=False,
-            )
-            if result.returncode != 0:
-                raise SmokeError("could not remove smoke container")
-        except SmokeError as cleanup_error:
-            if body_error is None:
-                raise
-            body_error.add_note(str(cleanup_error))
-
-
-def wait_for_health(
-    probe: Callable[[], None],
-    is_running: Callable[[], bool],
-    *,
-    timeout_seconds: float,
-    interval_seconds: float,
-    monotonic: Callable[[], float],
-    sleep: Callable[[float], None],
-) -> None:
-    """Poll a health probe until success, container exit, or the fixed deadline."""
-    deadline = monotonic() + timeout_seconds
-    while True:
-        try:
-            probe()
-            return
-        except OSError, SmokeError:
-            if not is_running():
-                raise SmokeError("container exited before becoming healthy") from None
-
-        remaining = deadline - monotonic()
-        if remaining <= 0:
-            raise SmokeError(f"container did not become healthy within {timeout_seconds:g} seconds")
-        sleep(min(interval_seconds, remaining))
 
 
 @dataclass(frozen=True, slots=True)
@@ -366,6 +158,62 @@ class _LocalTransport(httpx2.AsyncBaseTransport):
         return httpx2.Response(response.status, headers=response.headers, content=response.body, request=request)
 
 
+async def _verify_mcp_discovery(session: ClientSession) -> None:
+    discovery = await session.discover()
+    if session.protocol_version != MCP_PROTOCOL_VERSION:
+        raise SmokeError(f"MCP server/discover did not advertise {MCP_PROTOCOL_VERSION}")
+    if session.server_info is None or session.server_info.name != "www":
+        raise SmokeError("MCP server/discover returned an unexpected server identity")
+    capabilities = discovery.capabilities
+    if capabilities.tools is None or capabilities.resources is None or capabilities.prompts is None:
+        raise SmokeError("MCP server/discover did not advertise tools, resources, and prompts")
+    tools = await session.list_tools()
+    if not _EXPECTED_MCP_TOOLS.issubset(tool.name for tool in tools.tools):
+        raise SmokeError("MCP tools/list omitted representative portfolio tools")
+    resources = await session.list_resources()
+    if MCP_PROFILE_URI not in {str(resource.uri) for resource in resources.resources}:
+        raise SmokeError("MCP resources/list omitted the portfolio resource")
+    prompts = await session.list_prompts()
+    if not _EXPECTED_MCP_PROMPTS.issubset(prompt.name for prompt in prompts.prompts):
+        raise SmokeError("MCP prompts/list omitted representative portfolio prompts")
+
+
+async def _verify_mcp_calls(session: ClientSession) -> None:
+    search = await session.call_tool("search_articles", {"query": _MCP_SEARCH_QUERY, "limit": 1})
+    if search.is_error or not isinstance(search.structured_content, dict):
+        raise SmokeError("MCP tools/call did not return a successful structured result")
+    if search.structured_content.get("query") != _MCP_SEARCH_QUERY:
+        raise SmokeError("MCP tools/call did not return the normalized query")
+    articles = search.structured_content.get("articles")
+    if not isinstance(articles, list) or not articles:
+        raise SmokeError("MCP tools/call did not return a matching article")
+
+    resource = await session.read_resource(MCP_PROFILE_URI)
+    if len(resource.contents) != 1 or not isinstance(resource.contents[0], TextResourceContents):
+        raise SmokeError("MCP resources/read did not return the portfolio profile")
+    content = resource.contents[0]
+    if str(content.uri) != MCP_PROFILE_URI or content.mime_type != "application/json":
+        raise SmokeError("MCP resources/read did not return the portfolio profile")
+    profile = json.loads(content.text)
+    if (
+        not isinstance(profile, dict)
+        or not isinstance(metadata := profile.get("metadata"), dict)
+        or metadata.get("alternate_name") != "Fmind"
+    ):
+        raise SmokeError("MCP resources/read returned an unexpected portfolio profile")
+
+    fit = await session.get_prompt("assess_fit", {"brief": _MCP_FIT_BRIEF})
+    if not fit.messages:
+        raise SmokeError("MCP prompts/get did not return a grounded fit assessment")
+    message = fit.messages[0]
+    if (
+        message.role != "user"
+        or not isinstance(message.content, TextContent)
+        or _MCP_FIT_BRIEF not in message.content.text
+    ):
+        raise SmokeError("MCP prompts/get did not return a grounded fit assessment")
+
+
 async def _probe_mcp(port: int) -> None:
     # The transport bounds each read and response size; the enclosing deadline
     # also bounds the complete protocol exchange, including SDK retries.
@@ -377,58 +225,8 @@ async def _probe_mcp(port: int) -> None:
                 *streams, read_timeout_seconds=5, client_info=Implementation(name="image-smoke", version="1.0")
             ) as session,
         ):
-            discovery = await session.discover()
-            if session.protocol_version != MCP_PROTOCOL_VERSION:
-                raise SmokeError(f"MCP server/discover did not advertise {MCP_PROTOCOL_VERSION}")
-            if session.server_info is None or session.server_info.name != "www":
-                raise SmokeError("MCP server/discover returned an unexpected server identity")
-            capabilities = discovery.capabilities
-            if capabilities.tools is None or capabilities.resources is None or capabilities.prompts is None:
-                raise SmokeError("MCP server/discover did not advertise tools, resources, and prompts")
-
-            tools = await session.list_tools()
-            if not _EXPECTED_MCP_TOOLS.issubset(tool.name for tool in tools.tools):
-                raise SmokeError("MCP tools/list omitted representative portfolio tools")
-            resources = await session.list_resources()
-            if MCP_PROFILE_URI not in {str(resource.uri) for resource in resources.resources}:
-                raise SmokeError("MCP resources/list omitted the portfolio resource")
-            prompts = await session.list_prompts()
-            if not _EXPECTED_MCP_PROMPTS.issubset(prompt.name for prompt in prompts.prompts):
-                raise SmokeError("MCP prompts/list omitted representative portfolio prompts")
-
-            search = await session.call_tool("search_articles", {"query": _MCP_SEARCH_QUERY, "limit": 1})
-            if search.is_error or not isinstance(search.structured_content, dict):
-                raise SmokeError("MCP tools/call did not return a successful structured result")
-            if search.structured_content.get("query") != _MCP_SEARCH_QUERY:
-                raise SmokeError("MCP tools/call did not return the normalized query")
-            articles = search.structured_content.get("articles")
-            if not isinstance(articles, list) or not articles:
-                raise SmokeError("MCP tools/call did not return a matching article")
-
-            resource = await session.read_resource(MCP_PROFILE_URI)
-            if len(resource.contents) != 1 or not isinstance(resource.contents[0], TextResourceContents):
-                raise SmokeError("MCP resources/read did not return the portfolio profile")
-            content = resource.contents[0]
-            if str(content.uri) != MCP_PROFILE_URI or content.mime_type != "application/json":
-                raise SmokeError("MCP resources/read did not return the portfolio profile")
-            profile = json.loads(content.text)
-            if (
-                not isinstance(profile, dict)
-                or not isinstance(metadata := profile.get("metadata"), dict)
-                or metadata.get("alternate_name") != "Fmind"
-            ):
-                raise SmokeError("MCP resources/read returned an unexpected portfolio profile")
-
-            fit = await session.get_prompt("assess_fit", {"brief": _MCP_FIT_BRIEF})
-            if not fit.messages:
-                raise SmokeError("MCP prompts/get did not return a grounded fit assessment")
-            message = fit.messages[0]
-            if (
-                message.role != "user"
-                or not isinstance(message.content, TextContent)
-                or _MCP_FIT_BRIEF not in message.content.text
-            ):
-                raise SmokeError("MCP prompts/get did not return a grounded fit assessment")
+            await _verify_mcp_discovery(session)
+            await _verify_mcp_calls(session)
 
 
 def _probe_modern_mcp(port: int) -> None:
@@ -490,30 +288,6 @@ def _assert_http_contracts(port: int) -> None:
             raise SmokeError(f"MCP {method} must reject notification streams with 405 and Allow: POST")
 
     _probe_modern_mcp(port)
-
-
-def _container_is_running(runner: Runner, name: str) -> bool:
-    result = runner.run(
-        ("docker", "container", "inspect", "--format", "{{json .State.Running}}", name),
-        timeout=10,
-        check=False,
-    )
-    return result.returncode == 0 and result.output.strip() == "true"
-
-
-def assert_runtime_read_only(runner: Runner, name: str) -> None:
-    """Prove immutable application files and the absence of privileged helpers."""
-    result = runner.run(
-        ("docker", "container", "exec", name, "python", "-c", _READ_ONLY_FILE_PROBE),
-        timeout=30,
-        check=False,
-    )
-    if result.returncode == 3:
-        raise SmokeError("runtime user can write application code, content, or static assets")
-    if result.returncode == 4:
-        raise SmokeError("runtime image contains setuid or setgid helpers")
-    if result.returncode != 0:
-        raise SmokeError("runtime write-protection probe failed")
 
 
 @contextmanager

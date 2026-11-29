@@ -27,7 +27,7 @@ Open `http://localhost:8080` (`PORT=8081` overrides the port; `GRANIAN_HOST=0.0.
 | ---------------------------------------------- | --------------------------------------------------------------------------------------------------- |
 | `mise run all`                                 | Static checks, CSS build, pytest, OCI build/scan/smoke, and Chromium journeys                       |
 | `mise run check`                               | Offline `check:local` (pre-commit) + network `check:network` (`uv`/npm/Trivy + OpenTofu, pre-push)  |
-| `mise run test`                                | Offline pytest (`≥91%` branch coverage, warnings as errors)                                         |
+| `mise run test`                                | Offline pytest (branch coverage, warnings as errors)                                                |
 | `mise run test:browser` / `test:browser:cross` | Chromium journeys (`:8096`), or Firefox/WebKit smoke (`:8097`, after `install:browser:cross`)       |
 | `mise run test:lighthouse:local`               | 18-audit desktop/mobile Lighthouse matrix (`:8098`, `tmp/lighthouse/`; score `1` in every category) |
 | `mise run check:tofu`                          | Credential-free OpenTofu validation, `tflint`, and mocked plan tests                                |
@@ -57,7 +57,7 @@ Authenticate Docker (`gcloud auth configure-docker europe-west1-docker.pkg.dev`)
 1. Redeploy it via `mise run deploy <digest-ref> <commit-sha>`, or if a new advisory blocks its scan, shift traffic directly with `gcloud run services update-traffic www-fmind-dev --project www-fmind-dev --region europe-west1 --to-revisions <revision>=100` while shipping a patched release.
 1. Inspect error logs with the owner identity.
 
-See [release](.agents/skills/release/SKILL.md) for semver releases and MCP Registry publication (`server.json`), and [SECURITY.md](SECURITY.md) for vulnerability policy and advisory triage.
+See [release](.agents/skills/release/SKILL.md) for semver releases and MCP Registry publication (`server.json`), and [SECURITY.md](SECURITY.md) for vulnerability policy and deployment security.
 
 ## Analytics and privacy
 

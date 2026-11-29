@@ -64,6 +64,119 @@ class _ByteRange:
         return f"bytes {self.start}-{self.end}/{size}"
 
 
+def _resolve_request_range(
+    request_headers: Headers,
+    *,
+    method: str,
+    etag: str,
+    file_size: int,
+) -> tuple[_ByteRange | None, tuple[bytes, int | None] | None]:
+    # RFC 9110: only GET supports Range; unknown units are ignored and
+    # unit names are case-insensitive. If-Range requires a strong ETag.
+    # Section 14.2 lets a server ignore Range, so a list of ranges gets
+    # the full representation instead of multipart/byteranges.
+    unit, _, specifier = request_headers.get("range", "").partition("=")
+    if not (
+        method == "GET"
+        and unit.lower() == "bytes"
+        and "," not in specifier
+        and _if_range_matches(request_headers.get("if-range"), etag)
+    ):
+        return None, None
+    try:
+        return _parse_range(specifier, file_size), None
+    except _NoOverlapError:
+        if file_size:
+            return None, (_NO_OVERLAP_BODY, file_size)
+        # An empty representation can satisfy clients that always send Range.
+        return None, None
+    except _MalformedRangeError:
+        return None, (_INVALID_RANGE_BODY, None)
+
+
+def _response_headers(
+    byte_range: _ByteRange,
+    *,
+    file_size: int,
+    partial: bool,
+    content_type: str,
+    cache_control: str,
+    etag: str,
+) -> list[tuple[bytes, bytes]]:
+    headers = [
+        (b"accept-ranges", b"bytes"),
+        (b"cache-control", cache_control.encode("latin-1")),
+        (b"etag", etag.encode("latin-1")),
+        (b"content-length", str(byte_range.length).encode("ascii")),
+        (b"content-type", content_type.encode("latin-1")),
+    ]
+    if partial:
+        headers.append((b"content-range", byte_range.content_range(file_size).encode("ascii")))
+    return headers
+
+
+async def _serve_range_file(
+    scope: Scope,
+    send: Send,
+    path: Path,
+    *,
+    content_type: str,
+    cache_control: str,
+    etag: str,
+    size: int | None,
+) -> None:
+    file: BinaryIO | None = None
+    if size is None:
+        file, file_size = await asyncio.to_thread(_open_regular_file, path)
+    else:
+        file_size = size
+    try:
+        method = scope.get("method", "GET")
+        byte_range, error = _resolve_request_range(
+            Headers.from_scope(scope), method=method, etag=etag, file_size=file_size
+        )
+        if error is not None:
+            await _send_error(send, error[0], error[1])
+            return
+        partial = byte_range is not None
+        active_range = byte_range if byte_range is not None else _ByteRange(start=0, length=file_size)
+        use_pathsend = not partial and "http.response.pathsend" in (scope.get("extensions") or {})
+        needs_stream = method != "HEAD" and active_range.length > 0 and not use_pathsend
+        if needs_stream and file is None:
+            file, live_size = await asyncio.to_thread(_open_regular_file, path)
+            if live_size != file_size:
+                msg = "static asset changed while it was being served"
+                raise OSError(msg)
+
+        headers = _response_headers(
+            active_range,
+            file_size=file_size,
+            partial=partial,
+            content_type=content_type,
+            cache_control=cache_control,
+            etag=etag,
+        )
+        await send({"type": "http.response.start", "status": 206 if partial else 200, "headers": headers})
+        if method == "HEAD" or active_range.length == 0:
+            await send({"type": "http.response.body", "body": b"", "more_body": False})
+            return
+        if use_pathsend:
+            # Granian hands the file to the kernel instead of paying one
+            # event-loop/thread-pool round trip per chunk.
+            await send(cast(Message, {"type": "http.response.pathsend", "path": str(path)}))
+            return
+        if file is None:
+            msg = "file handle unavailable for streaming response"
+            raise RuntimeError(msg)
+        await asyncio.to_thread(file.seek, active_range.start)
+        await _stream(file, active_range.length, send)
+    finally:
+        # Close synchronously: the descriptor is an unbuffered O_RDONLY | O_NONBLOCK regular file,
+        # so closing cannot block and remains non-cancellable if a client disconnects mid-stream.
+        if file is not None:
+            file.close()
+
+
 def range_file_response(
     path: Path,
     *,
@@ -82,83 +195,15 @@ def range_file_response(
 
     async def response(scope: Scope, receive: Receive, send: Send) -> None:
         del receive
-        file: BinaryIO | None = None
-        if size is None:
-            file, file_size = await asyncio.to_thread(_open_regular_file, path)
-        else:
-            file_size = size
-        try:
-            request_headers = Headers.from_scope(scope)
-            if_range = request_headers.get("if-range")
-            method = scope.get("method", "GET")
-
-            # RFC 9110: only GET supports Range; unknown units are ignored and
-            # unit names are case-insensitive. If-Range requires a strong ETag.
-            # Section 14.2 lets a server ignore Range, so a list of ranges gets
-            # the full representation instead of multipart/byteranges.
-            unit, _, specifier = request_headers.get("range", "").partition("=")
-            honor_range = (
-                method == "GET"
-                and unit.lower() == "bytes"
-                and "," not in specifier
-                and _if_range_matches(if_range, etag)
-            )
-
-            byte_range: _ByteRange | None = None
-            if honor_range:
-                try:
-                    byte_range = _parse_range(specifier, file_size)
-                except _NoOverlapError:
-                    if file_size:
-                        await _send_error(send, _NO_OVERLAP_BODY, file_size)
-                        return
-                    # An empty representation can satisfy clients that always send Range.
-                except _MalformedRangeError:
-                    await _send_error(send, _INVALID_RANGE_BODY)
-                    return
-
-            partial = byte_range is not None
-            if byte_range is None:
-                byte_range = _ByteRange(start=0, length=file_size)
-            use_pathsend = not partial and "http.response.pathsend" in (scope.get("extensions") or {})
-            needs_stream = method != "HEAD" and byte_range.length > 0 and not use_pathsend
-            if needs_stream and file is None:
-                file, live_size = await asyncio.to_thread(_open_regular_file, path)
-                if live_size != file_size:
-                    msg = "static asset changed while it was being served"
-                    raise OSError(msg)
-
-            response_headers = [
-                (b"accept-ranges", b"bytes"),
-                (b"cache-control", cache_control.encode("latin-1")),
-                (b"etag", etag.encode("latin-1")),
-                (b"content-length", str(byte_range.length).encode("ascii")),
-                (b"content-type", content_type.encode("latin-1")),
-            ]
-            if partial:
-                response_headers.append((b"content-range", byte_range.content_range(file_size).encode("ascii")))
-
-            await send({"type": "http.response.start", "status": 206 if partial else 200, "headers": response_headers})
-            if method == "HEAD" or byte_range.length == 0:
-                await send({"type": "http.response.body", "body": b"", "more_body": False})
-                return
-
-            if use_pathsend:
-                # Granian hands the file to the kernel instead of paying one
-                # event-loop/thread-pool round trip per chunk.
-                await send(cast(Message, {"type": "http.response.pathsend", "path": str(path)}))
-                return
-
-            if file is None:
-                msg = "file handle unavailable for streaming response"
-                raise RuntimeError(msg)
-            await asyncio.to_thread(file.seek, byte_range.start)
-            await _stream(file, byte_range.length, send)
-        finally:
-            # Close synchronously: the descriptor is an unbuffered O_RDONLY | O_NONBLOCK regular file,
-            # so closing cannot block and remains non-cancellable if a client disconnects mid-stream.
-            if file is not None:
-                file.close()
+        await _serve_range_file(
+            scope,
+            send,
+            path,
+            content_type=content_type,
+            cache_control=cache_control,
+            etag=etag,
+            size=size,
+        )
 
     return response
 

@@ -202,6 +202,46 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _run_image_gates(digest_ref: str, execute: Runner) -> int:
+    # Scan and smoke-test the digest before any Cloud Run change:
+    # the registry also holds digests that earlier runs rejected.
+    for gate in build_gate_commands(digest_ref):
+        if returncode := execute(gate):
+            sys.stderr.write(f"image gate {gate[2]} failed; nothing was deployed\n")
+            return returncode
+    return 0
+
+
+def _create_and_promote_candidate(
+    commands: tuple[tuple[str, ...], ...],
+    release: tuple[DeploymentTarget, str, str, str],
+    execute: Runner,
+    verifier: Verifier,
+) -> tuple[int, bool]:
+    in_main_thread = threading.current_thread() is threading.main_thread()
+    previous_sigterm = signal.getsignal(signal.SIGTERM) if in_main_thread else None
+    if in_main_thread:
+        signal.signal(signal.SIGTERM, _raise_interrupt)
+    try:
+        if returncode := execute(commands[0]):
+            return returncode, False
+        try:
+            verifier(*release)
+        except Exception as error:  # noqa: BLE001 - fail closed without leaking provider diagnostics
+            sys.stderr.write(
+                f"candidate verification failed: {verify_deployment.safe_detail(error)}; traffic was not promoted\n"
+            )
+            return 1, False
+        returncode = execute(commands[1])
+        return returncode, returncode == 0
+    except KeyboardInterrupt:
+        sys.stderr.write("deployment interrupted; traffic was not promoted\n")
+        return 130, False
+    finally:
+        if in_main_thread and previous_sigterm is not None:
+            signal.signal(signal.SIGTERM, previous_sigterm)
+
+
 def main(
     arguments: Sequence[str] | None = None,
     *,
@@ -220,50 +260,25 @@ def main(
         return 0
     if raw_args == ("--check-head",):
         return check_main_head()
-    release_arguments = raw_args
     try:
         deployment_target = target or DeploymentTarget.from_environment()
         suffix = f"manual-{secrets.token_hex(6)}"
-        commands = build_deploy_commands(release_arguments, deployment_target, revision_suffix=suffix)
+        commands = build_deploy_commands(raw_args, deployment_target, revision_suffix=suffix)
     except DeploymentUsageError as error:
         sys.stderr.write(f"{_USAGE}deploy: {error}\n")
         return 2
 
     execute = runner or run_command
     try:
-        # Scan and smoke-test the digest before any Cloud Run change:
-        # the registry also holds digests that earlier runs rejected.
-        for gate in build_gate_commands(release_arguments[0]):
-            if returncode := execute(gate):
-                sys.stderr.write(f"image gate {gate[2]} failed; nothing was deployed\n")
-                return returncode
-        candidate_tag = candidate_tag_for_revision(suffix)
-        release = (deployment_target, *release_arguments, f"{deployment_target.service_name}-{suffix}")
-        promoted = False
-        in_main_thread = threading.current_thread() is threading.main_thread()
-        previous_sigterm = signal.getsignal(signal.SIGTERM) if in_main_thread else None
-        if in_main_thread:
-            signal.signal(signal.SIGTERM, _raise_interrupt)
-        try:
-            if not (returncode := execute(commands[0])):
-                try:
-                    (verifier or verify_created_revision)(*release)
-                except Exception as error:  # noqa: BLE001 - fail closed without leaking provider diagnostics
-                    sys.stderr.write(
-                        f"candidate verification failed: {verify_deployment.safe_detail(error)}; traffic was not promoted\n"
-                    )
-                    returncode = 1
-                else:
-                    returncode = execute(commands[1])
-                    promoted = returncode == 0
-        except KeyboardInterrupt:
-            sys.stderr.write("deployment interrupted; traffic was not promoted\n")
-            returncode = 130
-        finally:
-            if in_main_thread and previous_sigterm is not None:
-                signal.signal(signal.SIGTERM, previous_sigterm)
+        if gate_code := _run_image_gates(raw_args[0], execute):
+            return gate_code
+        release = (deployment_target, raw_args[0], raw_args[1], f"{deployment_target.service_name}-{suffix}")
+        returncode, promoted = _create_and_promote_candidate(
+            commands, release, execute, verifier or verify_created_revision
+        )
         if not promoted:
             if execute(commands[2]):
+                candidate_tag = candidate_tag_for_revision(suffix)
                 sys.stderr.write(
                     f"removing the {candidate_tag} tag failed; remove it by hand, since its tag URL stays public\n"
                 )

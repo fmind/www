@@ -2,6 +2,7 @@
 
 import re
 import secrets
+from dataclasses import dataclass
 from time import perf_counter
 from typing import Any, Protocol
 from urllib.parse import parse_qs, quote, urlsplit
@@ -226,6 +227,33 @@ _SECURITY_HEADERS = {
 _STRICT_TRANSPORT_SECURITY = "max-age=63072000; includeSubDomains; preload"
 
 
+def _parse_utm_params(raw_query: bytes) -> dict[str, str]:
+    if b"utm_" not in raw_query.lower():
+        return {}
+    try:
+        parsed = parse_qs(raw_query.decode("utf-8", "replace"), keep_blank_values=True, max_num_fields=32)
+    except ValueError:
+        return {}
+    return {key: values[0] for key, values in parsed.items() if values}
+
+
+async def _send_cross_origin_mcp_forbidden(send: Send) -> None:
+    # Fetch Metadata takes precedence when a browser explicitly labels a non-safe request cross-origin.
+    body = b"cross-origin request detected from Sec-Fetch-Site header\n"
+    headers = [(b"content-type", b"text/plain; charset=utf-8"), (b"content-length", str(len(body)).encode())]
+    await send({"type": "http.response.start", "status": 403, "headers": headers})
+    await send({"type": "http.response.body", "body": body, "more_body": False})
+
+
+@dataclass(slots=True)
+class _ResponseState:
+    status: int = 200
+    size_bytes: int = 0
+    content_type: str = ""
+    content_length: str = ""
+    finalized: bool = False
+
+
 class SiteMiddleware:
     """Enforce the HTTP boundary and emit bounded structured request records."""
 
@@ -239,11 +267,7 @@ class SiteMiddleware:
         if self.environment is Environment.PRODUCTION:
             self.security_headers["strict-transport-security"] = _STRICT_TRANSPORT_SECURITY
 
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http":
-            await self.app(scope, receive, send)
-            return
-
+    def _init_request(self, scope: Scope) -> tuple[str, str, Headers, str, str]:
         state = scope.setdefault("state", {})
         nonce = secrets.token_urlsafe(18)
         state["csp_nonce"] = nonce
@@ -259,121 +283,47 @@ class SiteMiddleware:
         cloud_trace = f"projects/{self.project}/traces/{trace_id}" if trace_id else ""
         state["cloud_trace"] = cloud_trace
         host = request_headers.get("host", "").partition(":")[0].rstrip(".").lower()
+        return nonce, path, request_headers, cloud_trace, host
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        nonce, path, request_headers, cloud_trace, host = self._init_request(scope)
         if self.environment is Environment.PRODUCTION and host == CANONICAL_APEX:
             await self._redirect(scope, send, nonce)
             return
 
-        status = 200
-        size_bytes = 0
-        content_type = ""
-        content_length = ""
+        stats = _ResponseState()
         started_at = perf_counter()
-        finalized = False
 
         def finalize_logs() -> None:
-            nonlocal finalized
-            if finalized:
+            if stats.finalized:
                 return
-            finalized = True
-
-            # Cloud Run records every production request in run.googleapis.com/requests.
-            if (
-                self.environment is Environment.DEVELOPMENT
-                and not path.startswith("/static/")
-                and path not in _SILENT_PATHS
-            ):
-                log_values: dict[str, object] = {
-                    "method": scope.get("method", ""),
-                    "path": log_path(path),
-                    "status": status,
-                    "size_bytes": size_bytes,
-                    "duration_ms": round((perf_counter() - started_at) * 1000, 3),
-                }
-                log_values.update(trace_fields(cloud_trace))
-                self.logger.info("http request processed", **log_values)
-
-            # HEAD probes (link checkers, unfurlers) and in-page fetch updates are not pageviews.
-            if (
-                scope.get("method") == "GET"
-                and content_type.lower().startswith("text/html")
-                and not 300 <= status < 400
-                and request_headers.get("x-requested-with", "").strip().lower() != "fetch"
-            ):
-                raw_query = scope.get("query_string", b"")
-                query: dict[str, list[str]] = {}
-                if b"utm_" in raw_query.lower():
-                    try:
-                        query = parse_qs(
-                            raw_query.decode("utf-8", "replace"),
-                            keep_blank_values=True,
-                            max_num_fields=32,
-                        )
-                    except ValueError:
-                        query = {}
-
-                def first(name: str) -> str:
-                    values = query.get(name)
-                    return values[0] if values else ""
-
-                self.logger.info(
-                    ANALYTICS_LOG_NAME,
-                    path=analytics_path(path, status),
-                    status=status,
-                    referer=referer_host(request_headers.get("referer", "")),
-                    utm_source=analytics_dimension(first("utm_source")),
-                    utm_medium=analytics_dimension(first("utm_medium")),
-                    utm_campaign=analytics_dimension(first("utm_campaign")),
-                    bot=is_bot(request_headers.get("user-agent", "")),
-                )
+            stats.finalized = True
+            self._emit_request_logs(
+                scope,
+                path=path,
+                stats=stats,
+                request_headers=request_headers,
+                started_at=started_at,
+                cloud_trace=cloud_trace,
+            )
 
         async def send_wrapper(message: Message) -> None:
-            nonlocal content_length, content_type, size_bytes, status
-            if message["type"] == "http.response.start":
-                status = message["status"]
-                response_headers = MutableScopeHeaders(message)
-                cross_origin_resource = "access-control-allow-origin" in response_headers or (
-                    status in _CROSS_ORIGIN_MEDIA_STATUSES
-                    and (path in _PUBLIC_MEDIA_PATHS or path.startswith("/static/img/"))
-                )
-                self._secure(response_headers, nonce, cross_origin_resource=cross_origin_resource)
-                if path in _MCP_PATHS:
-                    # Protocol responses are per request. Prevent intermediaries
-                    # from storing or transforming JSON-RPC envelopes.
-                    response_headers["cache-control"] = "no-cache, no-transform"
-                content_type = response_headers.get("content-type", "")
-                content_length = response_headers.get("content-length", "")
-            elif message["type"] == "http.response.body":
-                size_bytes += len(message.get("body", b""))
-            elif message["type"] == "http.response.pathsend":
-                # The server sends the whole file; its declared length is the body size.
-                size_bytes = int(content_length) if content_length.isdecimal() else 0
+            terminal = self._record_response_message(stats, message, path, nonce)
             await send(message)
             # Finalize on the terminal response event so the logged size is complete before returning.
-            if message["type"] == "http.response.pathsend" or (
-                message["type"] == "http.response.body" and not message.get("more_body", False)
-            ):
+            if terminal:
                 finalize_logs()
 
-        fetch_site = request_headers.get("sec-fetch-site", "").strip().lower()
         if (
             path in _MCP_PATHS
             and scope.get("method", "") not in _SAFE_METHODS
-            and fetch_site not in _SAME_ORIGIN_FETCH_SITES
+            and request_headers.get("sec-fetch-site", "").strip().lower() not in _SAME_ORIGIN_FETCH_SITES
         ):
-            # Fetch Metadata takes precedence
-            # when a browser explicitly labels a non-safe request cross-origin.
-            body = b"cross-origin request detected from Sec-Fetch-Site header\n"
-            await send_wrapper(
-                {
-                    "type": "http.response.start",
-                    "status": 403,
-                    "headers": [
-                        (b"content-type", b"text/plain; charset=utf-8"),
-                        (b"content-length", str(len(body)).encode()),
-                    ],
-                }
-            )
-            await send_wrapper({"type": "http.response.body", "body": body, "more_body": False})
+            await _send_cross_origin_mcp_forbidden(send_wrapper)
             return
 
         trace_token = CURRENT_CLOUD_TRACE.set(cloud_trace) if cloud_trace else None
@@ -382,13 +332,82 @@ class SiteMiddleware:
         except BaseException:
             # The server owns exception rendering, but an escaping failure must
             # still be represented honestly in the request log.
-            status = 500
+            stats.status = 500
             raise
         finally:
             if trace_token is not None:
                 CURRENT_CLOUD_TRACE.reset(trace_token)
             # Also covers a non-conforming ASGI app that returns without a terminal body event.
             finalize_logs()
+
+    def _record_response_message(self, stats: _ResponseState, message: Message, path: str, nonce: str) -> bool:
+        if message["type"] == "http.response.start":
+            stats.status = message["status"]
+            response_headers = MutableScopeHeaders(message)
+            cross_origin_resource = "access-control-allow-origin" in response_headers or (
+                stats.status in _CROSS_ORIGIN_MEDIA_STATUSES
+                and (path in _PUBLIC_MEDIA_PATHS or path.startswith("/static/img/"))
+            )
+            self._secure(response_headers, nonce, cross_origin_resource=cross_origin_resource)
+            if path in _MCP_PATHS:
+                # Protocol responses are per request. Prevent intermediaries
+                # from storing or transforming JSON-RPC envelopes.
+                response_headers["cache-control"] = "no-cache, no-transform"
+            stats.content_type = response_headers.get("content-type", "")
+            stats.content_length = response_headers.get("content-length", "")
+            return False
+        if message["type"] == "http.response.body":
+            stats.size_bytes += len(message.get("body", b""))
+            return not message.get("more_body", False)
+        if message["type"] == "http.response.pathsend":
+            # The server sends the whole file; its declared length is the body size.
+            stats.size_bytes = int(stats.content_length) if stats.content_length.isdecimal() else 0
+            return True
+        return False
+
+    def _emit_request_logs(
+        self,
+        scope: Scope,
+        *,
+        path: str,
+        stats: _ResponseState,
+        request_headers: Headers,
+        started_at: float,
+        cloud_trace: str,
+    ) -> None:
+        # Cloud Run records every production request in run.googleapis.com/requests.
+        if (
+            self.environment is Environment.DEVELOPMENT
+            and not path.startswith("/static/")
+            and path not in _SILENT_PATHS
+        ):
+            log_values: dict[str, object] = {
+                "method": scope.get("method", ""),
+                "path": log_path(path),
+                "status": stats.status,
+                "size_bytes": stats.size_bytes,
+                "duration_ms": round((perf_counter() - started_at) * 1000, 3),
+                **trace_fields(cloud_trace),
+            }
+            self.logger.info("http request processed", **log_values)
+        # HEAD probes (link checkers, unfurlers) and in-page fetch updates are not pageviews.
+        if (
+            scope.get("method") == "GET"
+            and stats.content_type.lower().startswith("text/html")
+            and not 300 <= stats.status < 400
+            and request_headers.get("x-requested-with", "").strip().lower() != "fetch"
+        ):
+            utm = _parse_utm_params(scope.get("query_string", b""))
+            self.logger.info(
+                ANALYTICS_LOG_NAME,
+                path=analytics_path(path, stats.status),
+                status=stats.status,
+                referer=referer_host(request_headers.get("referer", "")),
+                utm_source=analytics_dimension(utm.get("utm_source", "")),
+                utm_medium=analytics_dimension(utm.get("utm_medium", "")),
+                utm_campaign=analytics_dimension(utm.get("utm_campaign", "")),
+                bot=is_bot(request_headers.get("user-agent", "")),
+            )
 
     def _secure(self, headers: MutableScopeHeaders, nonce: str, *, cross_origin_resource: bool = False) -> None:
         headers["content-security-policy"] = _CONTENT_SECURITY_POLICY.format(nonce=nonce)

@@ -1,7 +1,5 @@
 """Immutable portfolio copy shared by HTML, JSON, feeds, and MCP."""
 
-import json
-from collections.abc import Mapping, Sequence
 from urllib.parse import urlencode
 
 from markdown_it import MarkdownIt
@@ -22,6 +20,8 @@ from www.models import (
     ThesisLink,
     WorkExperience,
 )
+from www.structured_data import build_home_structured_data, build_identity_graph
+from www.structured_data import json_ld as json_ld
 
 # Public professional details shared by HTML, JSON, structured data, and vCard.
 WORK_CITY = "Luxembourg"
@@ -431,96 +431,17 @@ def markdown_to_html(text: str) -> str:
     return rendered
 
 
-def _identity_graph() -> list[dict[str, object]]:
-    """Return the Person and WebSite nodes every page graph connects to."""
-    person_id = f"{METADATA.site_url}/#person"
-    website_id = f"{METADATA.site_url}/#website"
-    credentials = [
-        {
-            "@type": "EducationalOccupationalCredential",
-            "name": badge.title,
-            "url": badge.url,
-            "credentialCategory": "certification",
-            "recognizedBy": {"@type": "Organization", "name": badge.issuer},
-        }
-        for badge in BADGES
-        # The page labels the others "Past credential"; structured data claims only current ones.
-        if badge.active
-    ]
-    person = {
-        "@id": person_id,
-        "@type": "Person",
-        "name": METADATA.name,
-        "alternateName": METADATA.alternate_name,
-        "url": METADATA.site_url,
-        "image": f"{METADATA.site_url}/static/img/avatar.webp",
-        "email": f"mailto:{METADATA.email}",
-        "jobTitle": METADATA.job_title,
-        "description": METADATA.description,
-        "nationality": {"@type": "Country", "name": "France"},
-        "workLocation": {
-            "@type": "Place",
-            "address": {"@type": "PostalAddress", "addressLocality": WORK_CITY, "addressCountry": WORK_COUNTRY_CODE},
-        },
-        "knowsLanguage": [code for code, _ in LANGUAGES],
-        "knowsAbout": list(METADATA.keywords),
-        "hasOccupation": {
-            "@type": "Occupation",
-            "name": METADATA.job_title,
-            "skills": [card.title for card in EXPERTISE],
-        },
-        "alumniOf": {
-            "@type": "CollegeOrUniversity",
-            "name": "University of Luxembourg",
-            "sameAs": "https://www.uni.lu/en/",
-        },
-        "hasCredential": credentials,
-        "affiliation": [
-            {"@type": "Organization", "name": "Agentic AI Foundation"},
-            {"@type": "Organization", "name": "33N Ventures", "sameAs": "https://33n.vc/"},
-        ],
-        "sameAs": [*(social.url for social in METADATA.socials), *SAME_AS_PROFILES],
-    }
-    website = {
-        "@id": website_id,
-        "@type": "WebSite",
-        "name": METADATA.site_name,
-        "alternateName": [
-            METADATA.name,
-            f"{METADATA.name} ({METADATA.alternate_name})",
-            METADATA.site_url.removeprefix("https://"),
-        ],
-        "url": METADATA.site_url,
-        "description": METADATA.description,
-        "author": {"@id": person_id},
-    }
-    return [person, website]
-
-
-IDENTITY_GRAPH: tuple[dict[str, object], ...] = tuple(_identity_graph())
-
-
-def json_ld(graph: Sequence[Mapping[str, object]]) -> str:
-    return json.dumps(
-        {"@context": "https://schema.org", "@graph": list(graph)}, ensure_ascii=False, separators=(",", ":")
-    )
+IDENTITY_GRAPH: tuple[dict[str, object], ...] = build_identity_graph(
+    METADATA,
+    BADGES,
+    EXPERTISE,
+    SAME_AS_PROFILES,
+    work_city=WORK_CITY,
+    work_country_code=WORK_COUNTRY_CODE,
+    languages=LANGUAGES,
+)
 
 
 def get_structured_data() -> str:
     """Build the connected Person/WebSite/ProfilePage graph for the homepage."""
-    person_id = f"{METADATA.site_url}/#person"
-    profile_id = f"{METADATA.site_url}/#profile"
-    website_id = f"{METADATA.site_url}/#website"
-    graph: list[Mapping[str, object]] = [
-        *IDENTITY_GRAPH,
-        {
-            "@id": profile_id,
-            "@type": "ProfilePage",
-            "url": f"{METADATA.site_url}/",
-            "name": METADATA.title,
-            "description": METADATA.description,
-            "mainEntity": {"@id": person_id},
-            "isPartOf": {"@id": website_id},
-        },
-    ]
-    return json_ld(graph)
+    return build_home_structured_data(METADATA, IDENTITY_GRAPH)

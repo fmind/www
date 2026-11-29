@@ -177,28 +177,26 @@ def _gif_size(header: bytes) -> tuple[int, int] | None:
     return None
 
 
+def _next_jpeg_marker(image: BinaryIO) -> int | None:
+    byte = image.read(1)
+    while byte and byte != b"\xff":
+        byte = image.read(1)
+    while byte == b"\xff":
+        byte = image.read(1)
+    return byte[0] if byte else None
+
+
 def _jpeg_size(image: BinaryIO) -> tuple[int, int] | None:
     image.seek(0)
     if image.read(2) != b"\xff\xd8":
         return None
-    while True:
-        byte = image.read(1)
-        while byte and byte != b"\xff":
-            byte = image.read(1)
-        while byte == b"\xff":
-            byte = image.read(1)
-        if not byte:
-            return None
-        marker = byte[0]
-        if marker in (0xD8, 0xD9, 0x01) or 0xD0 <= marker <= 0xD7:
-            if marker == 0xD9:
-                return None
+    while (marker := _next_jpeg_marker(image)) is not None:
+        if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
             continue
-        length_bytes = image.read(2)
-        if len(length_bytes) != 2:
+        if marker in (0xD9, 0xDA):
             return None
-        length = int.from_bytes(length_bytes, "big")
-        if length < 2:
+        length_bytes = image.read(2)
+        if len(length_bytes) != 2 or (length := int.from_bytes(length_bytes, "big")) < 2:
             return None
         if marker in _JPEG_SOF_MARKERS:
             segment = image.read(5)
@@ -207,9 +205,8 @@ def _jpeg_size(image: BinaryIO) -> tuple[int, int] | None:
             height = int.from_bytes(segment[1:3], "big")
             width = int.from_bytes(segment[3:5], "big")
             return (width, height) if width > 0 and height > 0 else None
-        if marker == 0xDA:
-            return None
         image.seek(length - 2, os.SEEK_CUR)
+    return None
 
 
 def image_dimensions(path: Path) -> tuple[int, int]:

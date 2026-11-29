@@ -402,6 +402,32 @@ def article_sections(article: Article) -> tuple[ArticleSectionLink, ...]:
     )
 
 
+def _append_markdown_entry(lines: list[str], key: object, item: object, depth: int) -> None:
+    label = str(key).replace("_", " ").capitalize()
+    if isinstance(item, (dict, list)):
+        lines.append("  " * depth + f"- {label}:")
+        _append_markdown_value(lines, item, depth + 1)
+    elif item not in (None, ""):
+        lines.append("  " * depth + f"- {label}: {item}")
+
+
+def _append_markdown_value(lines: list[str], value: object, depth: int = 0) -> None:
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key not in _MARKDOWN_UI_KEYS:
+                _append_markdown_entry(lines, key, item, depth)
+    elif isinstance(value, list):
+        for item in value:
+            if isinstance(item, dict):
+                fields = [(k, v) for k, v in item.items() if k not in _MARKDOWN_UI_KEYS and v not in (None, "")]
+                for index, (key, child) in enumerate(fields):
+                    _append_markdown_entry(lines, key, child, depth if index == 0 else depth + 1)
+            else:
+                _append_markdown_value(lines, item, depth)
+    elif value not in (None, ""):
+        lines.append("  " * depth + f"- {value}")
+
+
 def render_home_markdown(articles: tuple[ArticleSummary, ...]) -> bytes:
     """Render the complete public portfolio without scraping its HTML layout or leaking UI-only keys."""
     profile = _PORTFOLIO_ADAPTER.dump_python(portfolio_snapshot(articles), mode="json")
@@ -412,36 +438,7 @@ def render_home_markdown(articles: tuple[ArticleSummary, ...]) -> bytes:
         "",
         f"[Agent guide]({METADATA.site_url}/agents)",
     ]
-
-    def append(value: object, depth: int = 0) -> None:
-        if isinstance(value, dict):
-            for key, item in value.items():
-                if key in _MARKDOWN_UI_KEYS:
-                    continue
-                label = str(key).replace("_", " ").capitalize()
-                if isinstance(item, (dict, list)):
-                    lines.append("  " * depth + f"- {label}:")
-                    append(item, depth + 1)
-                elif item not in (None, ""):
-                    lines.append("  " * depth + f"- {label}: {item}")
-        elif isinstance(value, list):
-            for item in value:
-                if isinstance(item, dict):
-                    fields = [(k, v) for k, v in item.items() if k not in _MARKDOWN_UI_KEYS and v not in (None, "")]
-                    for index, (key, child) in enumerate(fields):
-                        indent = depth if index == 0 else depth + 1
-                        label = str(key).replace("_", " ").capitalize()
-                        if isinstance(child, (dict, list)):
-                            lines.append("  " * indent + f"- {label}:")
-                            append(child, indent + 1)
-                        else:
-                            lines.append("  " * indent + f"- {label}: {child}")
-                else:
-                    append(item, depth)
-        elif value not in (None, ""):
-            lines.append("  " * depth + f"- {value}")
-
     for name, value in profile.items():
         lines.extend(("", "## " + name.replace("_", " ").capitalize(), ""))
-        append(value)
+        _append_markdown_value(lines, value)
     return ("\n".join(lines) + "\n").encode()
