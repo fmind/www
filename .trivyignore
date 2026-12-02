@@ -12,3 +12,10 @@
 # already probe /health. Duplicating that policy as dead image metadata would
 # create two health contracts while adding no runtime coverage.
 DS-0026
+
+# CVE-2026-140009 "ws: Memory exhaustion DoS via unbounded automatic pong responses".
+# Only present in the dev-only Lighthouse lockfile (.mise/locks/npm-lighthouse/13.5.0/aube-lock.yaml),
+# never shipped in the production image. Lighthouse only connects to local headless Chromium during
+# qualification tests, and relocking npm:lighthouse is blocked by aube trustPolicy=no-downgrade on
+# chromium-bidi@157.0.8090-0. Remove once npm:lighthouse can be relocked cleanly.
+CVE-2026-140009
