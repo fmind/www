@@ -30,6 +30,7 @@
 | [google_bigquery_dataset_iam_member.analytics_writer](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/bigquery_dataset_iam_member) | resource |
 | [google_billing_budget.website](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/billing_budget) | resource |
 | [google_cloud_run_domain_mapping.apex](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/cloud_run_domain_mapping) | resource |
+| [google_cloud_run_domain_mapping.mta_sts](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/cloud_run_domain_mapping) | resource |
 | [google_cloud_run_domain_mapping.www](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/cloud_run_domain_mapping) | resource |
 | [google_cloud_run_v2_service.web](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/cloud_run_v2_service) | resource |
 | [google_cloud_run_v2_service_iam_member.github_actions_run_developer](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/cloud_run_v2_service_iam_member) | resource |

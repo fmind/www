@@ -33,6 +33,7 @@ from www.snapshots import (
     Snapshot,
     has_encoded_slash,
     markdown_response,
+    mta_sts_policy,
     redirect,
     redirect_keeping_query,
     request_nonce,
@@ -145,6 +146,10 @@ def build_infrastructure_routes(
     def handle_security_policy() -> Response[bytes]:
         return static_response(security_policy(), "text/plain; charset=utf-8", DAY_CACHE)
 
+    @route("/.well-known/mta-sts.txt", http_method=READ_METHODS, sync_to_thread=False)
+    def handle_mta_sts_policy() -> Response[bytes]:
+        return static_response(mta_sts_policy(), "text/plain; charset=utf-8", DAY_CACHE)
+
     @route(
         ["/mcp/server-card", "/.well-known/mcp/server-card.json"],
         http_method=READ_METHODS,
@@ -172,6 +177,7 @@ def build_infrastructure_routes(
         health,
         root_file,
         handle_security_policy,
+        handle_mta_sts_policy,
         mcp_server_card,
     ]
 

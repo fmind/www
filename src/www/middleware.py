@@ -71,6 +71,7 @@ _SILENT_PATHS = frozenset(
         "/humans.txt",
         "/security.txt",
         "/.well-known/security.txt",
+        "/.well-known/mta-sts.txt",
     }
 )
 _PUBLIC_MEDIA_PATHS = frozenset({"/favicon.ico", "/logo.png", "/banner.png", "/portrait.jpg"})

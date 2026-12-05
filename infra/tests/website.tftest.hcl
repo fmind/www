@@ -200,8 +200,10 @@ run "custom_domain_contract" {
     condition = (
       google_cloud_run_domain_mapping.apex.name == "fmind.dev" &&
       google_cloud_run_domain_mapping.www.name == "www.fmind.dev" &&
+      google_cloud_run_domain_mapping.mta_sts.name == "mta-sts.fmind.dev" &&
       google_cloud_run_domain_mapping.apex.spec[0].route_name == google_cloud_run_v2_service.web.name &&
-      google_cloud_run_domain_mapping.www.spec[0].route_name == google_cloud_run_v2_service.web.name
+      google_cloud_run_domain_mapping.www.spec[0].route_name == google_cloud_run_v2_service.web.name &&
+      google_cloud_run_domain_mapping.mta_sts.spec[0].route_name == google_cloud_run_v2_service.web.name
     )
     error_message = "Both the apex and www hosts must route to the website service, which redirects the apex to www."
   }

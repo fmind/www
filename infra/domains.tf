@@ -49,3 +49,21 @@ resource "google_cloud_run_domain_mapping" "apex" {
     prevent_destroy = true
   }
 }
+
+# RFC 8461 MTA-STS policy host (https://mta-sts.fmind.dev/.well-known/mta-sts.txt).
+resource "google_cloud_run_domain_mapping" "mta_sts" {
+  location = var.region
+  name     = "mta-sts.${var.apex_domain}"
+
+  metadata {
+    namespace = var.project_id
+  }
+
+  spec {
+    route_name = google_cloud_run_v2_service.web.name
+  }
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}

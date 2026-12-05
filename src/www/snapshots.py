@@ -253,6 +253,11 @@ def security_policy() -> bytes:
     return body.encode()
 
 
+def mta_sts_policy() -> bytes:
+    # RFC 8461 MTA-STS policy for Google Workspace MX (testing mode before enforce).
+    return b"version: STSv1\nmode: testing\nmx: smtp.google.com\nmax_age: 86400\n"
+
+
 @dataclass(frozen=True, slots=True)
 class Publications:
     """Immutable pre-rendered feeds, schemas, Markdown exports, and static snapshots."""

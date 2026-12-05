@@ -584,6 +584,14 @@ def test_security_policy_has_a_live_rfc3339_expiry(client: AppClient) -> None:
         assert response.headers["cache-control"] == "public, max-age=86400, must-revalidate"
 
 
+def test_mta_sts_policy_serves_rfc8461_plaintext(client: AppClient) -> None:
+    response = client.get("/.well-known/mta-sts.txt", headers={"host": "mta-sts.fmind.dev"})
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "text/plain; charset=utf-8"
+    assert response.text == "version: STSv1\nmode: testing\nmx: smtp.google.com\nmax_age: 86400\n"
+    assert response.headers["cache-control"] == "public, max-age=86400, must-revalidate"
+
+
 def test_static_assets_have_content_hash_revalidation_without_download_headers(
     client: AppClient,
     snapshots: tuple[ApplicationAssets, ArticleCollection],
