@@ -53,6 +53,15 @@ class VerificationError(ValueError):
     """A public release invariant failed, with a safe diagnostic."""
 
 
+def _mapping(parent: Mapping[str, Any], key: str) -> Mapping[str, Any]:
+    value = parent.get(key)
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise VerificationError(f"service description {key} is not an object")
+    return value
+
+
 def _verify_latest_revision(service: Mapping[str, Any], image: str, commit: str) -> str:
     """Require the newest revision to be ready, observed, qualified, and within capacity policy."""
     status = service["status"]
@@ -61,15 +70,18 @@ def _verify_latest_revision(service: Mapping[str, Any], image: str, commit: str)
         raise VerificationError("latest revision is not ready")
     if not any(item.get("type") == "Ready" and item.get("status") == "True" for item in status["conditions"]):
         raise VerificationError("service is not ready")
-    if status["observedGeneration"] != service["metadata"]["generation"]:
+    service_metadata = _mapping(service, "metadata")
+    generation = service_metadata.get("generation")
+    if type(generation) is not int or status["observedGeneration"] != generation:
         raise VerificationError("latest service configuration has not been observed")
     template = service["spec"]["template"]
     if template["spec"]["containers"][0]["image"] != image:
         raise VerificationError("deployed image differs from qualified digest")
-    if template["metadata"]["labels"].get("commit-sha") != commit:
+    template_metadata = _mapping(template, "metadata")
+    if _mapping(template_metadata, "labels").get("commit-sha") != commit:
         raise VerificationError("deployed commit differs from qualified commit")
-    service_annotations = service["metadata"].get("annotations", {})
-    revision_annotations = template["metadata"].get("annotations", {})
+    service_annotations = _mapping(service_metadata, "annotations")
+    revision_annotations = _mapping(template_metadata, "annotations")
     if (
         service_annotations.get("run.googleapis.com/minScale", "0") != "0"
         or service_annotations.get("run.googleapis.com/maxScale") != "5"
@@ -222,6 +234,7 @@ def main(arguments: Sequence[str] = (), *, environment: Mapping[str, str] | None
             f"Verified {revision}: {commit}, {image}, 100% traffic, scale-to-zero, public health/discovery/MCP\n"
         )
     except (
+        AttributeError,
         KeyError,
         IndexError,
         TypeError,

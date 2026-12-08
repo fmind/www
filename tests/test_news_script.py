@@ -11,6 +11,7 @@ import shutil
 import ssl
 import subprocess
 import sys
+import time
 import urllib.request
 import zlib
 from collections.abc import Mapping
@@ -264,6 +265,15 @@ def test_arxiv_rejects_xml_dtd_and_entity_declarations(payload: str) -> None:
         "10.0.0.5",
         "64:ff9b::7f00:1",
         "64:ff9b::a9fe:a9fe",
+        "64:ff9b:1::1",
+        "::127.0.0.1",
+        "::169.254.169.254",
+        "::ffff:0:127.0.0.1",
+        "::ffff:0:169.254.169.254",
+        "fec0::1",
+        "2002:7f00:1::1",
+        "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+        "2001:4860:4860::8888%eth0",
     ],
 )
 def test_public_https_connection_rejects_non_global_addresses(monkeypatch: pytest.MonkeyPatch, address: str) -> None:
@@ -646,7 +656,7 @@ def test_page_keeps_custom_elements_that_share_a_boilerplate_prefix() -> None:
 def test_page_searches_each_unclosed_tag_for_a_closer_only_once(monkeypatch: pytest.MonkeyPatch) -> None:
     # Each unclosed opener used to rescan to the end of the page: about 20 minutes for 70,000 repeats.
     # Counting the closer searches checks that bound without a wall clock.
-    page = "<svg><main><nav>" * 1_000 + "<article><p>body text</p></article>"
+    page = "<title><svg><main><nav>" * 1_000 + "<article>" + "<p>" * 1_000 + "body text</article>"
     compile_pattern = re.compile
     closers: list[str] = []
 
@@ -655,12 +665,22 @@ def test_page_searches_each_unclosed_tag_for_a_closer_only_once(monkeypatch: pyt
             closers.append(pattern)
         return compile_pattern(pattern, flags)
 
-    monkeypatch.setattr(news_fetch.re, "compile", recording_compile)
+    monkeypatch.setattr(re, "compile", recording_compile)
 
     facts = news_fetch.source_facts("https://example.com/a", FakeWeb({"https://example.com/a": page}))
 
     assert facts["excerpt"] == "body text"
-    assert closers == [r"</svg\s*>", r"</nav\s*>", r"</main\s*>", r"</article\s*>"]
+    assert closers == [r"</title\s*>", r"</svg\s*>", r"</nav\s*>", r"</main\s*>", r"</article\s*>", r"</p\s*>"]
+
+
+def test_page_handles_repeated_unclosed_angle_openers_in_linear_time() -> None:
+    payload = "<title " * 15_000 + "<p " * 15_000 + "<" * 15_000
+    started = time.perf_counter()
+    facts = news_fetch.source_facts("https://example.com/a", FakeWeb({"https://example.com/a": payload}))
+    elapsed = time.perf_counter() - started
+
+    assert facts["status"] == "fetch_error"
+    assert elapsed < 0.5
 
 
 def test_main_prints_json_and_names_invalid_content(
@@ -922,6 +942,7 @@ def test_agy_writer_denies_every_tool(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert news.agy_writer("prompt") == {"items": []}
     command = calls[0]
+    assert command[command.index("--model") + 1] == "gemini-4-hydrogen-high"
     assert "--dangerously-skip-permissions" not in command
     denied = json.loads(command[command.index("--settings") + 1])["permissions"]["deny"]
     assert set(denied) == {
@@ -986,8 +1007,10 @@ def test_git_never_prompts_and_names_a_timeout(tmp_path: Path, monkeypatch: pyte
 
 
 def test_meta_and_writer_envelope_hardening(monkeypatch: pytest.MonkeyPatch) -> None:
+    from scripts._news_extract import first_match, meta_patterns
+
     html = '<meta data-rh="true" property="og:title" lang="en" content="Multi-Attr Title">'
-    assert news_fetch._first(news_fetch._meta("og:title"), html) == "Multi-Attr Title"  # noqa: SLF001
+    assert first_match(meta_patterns("og:title"), html) == "Multi-Attr Title"
     assert "link-shared document" in news.skip_reason(
         {"status": "ok", "url": "https://example.com/go", "final_url": "https://docs.google.com/document/d/1"}
     )

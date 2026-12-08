@@ -1,5 +1,7 @@
 """HTTP boundary and privacy tests."""
 
+import asyncio
+from collections.abc import Callable
 from typing import Any, cast
 
 import pytest
@@ -298,6 +300,51 @@ async def test_escaping_exception_is_finalized_as_a_server_error() -> None:
     assert values["path"] == "/boom"
     assert values["status"] == 500
     assert values["size_bytes"] == 0
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("error_factory", [asyncio.CancelledError, lambda: ConnectionResetError("client closed")])
+async def test_post_headers_disconnect_does_not_overwrite_status_or_log_fake_500_pageview(
+    error_factory: Callable[[], BaseException],
+) -> None:
+    logger = RecordingLogger()
+
+    async def html_app(_scope: Scope, _receive: Receive, send: Send) -> None:
+        headers = [(b"content-type", b"text/html; charset=utf-8")]
+        await send({"type": "http.response.start", "status": 200, "headers": headers})
+        await send({"type": "http.response.body", "body": b"<p>hi</p>", "more_body": False})
+
+    async def fail_on_body(message: Message) -> None:
+        if message["type"] == "http.response.body":
+            raise error_factory()
+
+    middleware = SiteMiddleware(cast(ASGIApp, html_app), Config(environment=Environment.DEVELOPMENT), logger)
+    with pytest.raises((asyncio.CancelledError, ConnectionResetError)):
+        await middleware(asgi_scope(raw_path=b"/articles/"), _disconnected, fail_on_body)
+
+    assert all(event != "analytics_pageview" for event, _ in logger.records)
+    assert len(logger.records) == 1
+    event, values = logger.records[0]
+    assert event == "http request processed"
+    assert values["status"] == 200
+
+
+@pytest.mark.anyio
+async def test_pre_headers_cancellation_does_not_log_200_or_pageview() -> None:
+    logger = RecordingLogger()
+
+    async def cancelled_app(_scope: Scope, _receive: Receive, _send: Send) -> None:
+        raise asyncio.CancelledError
+
+    middleware = SiteMiddleware(cast(ASGIApp, cancelled_app), Config(environment=Environment.DEVELOPMENT), logger)
+    with pytest.raises(asyncio.CancelledError):
+        await middleware(asgi_scope(raw_path=b"/articles/"), _disconnected, _discard)
+
+    assert all(event != "analytics_pageview" for event, _ in logger.records)
+    assert len(logger.records) == 1
+    event, values = logger.records[0]
+    assert event == "http request processed"
+    assert values["status"] == 499
 
 
 @pytest.mark.anyio

@@ -1,5 +1,6 @@
 """Security, request logging, and privacy-preserving analytics middleware."""
 
+import asyncio
 import re
 import secrets
 from dataclasses import dataclass
@@ -252,6 +253,8 @@ class _ResponseState:
     size_bytes: int = 0
     content_type: str = ""
     content_length: str = ""
+    started: bool = False
+    aborted: bool = False
     finalized: bool = False
 
 
@@ -315,6 +318,8 @@ class SiteMiddleware:
         async def send_wrapper(message: Message) -> None:
             terminal = self._record_response_message(stats, message, path, nonce)
             await send(message)
+            if message["type"] == "http.response.start":
+                stats.started = True
             # Finalize on the terminal response event so the logged size is complete before returning.
             if terminal:
                 finalize_logs()
@@ -330,10 +335,13 @@ class SiteMiddleware:
         trace_token = CURRENT_CLOUD_TRACE.set(cloud_trace) if cloud_trace else None
         try:
             await self.app(scope, receive, send_wrapper)
-        except BaseException:
-            # The server owns exception rendering, but an escaping failure must
-            # still be represented honestly in the request log.
-            stats.status = 500
+        except BaseException as exc:
+            # The server owns exception rendering, but an escaping failure before headers
+            # are sent must still be represented honestly in the request log; never overwrite
+            # a sent status or emit a phantom /500 analytics pageview on disconnect/cancellation.
+            stats.aborted = True
+            if not stats.started:
+                stats.status = 499 if isinstance(exc, asyncio.CancelledError) else 500
             raise
         finally:
             if trace_token is not None:
@@ -393,7 +401,8 @@ class SiteMiddleware:
             self.logger.info("http request processed", **log_values)
         # HEAD probes (link checkers, unfurlers) and in-page fetch updates are not pageviews.
         if (
-            scope.get("method") == "GET"
+            not stats.aborted
+            and scope.get("method") == "GET"
             and stats.content_type.lower().startswith("text/html")
             and not 300 <= stats.status < 400
             and request_headers.get("x-requested-with", "").strip().lower() != "fetch"

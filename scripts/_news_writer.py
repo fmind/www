@@ -11,7 +11,7 @@ from typing import Any
 from www.news import NewsError, NewsItem, canonicalize_url
 
 SKILL = Path(".agents/skills/news/SKILL.md")
-WRITER_MODEL = "gemini-3.8-flash-high"
+WRITER_MODEL = "gemini-4-hydrogen-high"
 WRITER_TIMEOUT_SECONDS = 360
 WRITER_ATTEMPTS = 2
 PROMPT_LIMIT = 100_000  # stays under Linux's 128 KiB limit for one argument

@@ -106,6 +106,31 @@ def test_stale_status_fails(service: dict[str, Any]) -> None:
         verify_service(service, IMAGE, COMMIT)
 
 
+@pytest.mark.parametrize("null_field", ["service_annotations", "revision_annotations", "revision_labels"])
+def test_null_metadata_maps_fail_closed_without_attribute_error(service: dict[str, Any], null_field: str) -> None:
+    if null_field == "service_annotations":
+        service["metadata"]["annotations"] = None
+    elif null_field == "revision_annotations":
+        service["spec"]["template"]["metadata"]["annotations"] = None
+    else:
+        service["spec"]["template"]["metadata"]["labels"] = None
+    with pytest.raises(verify_deployment.VerificationError):
+        verify_service(service, IMAGE, COMMIT)
+
+
+def test_missing_or_null_generation_fails_closed_even_when_observed_is_null(service: dict[str, Any]) -> None:
+    service["metadata"].pop("generation")
+    service["status"]["observedGeneration"] = None
+    with pytest.raises(verify_deployment.VerificationError, match="not been observed"):
+        verify_service(service, IMAGE, COMMIT)
+
+
+def test_non_mapping_metadata_field_fails_closed(service: dict[str, Any]) -> None:
+    service["spec"]["template"]["metadata"]["labels"] = ["not-a-dict"]
+    with pytest.raises(verify_deployment.VerificationError, match="labels is not an object"):
+        verify_service(service, IMAGE, COMMIT)
+
+
 @pytest.mark.parametrize(("http_status", "health"), [(200, "ok"), (503, "error"), (200, "error")])
 def test_release_command_checks_public_health(
     service: dict[str, Any],

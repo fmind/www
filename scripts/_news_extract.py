@@ -16,8 +16,10 @@ AISTUDIO_PAGES = "https://www.gstatic.com/aistudio-static/editorial/pages"
 type Fetch = Callable[[str], tuple[str, str]]
 
 # The lookahead ends the tag name, so custom elements such as <nav-menu> or <main-content> do not match.
-_BOILERPLATE = re.compile(r"<(script|style|noscript|nav|header|footer|aside|svg|form)(?=[\s/>])[^>]*>", re.IGNORECASE)
-_SCOPE = re.compile(r"<(article|main)(?=[\s/>])[^>]*>", re.IGNORECASE)
+_BOILERPLATE = re.compile(r"<(script|style|noscript|nav|header|footer|aside|svg|form)(?=[\s/>])[^<>]*>", re.IGNORECASE)
+_SCOPE = re.compile(r"<(article|main)(?=[\s/>])[^<>]*>", re.IGNORECASE)
+_TITLE = re.compile(r"<(title)(?=[\s>])[^<>]*>", re.IGNORECASE)
+_PARAGRAPH = re.compile(r"<(p)(?=[\s>])[^<>]*>", re.IGNORECASE)
 _EDITORIAL_KEYS = frozenset({"headline", "subhead", "body", "text", "description"})
 
 
@@ -85,7 +87,7 @@ def _x(url: str, fetch: Fetch) -> dict[str, str]:
     _, oembed = fetch(f"https://publish.twitter.com/oembed?url={quote(url, safe='')}")
     data = _json_object(oembed)
     author = _clean(data.get("author_name", ""))
-    text = _clean(re.sub(r"<[^>]+>", " ", data.get("html", "")))
+    text = _clean(re.sub(r"<[^<>]+>", " ", data.get("html", "")))
     return {"title": f"{author} on X" if author else "X post", "description": text[:600], "excerpt": text}
 
 
@@ -112,7 +114,7 @@ def _github(url: str, fetch: Fetch) -> dict[str, str]:
     readme = re.sub(r"```.*?```", " ", readme, flags=re.DOTALL)
     readme = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", readme)
     readme = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", readme)
-    readme_text = _clean(re.sub(r"<[^>]+>", " ", readme))
+    readme_text = _clean(re.sub(r"<[^<>]+>", " ", readme))
     if not description and not readme_text:
         return result
     facts = [
@@ -165,7 +167,10 @@ def _blocks(text: str, opener: re.Pattern[str]) -> Iterator[tuple[re.Match[str],
 
 def _page(url: str, fetch: Fetch) -> dict[str, str]:
     final_url, page = fetch(url)
-    title = first_match((*meta_patterns("og:title"), r"<title[^>]*>(.*?)</title>"), page)
+    title = first_match(meta_patterns("og:title"), page) or next(
+        (cleaned for start, end in _blocks(page, _TITLE) if (cleaned := _clean(page[start.end() : end.start()]))),
+        "",
+    )
     description = first_match((*meta_patterns("og:description"), *meta_patterns("description")), page)
     parts, position = [], 0
     for start, end in _blocks(page, _BOILERPLATE):
@@ -173,8 +178,8 @@ def _page(url: str, fetch: Fetch) -> dict[str, str]:
         position = end.end()
     body = "".join((*parts, page[position:]))
     scope = next((body[start.end() : end.start()] for start, end in _blocks(body, _SCOPE)), body)
-    paragraphs = " ".join(re.findall(r"<p\b[^>]*>(.*?)</p>", scope, re.IGNORECASE | re.DOTALL))
-    text = _clean(re.sub(r"<[^>]+>", " ", paragraphs or scope))
+    paragraphs = " ".join(scope[start.end() : end.start()] for start, end in _blocks(scope, _PARAGRAPH))
+    text = _clean(re.sub(r"<[^<>]+>", " ", paragraphs or scope))
     words = len(text.split())
     facts = {"title": title, "description": description, "excerpt": text}
     if final_url and final_url != url:
@@ -188,7 +193,7 @@ def _collect_editorial_text(node: object, pieces: list[str]) -> None:
     if isinstance(node, dict):
         for key, value in node.items():
             if key in _EDITORIAL_KEYS and isinstance(value, str):
-                cleaned = _clean(re.sub(r"<[^>]+>", " ", value))
+                cleaned = _clean(re.sub(r"<[^<>]+>", " ", value))
                 if cleaned:
                     pieces.append(cleaned)
             else:
@@ -205,7 +210,7 @@ def _aistudio(url: str, fetch: Fetch) -> dict[str, str]:
         _, text = fetch(f"https://aistudio.google.com/{stem}.md")
         match = re.search(r"^#[ \t]+([^\n]+?)(?:[ \t]+\{%[^\n]*)?$", text, re.MULTILINE)
         title = _clean(match[1]) if match else ""
-        body = _clean(re.sub(r"<[^>]+>|\{%.*?%\}", " ", text))
+        body = _clean(re.sub(r"<[^<>]+>|\{%.*?%\}", " ", text))
         return {"title": title, "description": body[:600], "excerpt": body}
     if not path.startswith("learn/"):
         return _page(url, fetch)

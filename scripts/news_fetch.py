@@ -2,7 +2,6 @@
 
 import http.client
 import ipaddress
-import re
 import socket
 import ssl
 import time
@@ -21,15 +20,10 @@ from scripts._news_extract import (
     AISTUDIO_PAGES as AISTUDIO_PAGES,
 )
 from scripts._news_extract import (
-    EXCERPT_LIMIT as EXCERPT_LIMIT,
-)
-from scripts._news_extract import (
     Fetch as Fetch,
 )
 from scripts._news_extract import (
     extract_source_facts,
-    first_match,
-    meta_patterns,
 )
 from scripts._news_extract import (
     normalized_host as normalized_host,
@@ -44,11 +38,6 @@ SHORTENERS = frozenset({"t.co", "bit.ly", "tinyurl.com", "lnkd.in", "buff.ly"})
 USER_AGENT = "Mozilla/5.0 (compatible; fmind-news; +https://www.fmind.dev/news/)"
 ACCEPT_HEADER = "text/html,application/xhtml+xml,application/xml;q=0.9,application/json;q=0.8,*/*;q=0.7"
 _GZIP_MAGIC = b"\x1f\x8b"
-
-# Kept on this module for unit tests that import helpers or spy on `re.compile`.
-_RE_MODULE = re
-_first = first_match
-_meta = meta_patterns
 
 
 def _validate_https_url(url: str, *, context: str = "refusing") -> None:
@@ -106,9 +95,36 @@ def _tls_context() -> ssl.SSLContext:
 
 
 _TLS_CONTEXT = _tls_context()
-# RFC 6052 Well-Known Prefix embeds arbitrary IPv4 addresses (including loopback and
-# cloud metadata) inside IPv6; Python's ipaddress marks 64:ff9b::/96 as global.
-_RFC6052_NAT64 = ipaddress.IPv6Network("64:ff9b::/96")
+# CPython marks IPv4-compatible (::/96), SIIT IPv4-translated (::ffff:0:0:0/96),
+# NAT64 (64:ff9b::/96), and deprecated site-local (fec0::/10) as is_global.
+_NON_PUBLIC_IPV6_NETWORKS = (
+    ipaddress.IPv6Network("::/96"),
+    ipaddress.IPv6Network("::ffff:0:0:0/96"),
+    ipaddress.IPv6Network("64:ff9b::/96"),
+    ipaddress.IPv6Network("64:ff9b:1::/48"),
+)
+
+
+def _is_public_address(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Return True only for globally routable unicast addresses without transition/scope-ID bypasses."""
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.scope_id is not None or address.is_site_local:
+            return False
+        if any(address in network for network in _NON_PUBLIC_IPV6_NETWORKS):
+            return False
+        if address.ipv4_mapped is not None:
+            return _is_public_address(address.ipv4_mapped)
+        if address.sixtofour is not None or address.teredo is not None:
+            return False
+    return (
+        address.is_global
+        and not address.is_private
+        and not address.is_reserved
+        and not address.is_multicast
+        and not address.is_loopback
+        and not address.is_link_local
+        and not address.is_unspecified
+    )
 
 
 class PublicHTTPSConnection(http.client.HTTPSConnection):
@@ -120,14 +136,7 @@ class PublicHTTPSConnection(http.client.HTTPSConnection):
             raise OSError(f"{self.host}: no address found")
         for _, _, _, _, sockaddr in infos:
             address = ipaddress.ip_address(sockaddr[0])
-            effective = (
-                address.ipv4_mapped if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped else address
-            )
-            if (
-                not effective.is_global
-                or effective.is_multicast
-                or (isinstance(address, ipaddress.IPv6Address) and address in _RFC6052_NAT64)
-            ):
+            if not _is_public_address(address):
                 raise ValueError(f"refusing non-global address {address} for {self.host}")
         last_error: OSError | None = None
         for family, socktype, proto, _, sockaddr in infos:
