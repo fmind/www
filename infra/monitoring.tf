@@ -11,7 +11,7 @@
 locals {
   # Alert emails link these public runbooks directly on main.
   runbook_deployment = "https://github.com/fmind/www/blob/main/README.md#deployment"
-  runbook_infra      = "https://github.com/fmind/www/blob/main/.agents/skills/infra/SKILL.md"
+  runbook_infra      = "https://github.com/fmind/www/blob/main/.agents/skills/www-infra/SKILL.md"
   uptime_check_ids = [
     google_monitoring_uptime_check_config.health.uptime_check_id,
     google_monitoring_uptime_check_config.apex.uptime_check_id,

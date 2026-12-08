@@ -1,5 +1,5 @@
 ---
-name: infra
+name: www-infra
 description: Change www.fmind.dev GCP resources under infra/ with OpenTofu while preserving state, cost, and WIF gates.
 license: MIT
 metadata:
@@ -7,7 +7,7 @@ metadata:
   author: Médéric HURIER (Fmind)
   source: github.com/fmind/www
   created: "2026-08-07"
-  updated: "2026-11-22"
+  updated: "2026-12-07"
 ---
 
 # Infrastructure

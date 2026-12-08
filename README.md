@@ -26,7 +26,7 @@ Open `http://localhost:8080` (`PORT=8081` overrides the port; `GRANIAN_HOST=0.0.
 | Command                                        | Purpose                                                                                             |
 | ---------------------------------------------- | --------------------------------------------------------------------------------------------------- |
 | `mise run all`                                 | Static checks, CSS build, pytest, OCI build/scan/smoke, and Chromium journeys                       |
-| `mise run check`                               | Offline `check:local` (pre-commit) + network `check:network` (`uv`/npm/Trivy + OpenTofu, pre-push)  |
+| `mise run check`                               | Offline `check:local` + network `check:network` (`uv`/npm/Trivy + OpenTofu)                         |
 | `mise run test`                                | Offline pytest (branch coverage, warnings as errors)                                                |
 | `mise run test:browser` / `test:browser:cross` | Chromium journeys (`:8096`), or Firefox/WebKit smoke (`:8097`, after `install:browser:cross`)       |
 | `mise run test:lighthouse:local`               | 18-audit desktop/mobile Lighthouse matrix (`:8098`, `tmp/lighthouse/`; score `1` in every category) |
@@ -43,7 +43,7 @@ Targeting production:
 
 ## Deployment
 
-Cloud Run serves [www.fmind.dev](https://www.fmind.dev/) in `www-fmind-dev` (`europe-west1`) with scale-to-zero (`min_instance_count = 0` on service and revision, max `5`, request-based CPU, `1` CPU, `512 MiB`, concurrency `32`, `30s` timeout). [`infra/`](infra/) and [infra](.agents/skills/infra/SKILL.md) manage Cloud Run, Artifact Registry, keyless Workload Identity Federation, alerts, and remote state (`gs://www-fmind-dev-tfstate/infra/state`); OpenTofu ignores the image and CI-managed traffic.
+Cloud Run serves [www.fmind.dev](https://www.fmind.dev/) in `www-fmind-dev` (`europe-west1`) with scale-to-zero (`min_instance_count = 0` on service and revision, max `5`, request-based CPU, `1` CPU, `512 MiB`, concurrency `32`, `30s` timeout). [`infra/`](infra/) and [www-infra](.agents/skills/www-infra/SKILL.md) manage Cloud Run, Artifact Registry, keyless Workload Identity Federation, alerts, and remote state (`gs://www-fmind-dev-tfstate/infra/state`); OpenTofu ignores the image and CI-managed traffic.
 
 Pushing to `main` runs `mise run all`, verifies `main` HEAD before build and rollout, and pushes a non-root image with SBOM and provenance. It then runs `mise run deploy <digest-ref> <commit-sha>`, which gates Trivy, image smoke tests, no-traffic candidate health/digest/commit checks, 100% traffic cutover, tag cleanup, and `test:deployed`:
 

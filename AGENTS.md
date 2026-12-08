@@ -12,7 +12,7 @@ Personal website and portfolio for [Médéric Hurier (Fmind)](https://www.fmind.
 
 ## Commands
 
-- **Fast loop**: `mise run build:css` once, then `uv run --locked pytest tests/<file>.py`; run `check:links`, `test:browser:cross`, or `test:lighthouse:local` when affected.
+- **Fast loop**: `mise run build:css` once, then `uv run --locked pytest tests/<file>.py`; run `mise run format` to format sources, and `check:links`, `test:browser:cross`, or `test:lighthouse:local` when affected.
 - **Full gate**: `mise run all` with zero warnings in the foreground (background runs can OOM; copy `mise.local.toml` with `IMAGE_PLATFORM = "linux/arm64"` into ARM64 worktrees so `build:image` avoids QEMU crashes).
 - **Deploy**: Pushing `main` deploys production ([README](README.md#deployment)).
 
@@ -21,4 +21,4 @@ Personal website and portfolio for [Médéric Hurier (Fmind)](https://www.fmind.
 - **`src/www/` & `tests/`**: Litestar app, content/news engines, rendering/templates, decision tools (`sites/`), packaged visitor skill (`agent_skills/`), and automated tests.
 - **`content/` & `assets/`**: Authoritative articles, daily news, private portrait masters, and source CSS/media.
 - **`scripts/` & `infra/`**: Asset generators (excluded from runtime image) and OpenTofu GCP config.
-- **`.agents/skills/` & policies**: Repo workflows (`article`, `news`, `site`, `infra`, `release`, `website-analytics`, `finops-analytics`), [README.md](README.md), and [SECURITY.md](SECURITY.md).
+- **`.agents/skills/` & policies**: Repo workflows (`article`, `news`, `site`, `www-infra`, `release`, `website-analytics`, `finops-analytics`), [README.md](README.md), and [SECURITY.md](SECURITY.md).
