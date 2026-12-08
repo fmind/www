@@ -30,12 +30,6 @@ from www.mcp_models import (
     BRIEF_LIMIT as BRIEF_LIMIT,
 )
 from www.mcp_models import (
-    DEFAULT_SEARCH_RESULTS as DEFAULT_SEARCH_RESULTS,
-)
-from www.mcp_models import (
-    MAXIMUM_SEARCH_RESULTS as MAXIMUM_SEARCH_RESULTS,
-)
-from www.mcp_models import (
     MCP_PROFILE_URI as MCP_PROFILE_URI,
 )
 from www.mcp_models import (
@@ -45,31 +39,7 @@ from www.mcp_models import (
     ArticleResult as ArticleResult,
 )
 from www.mcp_models import (
-    CertificationsResult as CertificationsResult,
-)
-from www.mcp_models import (
-    ExperienceResult as ExperienceResult,
-)
-from www.mcp_models import (
     NewsResult as NewsResult,
-)
-from www.mcp_models import (
-    ProfileResult as ProfileResult,
-)
-from www.mcp_models import (
-    ProjectsResult as ProjectsResult,
-)
-from www.mcp_models import (
-    PublicationsResult as PublicationsResult,
-)
-from www.mcp_models import (
-    SearchArticlesResult as SearchArticlesResult,
-)
-from www.mcp_models import (
-    SearchNewsResult as SearchNewsResult,
-)
-from www.mcp_models import (
-    ServicesResult as ServicesResult,
 )
 from www.mcp_tools import (
     register_article_tools,

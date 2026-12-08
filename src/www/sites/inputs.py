@@ -33,9 +33,6 @@ from .query import (
     Query as Query,
 )
 from .query import (
-    QueryValue as QueryValue,
-)
-from .query import (
     demand_preset as demand_preset,
 )
 from .query import (

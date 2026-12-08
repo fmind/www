@@ -14,7 +14,8 @@ from jinja2 import PackageLoader, StrictUndefined, UndefinedError
 from litestar import Litestar
 from litestar.testing import TestClient
 
-from www import content, rendering
+from www import rendering
+from www.article_media import TEMPLATE_IDS
 from www.assets import ApplicationAssets
 from www.content import ArticleCollection, visible_articles
 from www.data import (
@@ -488,4 +489,4 @@ def test_every_page_keeps_ids_unique_and_article_template_ids_reserved(
             assert article.html in html
             # Body headings de-duplicate against these ids, so the list must cover every template id.
             template_ids = set(re.findall(r'\bid="([^"]+)"', html.replace(article.html, "")))
-            assert template_ids <= content._TEMPLATE_IDS, path  # noqa: SLF001
+            assert template_ids <= TEMPLATE_IDS, path

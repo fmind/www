@@ -20,37 +20,16 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import BaseModel, Field, ValidationError
 
 from scripts._analytics_report import (
-    BURST_PER_HOUR as BURST_PER_HOUR,
-)
-from scripts._analytics_report import (
-    BURST_PER_MINUTE as BURST_PER_MINUTE,
-)
-from scripts._analytics_report import (
     EVENT as EVENT,
 )
 from scripts._analytics_report import (
     PROJECT as PROJECT,
 )
 from scripts._analytics_report import (
-    SAME_SITE_HOSTS as SAME_SITE_HOSTS,
-)
-from scripts._analytics_report import (
-    TABLE as TABLE,
-)
-from scripts._analytics_report import (
     Event as Event,
 )
 from scripts._analytics_report import (
     boundary as boundary,
-)
-from scripts._analytics_report import (
-    breakdown as breakdown,
-)
-from scripts._analytics_report import (
-    burst_indexes as burst_indexes,
-)
-from scripts._analytics_report import (
-    human_events as human_events,
 )
 from scripts._analytics_report import (
     partitions as partitions,

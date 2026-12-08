@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from html.parser import HTMLParser
-from typing import Final, cast
+from typing import Any, Final, cast
 
 from jinja2 import Environment, PackageLoader, StrictUndefined, select_autoescape
 from markupsafe import Markup
@@ -152,7 +152,7 @@ def create_environment(
         undefined=StrictUndefined,
         auto_reload=False,
     )
-    template_globals = cast(MutableMapping[str, object], environment.globals)
+    template_globals = cast(MutableMapping[str, Any], environment.globals)
     template_globals.update(
         {
             "article_filter_url": article_filter_url,

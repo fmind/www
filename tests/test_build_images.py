@@ -499,7 +499,7 @@ def test_failed_atomic_fsync_preserves_target_and_cleans_temporary_file(
     def fail_fsync(_descriptor: int) -> None:
         raise OSError("interrupted fsync")
 
-    monkeypatch.setattr(images.os, "fsync", fail_fsync)
+    monkeypatch.setattr(os, "fsync", fail_fsync)
     with pytest.raises(images.ImageDerivativeError, match=rf'^write "{target}": interrupted fsync$'):
         images.generate_derivatives(tmp_path, output=StringIO(), lock_path=_lock(tmp_path))
 

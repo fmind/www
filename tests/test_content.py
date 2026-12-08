@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 import pytest
 from PIL import Image
 
-import www.content as content_module
+from www.article_media import render_markdown, resolve_image_size
 from www.assets import ApplicationAssets
 from www.content import (
     FIGURE_SIZES,
@@ -252,7 +252,7 @@ def test_webp_dimensions_use_bounded_headers(
     path = tmp_path / "image.webp"
     path.write_bytes(webp_image(37, 19, kind))
 
-    assert content_module._image_size(tmp_path, "/static/image.webp") == (37, 19)  # noqa: SLF001
+    assert resolve_image_size(tmp_path, "/static/image.webp") == (37, 19)
 
 
 def test_webp_dimensions_reject_malformed_riff_and_chunk_bounds(tmp_path: Path) -> None:
@@ -610,11 +610,11 @@ def test_social_image_alt_reuses_the_body_cover_alt_and_falls_back_to_the_title(
 )
 def test_markdown_export_rewrites_only_rendered_links(source: str, expected: str) -> None:
     # The export reuses the page renderer's parse, so it rewrites exactly the links the page renders.
-    assert content_module._render_markdown(source).markdown == expected  # noqa: SLF001
+    assert render_markdown(source).markdown == expected
 
 
 def test_search_text_keeps_visible_words_and_drops_link_and_image_destinations() -> None:
-    rendered = content_module._render_markdown(  # noqa: SLF001
+    rendered = render_markdown(
         "## Heading\n\n[watch](https://youtube.com/x) `code` ![Alt words](/static/img/a.webp)"
         " [ref][r]^[inline note]\n\n```python\nprint()\n```\n\n[r]: https://medium.com/y\n"
     )
@@ -663,14 +663,14 @@ def test_article_search_matches_link_text_but_not_its_destination(tmp_path: Path
 
 def test_known_image_sizes_skip_reading_media_but_keep_path_validation(tmp_path: Path) -> None:
     known = {"/static/missing.webp": (10, 5)}
-    assert content_module._image_size(tmp_path, "/static/missing.webp", known) == (10, 5)  # noqa: SLF001
+    assert resolve_image_size(tmp_path, "/static/missing.webp", known) == (10, 5)
     with pytest.raises(ArticleError, match="escapes the static asset tree"):
-        content_module._image_size(tmp_path, "/static/../outside.webp", {"/static/../outside.webp": (1, 1)})  # noqa: SLF001
+        resolve_image_size(tmp_path, "/static/../outside.webp", {"/static/../outside.webp": (1, 1)})
 
 
 def test_shortcut_reference_before_parenthesized_prose_resolves_cleanly() -> None:
     source_md = "See [Guide] (for details).\n\n[Guide]: /articles/example/\n"
-    rendered = content_module._render_markdown(source_md).markdown  # noqa: SLF001
+    rendered = render_markdown(source_md).markdown
     assert "[Guide](https://www.fmind.dev/articles/example/) (for details)." in rendered
 
 

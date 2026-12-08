@@ -25,19 +25,10 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp_types import Implementation, TextContent, TextResourceContents
 
 from scripts._image_docker import (
-    COMMAND_OUTPUT_LIMIT as COMMAND_OUTPUT_LIMIT,
-)
-from scripts._image_docker import (
     CONTAINER_PORT as CONTAINER_PORT,
 )
 from scripts._image_docker import (
-    EXPECTED_UID as EXPECTED_UID,
-)
-from scripts._image_docker import (
     HEALTH_TIMEOUT_SECONDS as HEALTH_TIMEOUT_SECONDS,
-)
-from scripts._image_docker import (
-    IMAGE_ARCHIVE as IMAGE_ARCHIVE,
 )
 from scripts._image_docker import (
     CommandResult as CommandResult,
@@ -71,9 +62,6 @@ from scripts._image_docker import (
 )
 from scripts._image_docker import (
     parse_container_id as parse_container_id,
-)
-from scripts._image_docker import (
-    parse_image_id as parse_image_id,
 )
 from scripts._image_docker import (
     parse_loaded_reference as parse_loaded_reference,

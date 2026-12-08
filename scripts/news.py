@@ -34,34 +34,10 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from scripts._news_writer import (
-    PROMPT_LIMIT as PROMPT_LIMIT,
-)
-from scripts._news_writer import (
-    REASON_CHAR_LIMIT as REASON_CHAR_LIMIT,
-)
-from scripts._news_writer import (
-    REASON_WORD_LIMIT as REASON_WORD_LIMIT,
-)
-from scripts._news_writer import (
     SKILL as SKILL,
 )
 from scripts._news_writer import (
     WRITER_ATTEMPTS as WRITER_ATTEMPTS,
-)
-from scripts._news_writer import (
-    WRITER_DENY as WRITER_DENY,
-)
-from scripts._news_writer import (
-    WRITER_FIELDS as WRITER_FIELDS,
-)
-from scripts._news_writer import (
-    WRITER_MODEL as WRITER_MODEL,
-)
-from scripts._news_writer import (
-    WRITER_SCHEMA as WRITER_SCHEMA,
-)
-from scripts._news_writer import (
-    WRITER_TIMEOUT_SECONDS as WRITER_TIMEOUT_SECONDS,
 )
 from scripts._news_writer import (
     Writer as Writer,

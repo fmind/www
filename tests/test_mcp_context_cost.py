@@ -4,6 +4,7 @@ import json
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -130,7 +131,7 @@ def test_mcp_adapter_fails_closed(servers: list[str] | None, requests: int) -> N
         compare_context(servers, requests)
 
 
-def test_page_metadata_validation_redirects_and_404(client: TestClient) -> None:
+def test_page_metadata_validation_redirects_and_404(client: TestClient[Any]) -> None:
     response = client.get(PATH)
     assert response.status_code == 200
     assert "How much context do your MCP tools take?" in response.text
@@ -168,14 +169,14 @@ def test_page_metadata_validation_redirects_and_404(client: TestClient) -> None:
 @pytest.mark.parametrize(
     "slug", ["agents-md-speaks-unix", "mcp-2026-07-28-stateless-core-enterprise-authorization-and-sdk-betas"]
 )
-def test_existing_articles_do_not_gain_a_related_calculator_box(client: TestClient, slug: str) -> None:
+def test_existing_articles_do_not_gain_a_related_calculator_box(client: TestClient[Any], slug: str) -> None:
     response = client.get(f"/articles/{slug}/")
     assert response.status_code == 200
     assert "Put the ideas into practice" not in response.text
     assert f'href="{PATH}"' not in response.text
 
 
-def test_registry_discovery_and_packaged_agent_skill_include_both_sites(client: TestClient) -> None:
+def test_registry_discovery_and_packaged_agent_skill_include_both_sites(client: TestClient[Any]) -> None:
     for page in SITE_PAGES:
         for path in ("/sitemap.xml", "/llms.txt", "/llms-full.txt"):
             assert page.url in client.get(path).text
@@ -190,7 +191,7 @@ def test_registry_discovery_and_packaged_agent_skill_include_both_sites(client: 
 
 @pytest.mark.anyio
 async def test_mcp_result_matches_http_scenario_and_invalid_calls_fail(
-    mcp_server: MCPServer[None], client: TestClient
+    mcp_server: MCPServer[None], client: TestClient[Any]
 ) -> None:
     arguments = {"servers": ["memory", "filesystem"], "requests_per_day": 200}
     result = await mcp_server.call_tool("compare_mcp_context_cost", arguments)

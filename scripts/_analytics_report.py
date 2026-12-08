@@ -127,13 +127,6 @@ def _breakdown_window(
     }
 
 
-def breakdown(events: Sequence[Event], start: date, days: int, zone: ZoneInfo) -> dict[str, object]:
-    """Aggregate one complete calendar window with explicit denominators."""
-    humans, bursts = human_events(events)
-    views = [event for event in humans if 200 <= event.status < 300]
-    return _breakdown_window(events, humans, bursts, views, start, days, zone)
-
-
 def summarize(
     events: Sequence[Event], *, end: date, days: int, zone: ZoneInfo, duplicates: int = 0
 ) -> dict[str, object]:

@@ -4,7 +4,6 @@ import asyncio
 from io import BytesIO
 from pathlib import Path
 from typing import Any
-from unittest.mock import Mock
 
 import pytest
 from litestar import Litestar, route
@@ -13,7 +12,7 @@ from litestar.middleware import DefineMiddleware
 from litestar.testing import TestClient
 from litestar.types import ASGIApp, HTTPRequestEvent, Message
 
-from tests.conftest import asgi_scope
+from tests.conftest import RecordingLogger, asgi_scope
 from www.config import Config
 from www.middleware import SiteMiddleware
 from www.ranges import _open_regular_file, _stream, etag_matches, range_file_response, strong_etag_matches
@@ -43,7 +42,7 @@ def _client(path: Path) -> TestClient[Any]:
 
     app = Litestar(
         route_handlers=[static_file],
-        middleware=[DefineMiddleware(SiteMiddleware, config=Config(), logger=Mock())],
+        middleware=[DefineMiddleware(SiteMiddleware, config=Config(), logger=RecordingLogger())],
         openapi_config=None,
     )
     return TestClient(app)

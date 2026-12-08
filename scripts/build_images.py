@@ -1,6 +1,5 @@
 """Generate deterministic WebP derivatives for article images."""
 
-import os
 import sys
 from argparse import ArgumentParser
 from collections.abc import Generator, Mapping, Sequence
@@ -50,8 +49,6 @@ _COVER_STEM = "cover"
 _ENCODER_ALGORITHM = "pillow-webp-bicubic-no-upscale-v1"
 # Article Markdown deliberately promotes local MP4 image syntax into video markup.
 _ARTICLE_MEDIA_EXTENSIONS = (*SOURCE_EXTENSIONS, ".mp4")
-# Re-exported for unit tests that monkeypatch os.fsync via `images.os`.
-_OS_MODULE = os
 
 
 def is_source(path: Path) -> bool:

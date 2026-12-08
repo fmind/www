@@ -13,11 +13,9 @@ from www.article_media import (
 )
 from www.article_media import (
     MEDIA_PREFIX,
-    TEMPLATE_IDS,
     card_cover_path,
     cover_path,
     render_markdown,
-    resolve_image_size,
     validate_body_media,
 )
 from www.article_media import (
@@ -29,10 +27,6 @@ from www.article_media import (
 from www.data import METADATA
 from www.models import Article, ArticleSummary, utc_midnight
 from www.tags import is_tag, tag_names
-
-_TEMPLATE_IDS = TEMPLATE_IDS
-_image_size = resolve_image_size
-_render_markdown = render_markdown
 
 WORDS_PER_MINUTE = 200
 _SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -158,7 +152,7 @@ def parse_article(
         image_path = cover_path(static_dir, slug, static_files)
         card_image_path = card_cover_path(static_dir, slug, static_files)
         markdown = markdown_bytes.decode("utf-8")
-        rendered = _render_markdown(markdown)
+        rendered = render_markdown(markdown)
         validate_body_media(static_dir, rendered.media, static_files)
         # The body shows the cover with reviewed alt text; social cards and
         # JSON-LD reuse it, so one description serves every surface. The title covers a body without it.
