@@ -6,7 +6,7 @@ Report vulnerabilities privately through GitHub's Security tab ("Report a vulner
 
 CI deployment and manual `mise run deploy` enforce identical gates before Cloud Run routes traffic ([README](README.md#deployment)): fixable HIGH/CRITICAL vulnerabilities and secrets block rollout. The deploy job holds the Workload Identity token and reads no BuildKit or Trivy cache writable by other jobs.
 
-Weekly [`security.yml`](.github/workflows/security.yml) scans every serving or tagged revision digest via a separate read-only identity and retains unfiltered HIGH/CRITICAL advisory artifacts for 30 days. `trivy.yaml` blocks fixable findings (`ignore-unfixed: true`) while `.trivyignore` records the single Cloud Run exception (`DS-0026`: Cloud Run ignores Dockerfile `HEALTHCHECK` and probes `/health` via `infra/cloud_run.tf`). Never add unexplained ignores or silence scanners.
+Weekly [`security.yml`](.github/workflows/security.yml) scans every serving or tagged revision digest via a separate read-only identity and retains unfiltered HIGH/CRITICAL advisory artifacts for 30 days. `trivy.yaml` blocks fixable findings (`ignore-unfixed: true`) while [`.trivyignore.yaml`](.trivyignore.yaml) records path-scoped exceptions (`DS-0026` on `Dockerfile`, since Cloud Run ignores `HEALTHCHECK` and probes `/health` via `infra/cloud_run.tf`, plus expiring dev-tool lockfile waivers that never apply to production images). Never add unexplained ignores or silence scanners.
 
 ## Data and recovery
 

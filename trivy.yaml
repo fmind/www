@@ -1,5 +1,6 @@
 # Docs: https://trivy.dev/docs/latest/references/configuration/config-file/
 exit-code: 1
+ignorefile: .trivyignore.yaml
 timeout: 15m
 scan:
   # Keep scans local: no usage data or version notices to Aqua (top-level keys are ignored).

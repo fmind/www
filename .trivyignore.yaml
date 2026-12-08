@@ -1,0 +1,23 @@
+# Docs: https://trivy.dev/docs/latest/configuration/filtering/#trivyignoreyaml
+# Reviewed, path-scoped Trivy exceptions loaded via trivy.yaml (`ignorefile`).
+# Unfiltered deployed-image evidence scans in scripts/scan_deployed.py pass `--ignorefile /dev/null`.
+# Every entry states why it does not apply here and scopes strictly to the affected file.
+
+misconfigurations:
+  - id: DS-0026
+    paths:
+      - Dockerfile
+    statement: >-
+      Cloud Run ignores Docker HEALTHCHECK and drives health from startup_probe and liveness_probe
+      in infra/cloud_run.tf (both probe /health).
+
+vulnerabilities:
+  - id: CVE-2026-140009
+    expired_at: 2027-03-01
+    paths:
+      - npm-lighthouse/13.5.0/aube-lock.yaml
+      - .mise/locks/npm-lighthouse/13.5.0/aube-lock.yaml
+    statement: >-
+      Dev-only Lighthouse ws dependency, never shipped in the production image. Lighthouse connects
+      only to local headless Chromium, and relocking npm:lighthouse is blocked by aube
+      trustPolicy=no-downgrade on chromium-bidi@157.0.8090-0. Remove once npm:lighthouse relocks cleanly.
