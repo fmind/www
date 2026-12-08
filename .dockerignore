@@ -2,6 +2,7 @@
 # Allowlist: the build context holds only what the Dockerfile build stage reads, so a
 # new top-level file never reaches `COPY . /app` unless it is listed here.
 *
+!.python-version
 !LICENSE
 !README.md
 !assets/css/input.css

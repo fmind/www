@@ -456,7 +456,6 @@ def test_timed_out_candidate_update_drops_the_manual_tag_without_moving_traffic(
         "scripts.build_portrait",
         "scripts.website_analytics",
         "scripts.news",
-        "scripts.repo_tasks",
     ],
 )
 def test_cli_modules_exit_zero_on_help(module: str) -> None:

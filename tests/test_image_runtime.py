@@ -137,11 +137,13 @@ def test_published_port_must_be_one_loopback_tcp_port(value: str) -> None:
 
 def test_parses_loopback_port_and_exact_numeric_runtime_user() -> None:
     assert parse_published_port("127.0.0.1:49152\n") == 49152
-    assert parse_configured_user(json.dumps("10001:10001")) == (10001, 10001)
+    assert parse_configured_user(json.dumps("65532:65532")) == (65532, 65532)
 
-    for value in ("", "root", "0:0", "10000:10001", "10001:root"):
-        with pytest.raises(SmokeError, match="10001:10001"):
+    for value in ("", "root", "0:0", "10001:10001", "65532:root"):
+        with pytest.raises(SmokeError, match="65532:65532"):
             parse_configured_user(json.dumps(value))
+    with pytest.raises(SmokeError, match="65532:65532"):
+        parse_configured_user("not-json")
 
 
 def test_http_contract_probe_uses_modern_mcp_discovery_and_lists_primitives(
@@ -435,7 +437,9 @@ def test_runtime_write_probe_uses_fixed_docker_arguments_and_fails_closed() -> N
         "python",
         "-c",
     )
-    assert "/app/.venv/lib/python3.14/site-packages/www/app.py" in arguments[6]
+    assert 'find_spec("www.app")' in arguments[6]
+    assert "import www.app" not in arguments[6]
+    assert 'Path("/bin/sh")' in arguments[6]
     assert "/app/content/articles" in arguments[6]
     assert "/app/static/dist/styles.css" in arguments[6]
 
@@ -450,6 +454,10 @@ def test_runtime_write_probe_uses_fixed_docker_arguments_and_fails_closed() -> N
     privileged_runner = RecordingRunner([CommandResult(returncode=4, output="")])
     with pytest.raises(SmokeError, match="setuid or setgid"):
         assert_runtime_read_only(privileged_runner, "www-image-smoke-test")
+
+    shell_runner = RecordingRunner([CommandResult(returncode=5, output="")])
+    with pytest.raises(SmokeError, match="contains a shell"):
+        assert_runtime_read_only(shell_runner, "www-image-smoke-test")
 
 
 def test_validate_image_reference_accepts_valid_refs() -> None:

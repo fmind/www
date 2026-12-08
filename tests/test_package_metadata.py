@@ -36,11 +36,14 @@ def test_python_runtime_pins_are_consistent() -> None:
     version = mise["tools"]["python"]
     assert (repository / ".python-version").read_text().strip() == version
     dockerfile = (repository / "Dockerfile").read_text()
-    # One pinned base stage feeds both the build and the runtime stage.
-    assert re.findall(r"^FROM python:([^@]+)@sha256:[0-9a-f]{64} AS (\w+)$", dockerfile, re.MULTILINE) == [
-        (f"{version}-slim", "base")
-    ]
-    assert re.findall(r"^FROM (\S+) AS (?:build|runner)$", dockerfile, re.MULTILINE) == ["base", "base"]
+    assert re.findall(r"^FROM debian:trixie-slim@sha256:[0-9a-f]{64} AS build$", dockerfile, re.MULTILINE)
+    assert re.findall(r"uv python install ([0-9.]+)", dockerfile) == [version]
+    assert "ENV UV_PYTHON_DOWNLOADS=never" in dockerfile
+    assert re.findall(
+        r"^FROM gcr\.io/distroless/cc-debian13:nonroot@sha256:[0-9a-f]{64} AS runner$",
+        dockerfile,
+        re.MULTILINE,
+    )
 
 
 def test_image_build_tool_pins_match_mise() -> None:
@@ -100,3 +103,13 @@ def test_lighthouse_and_gcloud_pins_stay_synchronized() -> None:
         gcloud_versions.extend(versions)
     assert gcloud_versions
     assert len(set(gcloud_versions)) == 1
+
+    min_mise = _load_toml(repository / "mise.toml")["min_version"]
+    for workflow in workflows:
+        text = workflow.read_text(encoding="utf-8")
+        mise_steps = re.findall(r"uses: fmind/\.github/actions/setup-mise@", text)
+        mise_versions = re.findall(
+            r"uses: fmind/\.github/actions/setup-mise@[^\n]+\n\s+with:\n\s+version:\s*([0-9.]+)",
+            text,
+        )
+        assert mise_versions == [min_mise] * len(mise_steps), workflow.name

@@ -21,7 +21,7 @@ IMAGE_ARCHIVE = Path("tmp/www-image.tar")
 _DEFAULT_IMAGE_PLATFORM = "linux/amd64"
 _IMAGE_PLATFORM = re.compile(r"linux/(amd64|arm64)\Z")
 CONTAINER_PORT = 8080
-EXPECTED_UID = 10001
+EXPECTED_UID = 65532
 HEALTH_TIMEOUT_SECONDS = 120
 COMMAND_OUTPUT_LIMIT = 16 * 1024
 # Image IDs and repository digests share the same SHA-256 form.
@@ -30,16 +30,25 @@ _IMAGE_REFERENCE_CHARS = re.compile(r"[A-Za-z0-9][A-Za-z0-9_./:@-]*\Z")
 _CONTAINER_ID = re.compile(r"[0-9a-f]{12,64}\Z")
 _READ_ONLY_FILE_PROBE = """\
 import errno
+import importlib.util
 import os
 import stat
 from pathlib import Path
 
-for path in Path("/usr").rglob("*"):
-    if path.is_file() and path.stat().st_mode & (stat.S_ISUID | stat.S_ISGID):
-        raise SystemExit(4)
+for root in (Path("/usr"), Path("/python")):
+    if not root.exists():
+        continue
+    for path in root.rglob("*"):
+        if not path.is_symlink() and path.is_file() and path.stat().st_mode & (stat.S_ISUID | stat.S_ISGID):
+            raise SystemExit(4)
 
+if Path("/bin/sh").exists():
+    raise SystemExit(5)
+
+spec = importlib.util.find_spec("www.app")
+app_path = Path(spec.origin) if spec and spec.origin else Path("/missing-app")
 paths = (
-    Path("/app/.venv/lib/python3.14/site-packages/www/app.py"),
+    app_path,
     next(Path("/app/content/articles").glob("*.md"), Path("/missing-content")),
     Path("/app/static/dist/styles.css"),
 )
@@ -204,13 +213,14 @@ def parse_image_id(output: str) -> str:
 
 
 def parse_configured_user(output: str) -> tuple[int, int]:
-    """Require the image's configured numeric UID and GID to be 10001."""
+    """Require the image's configured numeric UID and GID to be 65532 (distroless nonroot)."""
+    expected = f"{EXPECTED_UID}:{EXPECTED_UID}"
     try:
         value = json.loads(output)
     except json.JSONDecodeError as error:
-        raise SmokeError("image runtime user must be configured as 10001:10001") from error
-    if value != f"{EXPECTED_UID}:{EXPECTED_UID}":
-        raise SmokeError("image runtime user must be configured as 10001:10001")
+        raise SmokeError(f"image runtime user must be configured as {expected}") from error
+    if value != expected:
+        raise SmokeError(f"image runtime user must be configured as {expected}")
     return EXPECTED_UID, EXPECTED_UID
 
 
@@ -305,5 +315,7 @@ def assert_runtime_read_only(runner: Runner, name: str) -> None:
         raise SmokeError("runtime user can write application code, content, or static assets")
     if result.returncode == 4:
         raise SmokeError("runtime image contains setuid or setgid helpers")
+    if result.returncode == 5:
+        raise SmokeError("runtime image contains a shell")
     if result.returncode != 0:
         raise SmokeError("runtime write-protection probe failed")

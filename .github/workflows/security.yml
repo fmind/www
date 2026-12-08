@@ -4,29 +4,33 @@ on:
   schedule:
     - cron: "17 3 * * 1"
   workflow_dispatch:
-permissions:
-  contents: read
+permissions: {}
 defaults:
   run:
     shell: bash
 concurrency:
   group: security-${{ github.ref }}
   cancel-in-progress: true
+env:
+  UV_LOCKED: "1"
 jobs:
   scan:
     name: Full-history and source scan
     runs-on: ubuntu-26.04
     timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
       - name: Checkout complete history
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false # scanners only read the checkout
       - name: Set up security scanners
-        uses: fmind/.github/actions/setup-mise@14333076f41b81cbd784d076f68983ed24c1f884 # v1.1.0
+        uses: fmind/.github/actions/setup-mise@v2.0.0
         with:
-          tools: aqua:astral-sh/uv betterleaks jactionlint shellcheck trivy
+          version: 2026.12.3
+          tools: aqua:astral-sh/uv betterleaks github:github/gh-actions-lock jactionlint lychee shellcheck trivy
       - name: Scan complete Git history
         run: mise run check:leaks:full
       - name: Scan Dockerfile and infrastructure configuration
@@ -41,8 +45,13 @@ jobs:
       - name: Verify workflow action pins online
         if: ${{ !cancelled() }}
         env:
+          GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
         run: mise run check:actions:online
+      - name: Check external content links
+        # External link rot and bot blocking are weekly scheduled checks, not merge gates.
+        if: ${{ !cancelled() }}
+        run: mise run check:links
   deployed-image:
     name: Scan images receiving production traffic
     if: ${{ github.ref == 'refs/heads/main' }}
@@ -54,27 +63,28 @@ jobs:
       id-token: write
     steps:
       - name: Checkout scanner policy
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Set up scanner and runtime
-        uses: fmind/.github/actions/setup-mise@14333076f41b81cbd784d076f68983ed24c1f884 # v1.1.0
+        uses: fmind/.github/actions/setup-mise@v2.0.0
         with:
+          version: 2026.12.3
           tools: python trivy
           cache: false # this job holds id-token; never read shared caches
       - name: Authenticate read-only scanner
         id: auth
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@v3.0.0
         with:
           token_format: access_token
           service_account: github-security@www-fmind-dev.iam.gserviceaccount.com
           workload_identity_provider: projects/997496187785/locations/global/workloadIdentityPools/github-actions-pool/providers/github-provider
       - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+        uses: google-github-actions/setup-gcloud@v3.0.1
         with:
           version: 593.0.0 # pinned Cloud SDK; the action defaults to latest
       - name: Authenticate image pulls
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        uses: docker/login-action@v4.8.0
         with:
           registry: europe-west1-docker.pkg.dev
           username: oauth2accesstoken
@@ -83,7 +93,7 @@ jobs:
         run: mise run check:image:deployed
       - name: Retain digest and advisory evidence
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: deployed-image-advisories
           path: tmp/security/
