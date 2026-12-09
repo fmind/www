@@ -22,5 +22,7 @@ tmp/
 .agents/prompts/
 # Per-host mise overrides such as IMAGE_PLATFORM on arm64 machines.
 mise.local.toml
-# Local Claude host state.
+# Local agent host state.
 .claude/
+.gemini/
+.pi/
