@@ -49,7 +49,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     -exec chmod u=rwX,go=rX {} +
 
 # Distroless cc-debian13 (not base-debian13) provides libgcc_s.so.1 required by uv standalone Python plus CA certs and UID 65532.
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:46bae1955087b0be4992274c775bbc94896c664fad4a45c0ab0cbbb6d4cf47ea AS runner
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS runner
 ENV ENVIRONMENT=production
 # Cloud Run and published container ports need a non-loopback listener.
 ENV HOST=0.0.0.0
