@@ -21,7 +21,6 @@ from www.models import (
     WorkExperience,
 )
 from www.structured_data import build_home_structured_data, build_identity_graph
-from www.structured_data import json_ld as json_ld
 
 # Public professional details shared by HTML, JSON, structured data, and vCard.
 WORK_CITY = "Luxembourg"

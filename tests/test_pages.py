@@ -1,6 +1,7 @@
 """Page metadata keeps discovery and indexing rules explicit."""
 
 import json
+from collections.abc import Callable, Mapping
 
 import pytest
 
@@ -77,22 +78,28 @@ def test_news_edition_metadata_is_noindex_without_structured_data() -> None:
 
 
 @pytest.mark.parametrize(
-    ("metadata", "page_type", "has_breadcrumb"),
+    ("builder", "page_type", "has_breadcrumb"),
     [
-        (article_index_metadata(ArticleIndexView()), "CollectionPage", True),
-        (news_index_metadata(), "CollectionPage", True),
-        (site_index_metadata(), "CollectionPage", True),
-        (connect_metadata(), "ContactPage", True),
-        (scan_metadata(), "ContactPage", False),
-        (agents_metadata(), "WebPage", True),
-        (privacy_metadata(), "WebPage", True),
+        (
+            lambda sizes: article_index_metadata(ArticleIndexView(), article_index_structured_data(sizes)),
+            "CollectionPage",
+            True,
+        ),
+        (news_index_metadata, "CollectionPage", True),
+        (site_index_metadata, "CollectionPage", True),
+        (connect_metadata, "ContactPage", True),
+        (scan_metadata, "ContactPage", False),
+        (agents_metadata, "WebPage", True),
+        (privacy_metadata, "WebPage", True),
     ],
 )
 def test_hosted_pages_describe_themselves_in_json_ld(
-    metadata: PageMetadata,
+    snapshots: tuple[ApplicationAssets, ArticleCollection],
+    builder: Callable[[Mapping[str, tuple[int, int]]], PageMetadata],
     page_type: str,
     has_breadcrumb: bool,
 ) -> None:
+    metadata = builder(snapshots[0].image_sizes)
     graph = json.loads(metadata.structured_data)["@graph"]
     page = graph[-1]
     expected_types = ["Person", "WebSite", *(["BreadcrumbList"] if has_breadcrumb else []), page_type]

@@ -25,58 +25,21 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp_types import Implementation, TextContent, TextResourceContents
 
 from scripts._image_docker import (
-    CONTAINER_PORT as CONTAINER_PORT,
-)
-from scripts._image_docker import (
-    HEALTH_TIMEOUT_SECONDS as HEALTH_TIMEOUT_SECONDS,
-)
-from scripts._image_docker import (
-    CommandResult as CommandResult,
-)
-from scripts._image_docker import (
-    Runner as Runner,
-)
-from scripts._image_docker import (
-    SmokeError as SmokeError,
-)
-from scripts._image_docker import (
-    SubprocessRunner as SubprocessRunner,
-)
-from scripts._image_docker import (
-    TerminationRequestedError as TerminationRequestedError,
-)
-from scripts._image_docker import (
-    assert_runtime_read_only as assert_runtime_read_only,
-)
-from scripts._image_docker import (
-    container_guard as container_guard,
-)
-from scripts._image_docker import (
-    container_is_running as _container_is_running,
-)
-from scripts._image_docker import (
-    image_platform as image_platform,
-)
-from scripts._image_docker import (
-    parse_configured_user as parse_configured_user,
-)
-from scripts._image_docker import (
-    parse_container_id as parse_container_id,
-)
-from scripts._image_docker import (
-    parse_loaded_reference as parse_loaded_reference,
-)
-from scripts._image_docker import (
-    parse_published_port as parse_published_port,
-)
-from scripts._image_docker import (
-    resolve_image_id as resolve_image_id,
-)
-from scripts._image_docker import (
-    validate_image_reference as validate_image_reference,
-)
-from scripts._image_docker import (
-    wait_for_health as wait_for_health,
+    CONTAINER_PORT,
+    HEALTH_TIMEOUT_SECONDS,
+    Runner,
+    SmokeError,
+    SubprocessRunner,
+    TerminationRequestedError,
+    assert_runtime_read_only,
+    container_guard,
+    container_is_running,
+    image_platform,
+    parse_configured_user,
+    parse_container_id,
+    parse_published_port,
+    resolve_image_id,
+    wait_for_health,
 )
 from www.mcp import MCP_PROFILE_URI, MCP_PROTOCOL_VERSION
 
@@ -334,7 +297,7 @@ def smoke_image(target: str | Path | None = None, *, runner: Runner | None = Non
         )
         wait_for_health(
             lambda: _probe_health(published_port),
-            lambda: _container_is_running(command_runner, container_name),
+            lambda: container_is_running(command_runner, container_name),
             timeout_seconds=HEALTH_TIMEOUT_SECONDS,
             interval_seconds=1,
             monotonic=time.monotonic,

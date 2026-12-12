@@ -2,9 +2,7 @@
   "recipe": {
     "algorithm": "pillow-webp-bicubic-no-upscale-v1",
     "method": 6,
-    "pillow_version": "13.0.0",
-    "quality": 75,
-    "webp_version": "1.6.0"
+    "quality": 75
   },
   "sources": {
     "3p-principle-purpose-productivity-performance/cover.webp": {

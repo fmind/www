@@ -2,14 +2,12 @@
 
 from collections.abc import Mapping
 from dataclasses import replace
-from functools import lru_cache
-from pathlib import Path
 
-from www.assets import image_dimensions
 from www.connect import CONNECT_URL
-from www.data import IDENTITY_GRAPH, METADATA, json_ld
+from www.data import IDENTITY_GRAPH, METADATA
 from www.models import NEWS_FEED_PATH, Article, ArticleIndexView, PageMetadata, SitePage
 from www.news import NEWS_TOPICS, NewsEdition
+from www.structured_data import json_ld
 
 _IDENTITY = f"{METADATA.name} ({METADATA.alternate_name})"
 _ARTICLE_INDEX_TITLE = f"Articles | {_IDENTITY}"
@@ -24,33 +22,16 @@ _WEBSITE = PageMetadata(
 )
 
 
-@lru_cache(maxsize=256)
-def _static_image_size(image_url: str) -> tuple[int, int] | None:
-    """Resolve (width, height) for a /static/ image URL without decoding pixel payloads."""
-    prefix = f"{METADATA.site_url}/static/"
-    if not image_url.startswith(prefix):
-        return None
-    relative = image_url.removeprefix(prefix)
-    static_root = Path("static").resolve()
-    path = (static_root / relative).resolve()
-    if not path.is_relative_to(static_root) or not path.is_file():
-        return None
-    try:
-        return image_dimensions(path)
-    except OSError, ValueError:
-        return None
-
-
 def _resolve_image_size(
     image_url: str,
     image_sizes: Mapping[str, tuple[int, int]] | None = None,
 ) -> tuple[int, int] | None:
-    if image_sizes is not None:
-        prefix = f"{METADATA.site_url}/static/"
-        if not image_url.startswith(prefix):
-            return None
-        return image_sizes.get(f"/static/{image_url.removeprefix(prefix)}")
-    return _static_image_size(image_url)
+    if not image_sizes:
+        return None
+    prefix = f"{METADATA.site_url}/static/"
+    if not image_url.startswith(prefix):
+        return None
+    return image_sizes.get(f"/static/{image_url.removeprefix(prefix)}")
 
 
 def _image_object(

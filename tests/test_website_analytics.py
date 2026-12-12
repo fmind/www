@@ -12,13 +12,14 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from scripts import _analytics_report as report_mod
 from scripts import website_analytics as analytics
 
 
 def event(
     when: str, *, path: str = "/", bot: bool | None = False, status: int = 200, **dimensions: str
-) -> analytics.Event:
-    return analytics.Event(
+) -> report_mod.Event:
+    return report_mod.Event(
         timestamp=datetime.fromisoformat(when),
         path=path,
         status=status,
@@ -42,7 +43,7 @@ def test_local_midnight_boundaries_bots_errors_and_missing_days() -> None:
         event("2026-09-10T12:00:00+00:00", path="/404", status=403),
         event("2026-09-10T12:00:00+00:00", path="/500", status=503, bot=True),
     ]
-    report = analytics.summarize(events, end=date(2026, 9, 16), days=7, zone=ZoneInfo("Europe/Paris"))
+    report = report_mod.summarize(events, end=date(2026, 9, 16), days=7, zone=ZoneInfo("Europe/Paris"))
     current = report["current"]
     assert isinstance(current, dict)
     assert current["successful_non_bot_views"] == 2
@@ -73,7 +74,7 @@ def test_local_midnight_boundaries_bots_errors_and_missing_days() -> None:
 def test_per_path_bursts_are_excluded_from_human_views_and_4xx() -> None:
     base = datetime(2026, 9, 10, 12, 0, 0, tzinfo=UTC)
     minute_burst = [
-        analytics.Event(
+        report_mod.Event(
             timestamp=base + timedelta(seconds=second),
             path="/sites/llm-self-hosting/",
             status=200,
@@ -86,7 +87,7 @@ def test_per_path_bursts_are_excluded_from_human_views_and_4xx() -> None:
         for second in range(21)
     ]
     hour_burst = [
-        analytics.Event(
+        report_mod.Event(
             timestamp=base + timedelta(hours=1, seconds=59 * index),
             path="/404",
             status=404,
@@ -99,7 +100,7 @@ def test_per_path_bursts_are_excluded_from_human_views_and_4xx() -> None:
         for index in range(61)
     ]
     calm = [
-        analytics.Event(
+        report_mod.Event(
             timestamp=base + timedelta(hours=2, seconds=index),
             path="/launch/",
             status=200,
@@ -111,7 +112,7 @@ def test_per_path_bursts_are_excluded_from_human_views_and_4xx() -> None:
         )
         for index in range(20)
     ]
-    report = analytics.summarize(
+    report = report_mod.summarize(
         [*minute_burst, *hour_burst, *calm],
         end=date(2026, 9, 16),
         days=7,
@@ -135,11 +136,11 @@ def test_dst_comparison_uses_calendar_days_and_empty_history_is_explicit() -> No
         event("2026-03-29T21:59:59+00:00"),  # last second of the 23-hour local day
         event("2026-03-29T22:00:00+00:00"),  # next local day
     ]
-    report = analytics.summarize(events, end=date(2026, 3, 30), days=1, zone=ZoneInfo("Europe/Paris"))
+    report = report_mod.summarize(events, end=date(2026, 3, 30), days=1, zone=ZoneInfo("Europe/Paris"))
     current = report["current"]
     assert isinstance(current, dict)
     assert current["successful_non_bot_views"] == 2
-    empty = analytics.summarize([], end=date(2026, 3, 30), days=1, zone=ZoneInfo("UTC"))
+    empty = report_mod.summarize([], end=date(2026, 3, 30), days=1, zone=ZoneInfo("UTC"))
     assert empty["history_starts_after_comparison_start"] is True
     assert empty["latest_retained_event"] is None
     previous = empty["previous"]
@@ -304,7 +305,7 @@ def test_page_cap_spans_partitions(monkeypatch: pytest.MonkeyPatch) -> None:
 )
 def test_partitions_cover_both_local_windows_in_utc_days(zone: str, end: date, expected: tuple[date, date]) -> None:
     tz = ZoneInfo(zone)
-    days = analytics.partitions(analytics.boundary(end - timedelta(days=2), tz), analytics.boundary(end, tz))
+    days = report_mod.partitions(report_mod.boundary(end - timedelta(days=2), tz), report_mod.boundary(end, tz))
     assert (days[0], days[-1]) == expected
     assert days == [expected[0] + timedelta(days=offset) for offset in range(len(days))]
 
@@ -314,7 +315,7 @@ def test_main_reads_the_partitions_of_both_windows_and_the_day_before(
 ) -> None:
     requested: list[list[date]] = []
 
-    def collect(_read: object, days: list[date]) -> tuple[list[analytics.Event], int]:
+    def collect(_read: object, days: list[date]) -> tuple[list[report_mod.Event], int]:
         requested.append(days)
         # Full retained history: every partition holds traffic at noon UTC.
         return [event(f"{day.isoformat()}T12:00:00+00:00") for day in days], 0
@@ -442,12 +443,26 @@ def test_auth_fails_closed_on_ambiguous_gcloud_identity(
 
 
 @pytest.mark.parametrize(
-    ("days", "end_offset", "allowed"),
-    [(90, 0, True), (90, 1, False), (89, 2, True), (7, -1, False)],
-    ids=("oldest-window", "beyond-retention", "inside-retention", "future-end"),
+    ("days", "end_offset", "timezone", "allowed"),
+    [
+        (89, 0, "UTC", True),
+        (89, 1, "UTC", False),
+        (88, 2, "UTC", True),
+        (7, -1, "UTC", False),
+        (89, 0, "Europe/Paris", True),
+        (89, 1, "Europe/Paris", False),
+    ],
+    ids=(
+        "oldest-window-utc",
+        "beyond-retention-utc",
+        "inside-retention-utc",
+        "future-end",
+        "oldest-window-paris",
+        "beyond-retention-paris",
+    ),
 )
 def test_main_keeps_both_windows_inside_retention_before_authenticating(
-    monkeypatch: pytest.MonkeyPatch, days: int, end_offset: int, allowed: bool
+    monkeypatch: pytest.MonkeyPatch, days: int, end_offset: int, timezone: str, allowed: bool
 ) -> None:
     class FrozenDatetime(datetime):
         """Pin main's clock, so the window checks cannot straddle a UTC midnight."""
@@ -458,17 +473,34 @@ def test_main_keeps_both_windows_inside_retention_before_authenticating(
 
     monkeypatch.setattr(analytics, "datetime", FrozenDatetime)
     today = date(2026, 11, 8)
+    utc_retention_floor = date(2026, 11, 8) - timedelta(days=179)
     authenticated: list[bool] = []
+    collected_windows: list[list[date]] = []
 
     def token() -> str:
         authenticated.append(True)
         return "secret-token"
 
+    def fake_collect(_read: object, window: list[date]) -> tuple[list[report_mod.Event], int]:
+        collected_windows.append(list(window))
+        return [], 0
+
     monkeypatch.setattr(analytics, "access_token", token)
-    monkeypatch.setattr(analytics, "collect", lambda _read, _days: ([], 0))
+    monkeypatch.setattr(analytics, "collect", fake_collect)
     end = (today - timedelta(days=end_offset)).isoformat()
-    status = analytics.main(["--days", str(days), "--end-date", end, "--timezone", "UTC"])
+    status = analytics.main(["--days", str(days), "--end-date", end, "--timezone", timezone])
     assert (status, authenticated) == ((0, [True]) if allowed else (1, []))
+    if allowed:
+        assert collected_windows
+        assert collected_windows[0][0] >= utc_retention_floor
+    else:
+        assert collected_windows == []
+
+
+def test_main_rejects_90_day_window_outside_retention() -> None:
+    with pytest.raises(SystemExit) as failure:
+        analytics.main(["--days", "90"])
+    assert failure.value.code == 2
 
 
 def test_auth_pins_account_and_projects_and_rejects_overrides(monkeypatch: pytest.MonkeyPatch) -> None:

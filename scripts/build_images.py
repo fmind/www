@@ -8,20 +8,18 @@ from io import BytesIO
 from pathlib import Path, PurePosixPath
 from typing import TextIO
 
-import PIL
 from PIL import ExifTags, Image, features
 
 from scripts._image_lock import (
-    GENERATED_FILE_MODE as GENERATED_FILE_MODE,
-)
-from scripts._image_lock import (
     DerivativeLock,
     EncoderRecipe,
+    ImageDerivativeError,
     LockEntry,
     digest,
     load_lock,
     locked_target_names,
     read_regular_file,
+    reject_shared_stems,
     relative_name,
     remove_obsolete_target,
     require_mode,
@@ -31,12 +29,6 @@ from scripts._image_lock import (
     write_lock,
     write_summary,
 )
-from scripts._image_lock import (
-    ImageDerivativeError as ImageDerivativeError,
-)
-from scripts._image_lock import (
-    reject_shared_stems as _reject_shared_stems,
-)
 from www.models import CARD_COVER_WIDTH, DERIVATIVE_WIDTHS, SOURCE_EXTENSIONS
 
 ARTICLE_IMAGE_ROOT = Path("static/img/articles")
@@ -44,8 +36,7 @@ DERIVATIVE_LOCK_PATH = Path("assets/image-derivatives.json")
 DERIVATIVE_QUALITY = 75
 DERIVATIVE_METHOD = 6
 _COVER_STEM = "cover"
-# Bump this identifier whenever resizing, color handling, or encoder semantics change;
-# the library versions below bind the native codec implementation as well.
+# Bump this identifier whenever resizing, color handling, or encoder semantics change.
 _ENCODER_ALGORITHM = "pillow-webp-bicubic-no-upscale-v1"
 # Article Markdown deliberately promotes local MP4 image syntax into video markup.
 _ARTICLE_MEDIA_EXTENSIONS = (*SOURCE_EXTENSIONS, ".mp4")
@@ -149,15 +140,12 @@ def _encode(decoded: Image.Image, target: Path, width: int) -> bytes:
 
 
 def _current_recipe() -> EncoderRecipe:
-    webp_version = features.version("webp")
-    if webp_version is None:
+    if features.version("webp") is None:
         raise ImageDerivativeError("Pillow was built without WebP encoder support")
     return EncoderRecipe(
         algorithm=_ENCODER_ALGORITHM,
         method=DERIVATIVE_METHOD,
-        pillow_version=PIL.__version__,
         quality=DERIVATIVE_QUALITY,
-        webp_version=webp_version,
     )
 
 
@@ -332,7 +320,7 @@ def check_derivatives(root: Path, *, lock_path: Path, output: TextIO | None = No
         raise ImageDerivativeError(f'missing source image "{root / PurePosixPath(missing_sources[0])}"')
     if unexpected_sources := sorted(actual_source_names - expected_source_names):
         raise ImageDerivativeError(f'unexpected source image "{source_paths[unexpected_sources[0]]}"')
-    _reject_shared_stems(source_paths.values())
+    reject_shared_stems(source_paths.values())
 
     expected_targets = _collect_expected_targets(root, lock, source_paths)
     actual_target_names = set(image_paths) - actual_source_names
@@ -366,7 +354,7 @@ def generate_derivatives(
     sources = _discover_sources(root, old_lock)
     if not sources:
         raise ImageDerivativeError(f'list article images: no source images under "{root}"')
-    _reject_shared_stems(sources)
+    reject_shared_stems(sources)
 
     new_lock, generated = _generate_locked(root, sources, old_lock, _current_recipe())
     write_lock(lock_path, new_lock)

@@ -144,7 +144,7 @@ def _build_publications(
         skill_body=skill_body,
         skill_index=skill_index,
         root_files={
-            path: Snapshot.of(response.body, precompress=True)
+            path: Snapshot.of(response.body, precompress=response.content_type.startswith("text/"))
             for path, response in application_assets.root_files.items()
         },
         news_api=Snapshot.of(render_news_json(editions), precompress=True),

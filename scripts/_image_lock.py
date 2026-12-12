@@ -7,10 +7,12 @@ import sys
 from collections.abc import Iterable
 from dataclasses import dataclass
 from hashlib import sha256
+from io import BytesIO
 from pathlib import Path, PurePosixPath
 from tempfile import NamedTemporaryFile
-from typing import Annotated, TextIO, overload
+from typing import Annotated, Any, TextIO, overload
 
+from PIL import Image
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 
 GENERATED_FILE_MODE = 0o644
@@ -43,9 +45,7 @@ class LockEntry(_StrictModel):
 class EncoderRecipe(_StrictModel):
     algorithm: _Trimmed
     method: Annotated[int, Field(ge=0, le=6)]
-    pillow_version: _Trimmed
     quality: Annotated[int, Field(ge=0, le=100)]
-    webp_version: _Trimmed
 
 
 class LockDocument(_StrictModel):
@@ -128,6 +128,14 @@ def write_atomically(target: Path, data: bytes) -> None:
                     primary_error.add_note(f'clean temporary for "{target}": {error}')
                 else:
                     raise ImageDerivativeError(f'clean temporary for "{target}": {error}') from error
+
+
+def save_image_atomically(image: Image.Image, target: Path, image_format: str, **save_kwargs: Any) -> None:
+    """Encode an image into memory and write it atomically so failures never truncate targets."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    buffer = BytesIO()
+    image.save(buffer, format=image_format, **save_kwargs)
+    write_atomically(target, buffer.getvalue())
 
 
 def set_generated_mode(path: Path) -> bool:

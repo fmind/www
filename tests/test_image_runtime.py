@@ -10,24 +10,26 @@ from typing import Any
 import pytest
 from litestar import Litestar
 
-from scripts.image_smoke import (
+from scripts._image_docker import (
     CommandResult,
-    HTTPResponse,
     SmokeError,
     TerminationRequestedError,
-    _assert_http_contracts,
-    _probe_modern_mcp,
-    _request,
     assert_runtime_read_only,
     container_guard,
     image_platform,
-    main,
     parse_configured_user,
     parse_loaded_reference,
     parse_published_port,
     resolve_image_id,
     validate_image_reference,
     wait_for_health,
+)
+from scripts.image_smoke import (
+    HTTPResponse,
+    _assert_http_contracts,
+    _probe_modern_mcp,
+    _request,
+    main,
 )
 
 _MCP_PROTOCOL_VERSION = "2026-07-28"

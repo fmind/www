@@ -19,30 +19,14 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, Field, ValidationError
 
-from scripts._analytics_report import (
-    EVENT as EVENT,
-)
-from scripts._analytics_report import (
-    PROJECT as PROJECT,
-)
-from scripts._analytics_report import (
-    Event as Event,
-)
-from scripts._analytics_report import (
-    boundary as boundary,
-)
-from scripts._analytics_report import (
-    partitions as partitions,
-)
-from scripts._analytics_report import (
-    summarize as summarize,
-)
+from scripts._analytics_report import EVENT, PROJECT, Event, boundary, partitions, summarize
 
 ENDPOINT = f"https://bigquery.googleapis.com/bigquery/v2/projects/{PROJECT}/datasets/website_analytics/tables/run_googleapis_com_stderr"
 PAYLOAD_FIELDS = ("msg", "path", "status", "bot", "referer", "utm_source", "utm_medium", "utm_campaign")
 SELECTION = ",".join(("timestamp", "insertId", *(f"jsonPayload.{name}" for name in PAYLOAD_FIELDS)))
-MAX_DAYS = 90
-# The caps bound one run of two adjacent MAX_DAYS windows, not the retained table: 181 UTC day partitions at
+# Two adjacent windows plus the 1-microsecond sentinel before the earlier local midnight stay within 180 UTC partitions.
+MAX_DAYS = 89
+# The caps bound one run of two adjacent MAX_DAYS windows, not the retained table: 179 UTC day partitions at
 # ~22,000 rows (late 2026 days averaged 19,000 and peaked at 40,000), ~750 JSON bytes and ~200 kept bytes per row.
 MAX_ROWS = 4_000_000
 MAX_BYTES = 3 * 1024**3
@@ -293,14 +277,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         zone = ZoneInfo(args.timezone)
-        today = datetime.now(zone).date()
+        now_utc = datetime.now(UTC)
+        today = now_utc.astimezone(zone).date()
         end = args.end_date or today
-        if end > today or end - timedelta(days=2 * args.days) < today - timedelta(days=180):
-            raise AnalyticsError("Both complete reporting windows must be within the last 180 days.")
         # Start one microsecond early: where local midnight is UTC midnight, the preceding UTC day is the only
         # evidence that retained history predates the comparison; elsewhere the set of partitions is unchanged.
         first = boundary(end - timedelta(days=2 * args.days), zone) - timedelta(microseconds=1)
         window = partitions(first, boundary(end, zone))
+        utc_retention_floor = now_utc.date() - timedelta(days=179)
+        if end > today or window[0] < utc_retention_floor:
+            raise AnalyticsError("Both complete reporting windows must be within the last 180 UTC days.")
         events, duplicates = collect(Reader(access_token()), window)
         report = summarize(events, end=end, days=args.days, zone=zone, duplicates=duplicates)
     except (

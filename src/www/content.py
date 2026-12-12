@@ -15,14 +15,12 @@ from www.article_media import (
     MEDIA_PREFIX,
     card_cover_path,
     cover_path,
+    enhance_body_images,
     render_markdown,
     validate_body_media,
 )
 from www.article_media import (
     ArticleError as ArticleError,
-)
-from www.article_media import (
-    enhance_body_images as enhance_body_images,
 )
 from www.data import METADATA
 from www.models import Article, ArticleSummary, utc_midnight

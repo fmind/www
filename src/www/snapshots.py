@@ -5,15 +5,14 @@ import hashlib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from io import BytesIO
 from re import fullmatch
 from typing import Any, Literal
 
+import brotli
 from litestar import Request, route
 from litestar.config.compression import CompressionConfig
 from litestar.enums import HttpMethod
 from litestar.handlers import HTTPRouteHandler
-from litestar.middleware.compression.brotli_facade import BrotliCompression
 from litestar.response import Redirect, Response
 
 from www.agent_discovery import AGENT_LINKS, AGENT_SKILL_PATH
@@ -26,12 +25,12 @@ DAY_CACHE = "public, max-age=86400, must-revalidate"
 HOUR_CACHE = "public, max-age=3600, must-revalidate"
 HOUR_CACHE_WITHOUT_REVALIDATION = "public, max-age=3600"
 NO_CACHE = "no-cache"
-# Static ETags and byte ranges describe the on-disk representation. Compressing
-# it afterward invalidates both contracts. The page stylesheet is served from
-# memory at /styles.css with a weak ETag, so it still benefits from Brotli.
+# Static ETags and byte ranges describe the on-disk representation; static,
+# branding, and pre-compressed snapshot routes opt out via SKIP_COMPRESSION_OPT
+# so pathsend and immutable validators stay intact. The page stylesheet is
+# served from memory at /styles.css with a weak ETag and pre-compressed bytes.
 # The MCP endpoint answers single JSON bodies (json_response=True, no subscriptions/listen),
 # so it compresses like other responses.
-_COMPRESSION_EXCLUDE = r"^/(?:static/|(?:(?:logo|banner)\.png|portrait\.jpg)$)"
 SKIP_COMPRESSION_OPT = {"skip_compression": True}
 _PRECOMPRESS_MIN_BYTES = 500
 # Lower dynamic compression levels (default gzip=9, brotli=5) avoid stalling the
@@ -41,7 +40,6 @@ COMPRESSION_CONFIG = CompressionConfig(
     backend="brotli",
     brotli_quality=4,
     gzip_compress_level=4,
-    exclude=_COMPRESSION_EXCLUDE,
     exclude_opt_key="skip_compression",
 )
 READ_METHODS = (HttpMethod.GET, HttpMethod.HEAD)
@@ -71,11 +69,7 @@ def static_response(
 
 
 def _compress_brotli(body: bytes) -> bytes:
-    buffer = BytesIO()
-    facade = BrotliCompression(buffer, "br", COMPRESSION_CONFIG)
-    facade.write(body)
-    facade.close()
-    return buffer.getvalue()
+    return bytes(brotli.compress(body, quality=COMPRESSION_CONFIG.brotli_quality))
 
 
 def _preferred_encoding(accept_encoding: str) -> Literal["br", "gzip", ""]:
@@ -251,11 +245,6 @@ def security_policy() -> bytes:
         )
     )
     return body.encode()
-
-
-def mta_sts_policy() -> bytes:
-    # RFC 8461 MTA-STS policy for Google Workspace MX (enforced).
-    return b"version: STSv1\nmode: enforce\nmx: smtp.google.com\nmax_age: 604800\n"
 
 
 @dataclass(frozen=True, slots=True)

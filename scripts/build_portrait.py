@@ -1,11 +1,12 @@
 """Export the public portrait from a private JPEG master without personal metadata."""
 
 import argparse
-import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
 from PIL import Image, ImageOps
+
+from scripts._image_lock import ImageDerivativeError, save_image_atomically
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 # 2048px covers retina and press use; the 3771px master exported to a 3 MB download.
@@ -16,7 +17,6 @@ def export_portrait(source: Path, destination: Path) -> None:
     """Retain orientation and the color profile, dropping camera and contact records."""
     if source.resolve().is_relative_to(STATIC.resolve()):
         raise ValueError("keep the original portrait outside static/ and pass that private master")
-    temporary: Path | None = None
     try:
         with Image.open(source) as original:
             # Pillow reports a JPEG that embeds an MPF secondary image (camera preview or
@@ -27,19 +27,11 @@ def export_portrait(source: Path, destination: Path) -> None:
             portrait = ImageOps.exif_transpose(original).convert("RGB")
             portrait.thumbnail((MAX_SIDE, MAX_SIDE), Image.Resampling.LANCZOS)
             portrait.info.clear()
-            with tempfile.NamedTemporaryFile(
-                dir=destination.parent, prefix=f".{destination.name}.", suffix=".tmp", delete=False
-            ) as handle:
-                temporary = Path(handle.name)
-            portrait.save(temporary, "JPEG", quality=90, optimize=True, progressive=True, icc_profile=profile)
-            temporary.chmod(0o644)
-            temporary.replace(destination)
-            temporary = None
-    except OSError as error:
+            save_image_atomically(
+                portrait, destination, "JPEG", quality=90, optimize=True, progressive=True, icc_profile=profile
+            )
+    except (OSError, ImageDerivativeError) as error:
         raise RuntimeError("cannot export portrait: check the JPEG master and destination permissions") from error
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
 
 
 def main(argv: Sequence[str] | None = None) -> None:

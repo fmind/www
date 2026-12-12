@@ -8,11 +8,11 @@ from hashlib import sha256
 from io import StringIO
 from pathlib import Path
 
-import PIL
 import pytest
-from PIL import ExifTags, Image, features
+from PIL import ExifTags, Image
 
 import scripts.build_images as images
+from scripts._image_lock import ImageDerivativeError
 
 
 def _lock(root: Path) -> Path:
@@ -215,9 +215,7 @@ def test_lock_binds_the_complete_encoder_recipe(tmp_path: Path) -> None:
     assert json.loads(lock_path.read_text())["recipe"] == {
         "algorithm": "pillow-webp-bicubic-no-upscale-v1",
         "method": 6,
-        "pillow_version": PIL.__version__,
         "quality": 75,
-        "webp_version": features.version("webp"),
     }
 
 
@@ -229,7 +227,7 @@ def test_check_rejects_missing_non_card_target_without_repairing(tmp_path: Path)
     target = source.with_name("figure-1280.webp")
     target.unlink()
 
-    with pytest.raises(images.ImageDerivativeError, match=rf'missing derivative target "{target}"'):
+    with pytest.raises(ImageDerivativeError, match=rf'missing derivative target "{target}"'):
         images.check_derivatives(tmp_path, output=StringIO(), lock_path=lock_path)
 
     assert not target.exists()
@@ -263,7 +261,7 @@ def test_check_rejects_stale_source_without_repairing_targets(tmp_path: Path) ->
     target_before = target.read_bytes()
     Image.new("RGB", (2048, 16), (199, 17, 29)).save(source)
 
-    with pytest.raises(images.ImageDerivativeError, match=r"source digest differs from the lock"):
+    with pytest.raises(ImageDerivativeError, match=r"source digest differs from the lock"):
         images.check_derivatives(tmp_path, output=StringIO(), lock_path=lock_path)
 
     assert target.read_bytes() == target_before
@@ -278,7 +276,7 @@ def test_check_rejects_recipe_drift_without_reencoding(tmp_path: Path, monkeypat
     target_before = target.read_bytes()
     monkeypatch.setattr(images, "DERIVATIVE_METHOD", 5)
 
-    with pytest.raises(images.ImageDerivativeError, match=r"encoder recipe differs from the derivative lock"):
+    with pytest.raises(ImageDerivativeError, match=r"encoder recipe differs from the derivative lock"):
         images.check_derivatives(tmp_path, output=StringIO(), lock_path=lock_path)
 
     assert target.read_bytes() == target_before
@@ -292,13 +290,13 @@ def test_check_rejects_unexpected_source_and_target_files(tmp_path: Path) -> Non
     unexpected_source = tmp_path / "example" / "extra.png"
     _write_image(unexpected_source, 10, 10)
 
-    with pytest.raises(images.ImageDerivativeError, match=rf'unexpected source image "{unexpected_source}"'):
+    with pytest.raises(ImageDerivativeError, match=rf'unexpected source image "{unexpected_source}"'):
         images.check_derivatives(tmp_path, output=StringIO(), lock_path=lock_path)
 
     unexpected_source.unlink()
     unexpected_target = tmp_path / "example" / "extra-800.webp"
     unexpected_target.write_bytes(source.with_name("figure-800.webp").read_bytes())
-    with pytest.raises(images.ImageDerivativeError, match=rf'unexpected derivative target "{unexpected_target}"'):
+    with pytest.raises(ImageDerivativeError, match=rf'unexpected derivative target "{unexpected_target}"'):
         images.check_derivatives(tmp_path, output=StringIO(), lock_path=lock_path)
 
 
@@ -310,7 +308,7 @@ def test_check_rejects_unexpected_non_media_sidecars(tmp_path: Path) -> None:
     sidecar = tmp_path / "example" / "figure.webp.tmp"
     sidecar.write_bytes(b"partial output")
 
-    with pytest.raises(images.ImageDerivativeError, match=rf'unexpected article media file "{sidecar}"'):
+    with pytest.raises(ImageDerivativeError, match=rf'unexpected article media file "{sidecar}"'):
         images.check_derivatives(tmp_path, output=StringIO(), lock_path=lock_path)
 
 
@@ -323,7 +321,7 @@ def test_check_rejects_a_regular_file_at_the_image_root(tmp_path: Path) -> None:
     unexpected = root / "orphan.webp"
     unexpected.write_bytes(source.read_bytes())
 
-    with pytest.raises(images.ImageDerivativeError, match=rf'unexpected article image root entry "{unexpected}"'):
+    with pytest.raises(ImageDerivativeError, match=rf'unexpected article image root entry "{unexpected}"'):
         images.check_derivatives(root, output=StringIO(), lock_path=lock_path)
 
 
@@ -336,7 +334,7 @@ def test_check_rejects_a_nested_article_image_directory(tmp_path: Path) -> None:
     nested = source.parent / "nested"
     nested.mkdir()
 
-    with pytest.raises(images.ImageDerivativeError, match=rf'read "{nested}": expected a real regular file'):
+    with pytest.raises(ImageDerivativeError, match=rf'read "{nested}": expected a real regular file'):
         images.check_derivatives(root, output=StringIO(), lock_path=lock_path)
 
 
@@ -353,7 +351,7 @@ def test_check_validates_target_dimensions_after_its_digest(tmp_path: Path) -> N
     ).hexdigest()
     lock_path.write_text(json.dumps(lock, indent=2, sort_keys=True) + "\n")
 
-    with pytest.raises(images.ImageDerivativeError, match=rf'derivative target "{target}" must be 800x8, got 800x9'):
+    with pytest.raises(ImageDerivativeError, match=rf'derivative target "{target}" must be 800x8, got 800x9'):
         images.check_derivatives(tmp_path, output=StringIO(), lock_path=lock_path)
 
 
@@ -366,7 +364,7 @@ def test_check_rejects_non_portable_modes_and_symlinks(tmp_path: Path) -> None:
     for mode in (0o600, 0o755):
         target.chmod(mode)
         with pytest.raises(
-            images.ImageDerivativeError,
+            ImageDerivativeError,
             match=rf'mode for "{target}" must be readable by everyone and not executable \(such as 0644\), got {mode:04o}',
         ):
             images.check_derivatives(tmp_path, output=StringIO(), lock_path=lock_path)
@@ -380,7 +378,7 @@ def test_check_rejects_non_portable_modes_and_symlinks(tmp_path: Path) -> None:
     external = tmp_path / "external.webp"
     target.replace(external)
     target.symlink_to(external)
-    with pytest.raises(images.ImageDerivativeError, match=rf'read "{target}": expected a real regular file'):
+    with pytest.raises(ImageDerivativeError, match=rf'read "{target}": expected a real regular file'):
         images.check_derivatives(tmp_path, output=StringIO(), lock_path=lock_path)
 
 
@@ -393,7 +391,7 @@ def test_check_rejects_a_symlinked_lock(tmp_path: Path) -> None:
     lock_path.replace(external)
     lock_path.symlink_to(external)
 
-    with pytest.raises(images.ImageDerivativeError, match=r"derivative lock.*symbolic link"):
+    with pytest.raises(ImageDerivativeError, match=r"derivative lock.*symbolic link"):
         images.check_derivatives(tmp_path, output=StringIO(), lock_path=lock_path)
 
 
@@ -406,7 +404,7 @@ def test_check_rejects_a_symlinked_image_root(tmp_path: Path) -> None:
     linked_root = tmp_path / "linked-images"
     linked_root.symlink_to(root, target_is_directory=True)
 
-    with pytest.raises(images.ImageDerivativeError, match=r"image root.*crosses symbolic link"):
+    with pytest.raises(ImageDerivativeError, match=r"image root.*crosses symbolic link"):
         images.check_derivatives(linked_root, output=StringIO(), lock_path=lock_path)
 
 
@@ -418,7 +416,7 @@ def test_required_lock_fails_closed_before_writing_outputs(tmp_path: Path, conte
     if contents is not None:
         lock_path.write_text(contents)
 
-    with pytest.raises(images.ImageDerivativeError, match=rf'^read derivative lock "{lock_path}":'):
+    with pytest.raises(ImageDerivativeError, match=rf'^read derivative lock "{lock_path}":'):
         images.generate_derivatives(
             tmp_path,
             output=StringIO(),
@@ -479,7 +477,7 @@ def test_failed_atomic_replace_preserves_target_and_cleans_temporary_file(
         raise OSError("interrupted replace")
 
     monkeypatch.setattr(Path, "replace", fail_replace)
-    with pytest.raises(images.ImageDerivativeError, match=rf'^replace "{target}": interrupted replace$'):
+    with pytest.raises(ImageDerivativeError, match=rf'^replace "{target}": interrupted replace$'):
         images.generate_derivatives(tmp_path, output=StringIO(), lock_path=_lock(tmp_path))
 
     assert target.read_bytes() == original
@@ -500,7 +498,7 @@ def test_failed_atomic_fsync_preserves_target_and_cleans_temporary_file(
         raise OSError("interrupted fsync")
 
     monkeypatch.setattr(os, "fsync", fail_fsync)
-    with pytest.raises(images.ImageDerivativeError, match=rf'^write "{target}": interrupted fsync$'):
+    with pytest.raises(ImageDerivativeError, match=rf'^write "{target}": interrupted fsync$'):
         images.generate_derivatives(tmp_path, output=StringIO(), lock_path=_lock(tmp_path))
 
     assert target.read_bytes() == original
@@ -524,7 +522,7 @@ def test_failed_atomic_lock_replace_preserves_lock_and_retry_converges(
         return replace(path, destination)
 
     monkeypatch.setattr(Path, "replace", fail_lock_replace)
-    with pytest.raises(images.ImageDerivativeError, match=rf'^replace "{lock_path}": interrupted lock replace$'):
+    with pytest.raises(ImageDerivativeError, match=rf'^replace "{lock_path}": interrupted lock replace$'):
         images.generate_derivatives(tmp_path, output=StringIO(), lock_path=lock_path)
 
     assert lock_path.read_bytes() == original_lock
@@ -537,7 +535,7 @@ def test_failed_atomic_lock_replace_preserves_lock_and_retry_converges(
 
 
 def test_generation_fails_closed_with_stable_context(tmp_path: Path) -> None:
-    with pytest.raises(images.ImageDerivativeError, match=r'^list article images: no source images under ".+"$'):
+    with pytest.raises(ImageDerivativeError, match=r'^list article images: no source images under ".+"$'):
         images.generate_derivatives(tmp_path, output=StringIO(), lock_path=_lock(tmp_path))
 
     first = tmp_path / "a" / "cover.png"
@@ -547,7 +545,7 @@ def test_generation_fails_closed_with_stable_context(tmp_path: Path) -> None:
     first.write_bytes(b"not an image")
     second.write_bytes(b"also not an image")
 
-    with pytest.raises(images.ImageDerivativeError, match=rf'^decode "{first}":'):
+    with pytest.raises(ImageDerivativeError, match=rf'^decode "{first}":'):
         images.generate_derivatives(tmp_path, output=StringIO(), lock_path=_lock(tmp_path))
 
 
@@ -559,15 +557,15 @@ def test_sources_sharing_a_stem_fail_before_any_derivative_is_written(
         _write_image(tmp_path / "example" / name, 1400, 14)
     lock_path = _lock(tmp_path)
 
-    with pytest.raises(images.ImageDerivativeError, match=r"share a stem; rename one"):
+    with pytest.raises(ImageDerivativeError, match=r"share a stem; rename one"):
         images.generate_derivatives(tmp_path, output=StringIO(), lock_path=lock_path)
     assert sorted(path.name for path in (tmp_path / "example").iterdir()) == sorted(names)
 
     # A lock written before this rule let the last source overwrite the shared targets.
     with monkeypatch.context() as patched:
-        patched.setattr(images, "_reject_shared_stems", lambda _sources: None)
+        patched.setattr(images, "reject_shared_stems", lambda _sources: None)
         images.generate_derivatives(tmp_path, output=StringIO(), lock_path=lock_path)
-    with pytest.raises(images.ImageDerivativeError, match=r"share a stem; rename one"):
+    with pytest.raises(ImageDerivativeError, match=r"share a stem; rename one"):
         images.check_derivatives(tmp_path, output=StringIO(), lock_path=lock_path)
 
 
@@ -605,14 +603,14 @@ def test_sources_whose_derivatives_would_differ_fail_closed(
     write(source, width)
     lock_path = _lock(tmp_path)
 
-    with pytest.raises(images.ImageDerivativeError, match=rf'^source "{source}" {message}'):
+    with pytest.raises(ImageDerivativeError, match=rf'^source "{source}" {message}'):
         images.generate_derivatives(tmp_path, output=StringIO(), lock_path=lock_path)
 
     # The check rejects a lock that recorded such a source before this rule existed.
     with monkeypatch.context() as patched:
         patched.setattr(images, "_require_derivable", lambda _source, _decoded: None)
         images.generate_derivatives(tmp_path, output=StringIO(), lock_path=lock_path)
-    with pytest.raises(images.ImageDerivativeError, match=message):
+    with pytest.raises(ImageDerivativeError, match=message):
         images.check_derivatives(tmp_path, output=StringIO(), lock_path=lock_path)
 
 
@@ -643,7 +641,7 @@ def test_generation_contextualizes_target_and_summary_io_errors(tmp_path: Path) 
     target = source.with_name("cover-800.webp")
     target.mkdir()
 
-    with pytest.raises(images.ImageDerivativeError, match=rf'^read "{target}":'):
+    with pytest.raises(ImageDerivativeError, match=rf'^read "{target}":'):
         images.generate_derivatives(tmp_path, output=StringIO(), lock_path=_lock(tmp_path))
 
     target.rmdir()
@@ -652,7 +650,7 @@ def test_generation_contextualizes_target_and_summary_io_errors(tmp_path: Path) 
         def write(self, _value: str) -> int:
             raise OSError("closed pipe")
 
-    with pytest.raises(images.ImageDerivativeError, match=r"^write summary: closed pipe$"):
+    with pytest.raises(ImageDerivativeError, match=r"^write summary: closed pipe$"):
         images.generate_derivatives(tmp_path, output=BrokenOutput(), lock_path=_lock(tmp_path))
 
 
@@ -742,6 +740,6 @@ def test_malformed_lock_rejected_before_archive_mutation(tmp_path: Path, section
     target[key] = value
     lock_path.write_text(json.dumps(document))
     before = {path: path.read_bytes() for path in (*tmp_path.rglob("*"), lock_path) if path.is_file()}
-    with pytest.raises(images.ImageDerivativeError, match="read derivative lock"):
+    with pytest.raises(ImageDerivativeError, match="read derivative lock"):
         images.generate_derivatives(tmp_path, output=StringIO(), lock_path=lock_path, require_lock=True)
     assert {path: path.read_bytes() for path in before} == before
