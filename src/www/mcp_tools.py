@@ -42,7 +42,15 @@ from www.mcp_models import (
     ServicesResult,
 )
 from www.models import ArticleSummary
-from www.news import NewsEdition, NewsEditionSummary, search_news_page
+from www.news import (
+    NEWS_CATEGORIES,
+    NEWS_MEDIA,
+    NewsCategory,
+    NewsEdition,
+    NewsEditionSummary,
+    NewsMedium,
+    search_news_page,
+)
 from www.search import SEARCH_QUERY_LIMIT, SearchIndex, normalize_search_query
 from www.sites.agent import HostingResult, compare_hosting
 from www.sites.mcp_context_cost.calculator import (
@@ -240,8 +248,9 @@ def register_news_tools(
         name="search_news",
         title="Search news",
         description=(
-            "Search or list the daily curated tech news editions (titles, domains, URLs, descriptions, and dates). "
-            "Omit query to list the latest editions, or pass a query to return matching editions and links."
+            "Search, filter, or list the daily curated tech news editions (titles, domains, URLs, descriptions, "
+            "categories, medium, and dates). Omit query to list or filter the latest editions, or pass a query "
+            "to return matching editions and links."
         ),
         annotations=_READ_ONLY,
         structured_output=True,
@@ -253,7 +262,7 @@ def register_news_tools(
                 max_length=SEARCH_QUERY_LIMIT,
                 description=(
                     "optional words or YYYY-MM-DD date to search for across news titles, domains, descriptions, "
-                    f"and edition dates (at most {SEARCH_QUERY_LIMIT} characters); omit for the latest editions"
+                    f"categories, medium, and edition dates (at most {SEARCH_QUERY_LIMIT} characters); omit for the latest editions"
                 ),
             ),
         ] = None,
@@ -266,6 +275,20 @@ def register_news_tools(
                 description=f"maximum number of editions to return (default {DEFAULT_SEARCH_RESULTS}, maximum {MAXIMUM_SEARCH_RESULTS})",
             ),
         ] = DEFAULT_SEARCH_RESULTS,
+        category: Annotated[
+            str | None,
+            Field(
+                max_length=TAG_LIMIT,
+                description=f"optionally keep only links in this category, case-insensitive: {', '.join(NEWS_CATEGORIES)}",
+            ),
+        ] = None,
+        medium: Annotated[
+            str | None,
+            Field(
+                max_length=TAG_LIMIT,
+                description=f"optionally keep only links with this medium, case-insensitive: {', '.join(NEWS_MEDIA)}",
+            ),
+        ] = None,
         offset: Annotated[
             int,
             Field(
@@ -275,16 +298,36 @@ def register_news_tools(
             ),
         ] = 0,
     ) -> SearchNewsResult:
-        if query is None:
-            return SearchNewsResult(
-                query="",
-                editions=news_summaries[offset : offset + limit],
-                total=len(news_summaries),
+        wanted_category: NewsCategory | None = None
+        if category is not None:
+            wanted_category = next(
+                (name for name in NEWS_CATEGORIES if name == category.strip().casefold()),
+                None,
             )
+            if wanted_category is None:
+                raise ToolError(f"unknown category {category!r}; use one of: {', '.join(NEWS_CATEGORIES)}")
+        wanted_medium: NewsMedium | None = None
+        if medium is not None:
+            wanted_medium = next((name for name in NEWS_MEDIA if name == medium.strip().casefold()), None)
+            if wanted_medium is None:
+                raise ToolError(f"unknown medium {medium!r}; use one of: {', '.join(NEWS_MEDIA)}")
+        if query is None:
+            if wanted_category is None and wanted_medium is None:
+                return SearchNewsResult(
+                    query="",
+                    editions=news_summaries[offset : offset + limit],
+                    total=len(news_summaries),
+                )
+            page, total = search_news_page(
+                news, None, category=wanted_category, medium=wanted_medium, offset=offset, limit=limit
+            )
+            return SearchNewsResult(query="", editions=page, total=total)
         normalized = normalize_search_query(query)
         if not normalized:
             raise ToolError("query must not be empty")
-        page, total = search_news_page(news, normalized, offset=offset, limit=limit)
+        page, total = search_news_page(
+            news, normalized, category=wanted_category, medium=wanted_medium, offset=offset, limit=limit
+        )
         return SearchNewsResult(
             query=normalized,
             editions=page,

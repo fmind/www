@@ -215,6 +215,36 @@ async def test_news_tools_list_search_read_and_validate_inputs(mcp_server: MCPSe
     assert edition.structured_content["canonical_url"] == editions[0].url
     assert edition.structured_content["markdown"] == render_news_markdown(editions[0])
     assert edition.structured_content["edition"]["slug"] == editions[0].slug
+    assert edition.structured_content["edition"]["items"][0]["medium"] in {
+        "article",
+        "video",
+        "code",
+        "paper",
+        "discussion",
+    }
+
+    sec_only = await mcp_server.call_tool("search_news", {"category": " Security ", "limit": 3})
+    assert isinstance(sec_only, CallToolResult)
+    assert isinstance(sec_only.structured_content, dict)
+    assert sec_only.structured_content["query"] == ""
+    assert sec_only.structured_content["editions"]
+    assert all(
+        "security" in item["categories"] for ed in sec_only.structured_content["editions"] for item in ed["items"]
+    )
+
+    videos = await mcp_server.call_tool("search_news", {"query": "ai", "medium": " VIDEO ", "limit": 3})
+    assert isinstance(videos, CallToolResult)
+    assert isinstance(videos.structured_content, dict)
+    assert videos.structured_content["editions"]
+    assert all(item["medium"] == "video" for ed in videos.structured_content["editions"] for item in ed["items"])
+
+    with pytest.raises(ToolError, match="unknown category 'bogus'"):
+        await mcp_server.call_tool("search_news", {"category": "bogus"})
+    with pytest.raises(ToolError, match="unknown medium 'podcast'"):
+        await mcp_server.call_tool("search_news", {"medium": "podcast"})
+    with pytest.raises(ToolError, match="category") as caught_cat:
+        await mcp_server.call_tool("search_news", {"category": "x" * (TAG_LIMIT + 1)})
+    assert "x" * (TAG_LIMIT + 1) not in str(caught_cat.value)
 
     with pytest.raises(ToolError, match="query must not be empty"):
         await mcp_server.call_tool("search_news", {"query": "   "})

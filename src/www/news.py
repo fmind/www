@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlparse
 
 from pydantic import TypeAdapter
@@ -38,6 +39,127 @@ _DESCRIPTION_MARKUP = re.compile(r"[\[\]<]|://")
 _UPDATED = re.compile(r"\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}Z)?")
 _SLUG = re.compile(r"^(?P<date>\d{4}-\d{2}-\d{2})(?:-(?P<topic>[a-z0-9]+(?:-[a-z0-9]+)*))?$")
 
+type NewsMedium = Literal["article", "video", "code", "paper", "discussion"]
+type NewsCategory = Literal["agents", "security", "models", "cloud", "python", "engineering"]
+
+NEWS_MEDIA: tuple[NewsMedium, ...] = ("article", "video", "code", "paper", "discussion")
+NEWS_CATEGORIES: tuple[NewsCategory, ...] = ("agents", "security", "models", "cloud", "python", "engineering")
+
+_VIDEO_HOSTS = frozenset({"youtube.com", "youtu.be", "vimeo.com", "twitch.tv"})
+_PAPER_HOSTS = frozenset(
+    {
+        "arxiv.org",
+        "openreview.net",
+        "aclanthology.org",
+        "dl.acm.org",
+        "ieeexplore.ieee.org",
+        "biorxiv.org",
+        "medrxiv.org",
+        "papers.ssrn.com",
+        "zenodo.org",
+    }
+)
+_DISCUSSION_HOSTS = frozenset(
+    {
+        "x.com",
+        "twitter.com",
+        "reddit.com",
+        "news.ycombinator.com",
+        "lobste.rs",
+        "bsky.app",
+        "linkedin.com",
+        "threads.net",
+    }
+)
+_CODE_HOSTS = frozenset(
+    {"github.com", "gitlab.com", "codeberg.org", "pypi.org", "npmjs.com", "crates.io", "huggingface.co"}
+)
+
+_CATEGORY_RULES: tuple[tuple[NewsCategory, re.Pattern[str]], ...] = (
+    (
+        "agents",
+        re.compile(
+            r"\b(?:agents?|agentic|mcp|model context protocol|a2a|subagents?|antigravity|claude code|codex|copilot|"
+            r"langgraph|pydantic[- ]?ai|adk|tool[- ]?use|agent skills?|openclaw|cowork|cursor|windsurf|"
+            r"multi[- ]?agent|agent harness(?:es)?)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "security",
+        re.compile(
+            r"\b(?:security|secure|securing|vulnerabilit(?:y|ies)|cve-\d+|exploits?|red[- ]?team(?:ing)?|"
+            r"prompt injection|sandbox(?:es|ing)?|iam|zero[- ]?day|supply[- ]?chain|breach(?:es)?|malware|"
+            r"phishing|ransomware|encrypt(?:ion|ed)?|tls|https|mta-sts|certificate(?:s)?|post[- ]?quantum|"
+            r"cryptograph(?:y|ic)|auth(?:entication|orization)?|oauth|rbac|owasp|cisa|cyber(?:security|attack|actors?)?|"
+            r"threat(?:s)?|jailbreak(?:s|ing)?|guardrails?|backdoor|credential(?:s)?|secret scanning|gdpr|"
+            r"ai act|firewall|siem|soc\b|offensive security|wiz\.io|bleepingcomputer|crowdstrike|ic3\.gov|"
+            r"incident response|exfiltrat(?:e|ion))\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "models",
+        re.compile(
+            r"\b(?:llms?|language models?|foundation models?|frontier models?|reasoning models?|world models?|"
+            r"open[- ]?weights?|gemini|claude|gpt-?\d|chatgpt|qwen\d*|llama\d*|gemma\d*|mistral|deepseek|kimi|"
+            r"glm-?\d|minimax|amazon ergo|muse\b|multimodal|benchmarks?|inference|quantiz(?:ation|ed)|"
+            r"fine-?tun(?:e|ing)|rlhf|vllm|tokens?|context window|diffusion|embeddings?|transformers?|"
+            r"gpu|gpus|tpu|tpus|nvidia|cuda)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "cloud",
+        re.compile(
+            r"\b(?:google cloud|gcp|cloud run|gke|bigquery|vertex ai|aws|bedrock|azure|cloudflare|kubernetes|k8s|"
+            r"docker|containers?|terraform|opentofu|databricks|snowflake|serverless|google workspace|"
+            r"compute engine|data centers?|datacenters?|finops|cloud infrastructure|hyperscalers?|cloud\.google\.com)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "python",
+        re.compile(
+            r"\b(?:python|pypi|ruff|pydantic|fastapi|litestar|pytorch|polars|duckdb|pytest|pep ?\d+|django|uv\b)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "engineering",
+        re.compile(
+            r"\b(?:devops|ci/cd|github|git\b|cli\b|terminal|rust\b|golang|typescript|postgres(?:ql)?|sqlite|linux|"
+            r"playwright|browser|css\b|html\b|sdks?|open[- ]?source|architecture|observability|telemetry|"
+            r"databases?|sql\b|compilers?|ide\b|software engineering|coding|developers?|outage)\b",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
+
+def classify_medium(url: str) -> NewsMedium:
+    """Derive a deterministic source medium from the URL host and path without network I/O."""
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").rstrip(".").lower().removeprefix("www.")
+    path = parsed.path.lower()
+    if host in _VIDEO_HOSTS or host.endswith(".youtube.com"):
+        return "video"
+    if host in _PAPER_HOSTS or (host == "huggingface.co" and path.startswith("/papers/")) or path.endswith(".pdf"):
+        return "paper"
+    if host in _DISCUSSION_HOSTS or host.endswith(".reddit.com") or (host == "github.com" and "/discussions/" in path):
+        return "discussion"
+    if host == "huggingface.co" and path.startswith("/blog"):
+        return "article"
+    if host in _CODE_HOSTS:
+        return "code"
+    return "article"
+
+
+def classify_categories(title: str, description: str, domain: str) -> tuple[NewsCategory, ...]:
+    """Derive deterministic lowercase topic slugs from the item's title, summary, and domain."""
+    haystack = f"{title} {description} {domain}"
+    return tuple(category for category, pattern in _CATEGORY_RULES if pattern.search(haystack))
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class NewsItemSummary:
@@ -45,6 +167,8 @@ class NewsItemSummary:
     url: str
     domain: str
     description: str
+    medium: NewsMedium
+    categories: tuple[NewsCategory, ...]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -79,9 +203,14 @@ class NewsItem:
     url: str
     description: str
     domain: str = field(init=False)
+    medium: NewsMedium = field(init=False)
+    categories: tuple[NewsCategory, ...] = field(init=False)
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "domain", urlparse(self.url).netloc.removeprefix("www."))
+        domain = urlparse(self.url).netloc.removeprefix("www.")
+        object.__setattr__(self, "domain", domain)
+        object.__setattr__(self, "medium", classify_medium(self.url))
+        object.__setattr__(self, "categories", classify_categories(self.title, self.description, domain))
 
     def summary(self) -> NewsItemSummary:
         return NewsItemSummary(
@@ -89,6 +218,8 @@ class NewsItem:
             url=self.url,
             domain=self.domain,
             description=self.description,
+            medium=self.medium,
+            categories=self.categories,
         )
 
 
@@ -108,10 +239,22 @@ class NewsEdition:
         items: list[Counter[str]] = []
         for item in self.items:
             terms: Counter[str] = Counter()
-            for text, boost in ((item.title, 3), (item.domain, 3), (item.description, 2), (item.url, 1)):
+            for text, boost in (
+                (item.title, 3),
+                (item.domain, 3),
+                (item.description, 2),
+                (" ".join(item.categories), 2),
+                (item.medium, 1),
+                (item.url, 1),
+            ):
                 terms.update({term: count * boost for term, count in Counter(tokenize(text)).items()})
             items.append(terms)
         object.__setattr__(self, "search_terms", (header, tuple(items)))
+
+    @property
+    def categories(self) -> tuple[NewsCategory, ...]:
+        present = {category for item in self.items for category in item.categories}
+        return tuple(category for category in NEWS_CATEGORIES if category in present)
 
     @property
     def url(self) -> str:
@@ -357,27 +500,70 @@ def render_news_schema() -> bytes:
     return (json.dumps(schema, ensure_ascii=False, indent=2) + "\n").encode()
 
 
-def search_news_page(
-    editions: Sequence[NewsEdition], query: str, *, offset: int = 0, limit: int | None = None
+def _matches_filters(
+    item: NewsItem,
+    *,
+    category: NewsCategory | None = None,
+    medium: NewsMedium | None = None,
+) -> bool:
+    return (category is None or category in item.categories) and (medium is None or item.medium == medium)
+
+
+def _filter_news_page(
+    editions: Sequence[NewsEdition],
+    *,
+    category: NewsCategory | None = None,
+    medium: NewsMedium | None = None,
+    offset: int = 0,
+    limit: int | None = None,
 ) -> tuple[tuple[NewsEditionSummary, ...], int]:
-    """Search editions by relevance and materialize summaries only for the requested page."""
+    matched = [
+        edition.summary(items)
+        for edition in editions
+        if (items := tuple(item for item in edition.items if _matches_filters(item, category=category, medium=medium)))
+    ]
+    window = matched[offset:] if limit is None else matched[offset : offset + limit]
+    return tuple(window), len(matched)
+
+
+def search_news_page(
+    editions: Sequence[NewsEdition],
+    query: str | None,
+    *,
+    category: NewsCategory | None = None,
+    medium: NewsMedium | None = None,
+    offset: int = 0,
+    limit: int | None = None,
+) -> tuple[tuple[NewsEditionSummary, ...], int]:
+    """Search or filter editions by relevance, category, and medium for the requested page."""
+    if query is None:
+        return _filter_news_page(editions, category=category, medium=medium, offset=offset, limit=limit)
     terms = tuple(dict.fromkeys(tokenize(query)))
     if not terms or not editions:
         return (), 0
 
+    filtered = category is not None or medium is not None
     hits: list[tuple[int, int, NewsEdition, tuple[NewsItem, ...] | None]] = []
     for position, edition in enumerate(editions):
         edition_terms, item_terms = edition.search_terms
+        candidates = [
+            (item, counts)
+            for item, counts in zip(edition.items, item_terms, strict=True)
+            if _matches_filters(item, category=category, medium=medium)
+        ]
+        if not candidates:
+            continue
         header_matches = all(term in edition_terms for term in terms)
         matched_items: list[NewsItem] = []
         edition_score = sum(edition_terms[term] * 3 for term in terms) if header_matches else 0
-        for item, counts in zip(edition.items, item_terms, strict=True):
+        for item, counts in candidates:
             # An item matches when the edition header and its own text cover every term between them.
             if all(term in edition_terms or term in counts for term in terms):
                 matched_items.append(item)
                 edition_score += sum(counts[term] for term in terms)
         if header_matches:
-            hits.append((edition_score, position, edition, None))
+            selected = tuple(item for item, _ in candidates) if filtered else None
+            hits.append((edition_score, position, edition, selected))
         elif matched_items:
             hits.append((edition_score, position, edition, tuple(matched_items)))
     hits.sort(key=lambda hit: (-hit[0], hit[1]))
@@ -385,18 +571,29 @@ def search_news_page(
     return tuple(edition.summary(items) for _, _, edition, items in window), len(hits)
 
 
-def search_news_editions(editions: Sequence[NewsEdition], query: str) -> tuple[NewsEditionSummary, ...]:
-    """Search editions by relevance across edition dates, topics, link titles, domains, URLs, and descriptions."""
-    results, _ = search_news_page(editions, query)
+def search_news_editions(
+    editions: Sequence[NewsEdition],
+    query: str | None = None,
+    *,
+    category: NewsCategory | None = None,
+    medium: NewsMedium | None = None,
+) -> tuple[NewsEditionSummary, ...]:
+    """Search editions by relevance across headers, link metadata, categories, and medium."""
+    results, _ = search_news_page(editions, query, category=category, medium=medium)
     return results
 
 
 def _edition_html(edition: NewsEdition) -> str:
-    entries = "".join(
-        f'<li><a href="{html.escape(item.url)}">{html.escape(item.title)}</a>: {html.escape(item.description)}</li>'
-        for item in edition.items
-    )
-    return f"<ul>{entries}</ul>"
+    entries: list[str] = []
+    for item in edition.items:
+        attrs = f' data-medium="{item.medium}"'
+        if item.categories:
+            attrs += f' data-categories="{",".join(item.categories)}"'
+        entries.append(
+            f'<li{attrs}><a href="{html.escape(item.url)}">{html.escape(item.title)}</a>: '
+            f"{html.escape(item.description)}</li>"
+        )
+    return f"<ul>{''.join(entries)}</ul>"
 
 
 def render_news_feed(editions: Sequence[NewsEdition]) -> str:
@@ -418,6 +615,8 @@ def render_news_feed(editions: Sequence[NewsEdition]) -> str:
         xml_sub(entry, "published", utc_stamp(edition.published()))
         xml_sub(entry, "updated", utc_stamp(edition.modified()))
         xml_sub(entry, "link", href=edition.url, rel="alternate", type="text/html")
+        for category in edition.categories:
+            xml_sub(entry, "category", term=category)
         xml_sub(entry, "content", _edition_html(edition), type="html")
         xml_sub(entry, "summary", edition.description, type="text")
     return xml_document(feed)

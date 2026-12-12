@@ -13,16 +13,21 @@ from litestar.testing import TestClient
 from www.data import METADATA
 from www.news import (
     FEED_EDITION_LIMIT,
+    NEWS_CATEGORIES,
+    NEWS_MEDIA,
     NewsError,
     NewsIndex,
     adjacent_editions,
     canonicalize_url,
+    classify_categories,
+    classify_medium,
     load_news,
     parse_edition,
     render_news_feed,
     render_news_index_markdown,
     render_news_markdown,
     search_news_editions,
+    search_news_page,
     split_news_index,
 )
 
@@ -342,7 +347,8 @@ def test_feed_has_one_escaped_entry_per_recent_edition() -> None:
     assert first.findtext("a:title", namespaces=ATOM) == "News: December 31, 2026"
     assert first.findtext("a:id", namespaces=ATOM) == f"{METADATA.site_url}/news/2026-12-31/"
     content = first.findtext("a:content", namespaces=ATOM) or ""
-    assert content.startswith("<ul><li>")
+    assert content.startswith('<ul><li data-medium="article">')
+    assert "data-categories=" not in content
     assert "<h2" not in content
     assert '<a href="https://example.com/x?a=1&amp;b=2">&lt;script&gt;alert(1)&lt;/script&gt;</a>' in content
     assert "Ranks a &gt; b &amp; entities." in content
@@ -553,6 +559,9 @@ def test_news_api_and_index_markdown_serve_validated_archive(news_client: AppCli
     Draft202012Validator.check_schema(schema)
     payload = api.json()
     Draft202012Validator(schema).validate(payload)
+    first_item = payload["editions"][0]["items"][0]
+    assert first_item["medium"] == "article"
+    assert isinstance(first_item["categories"], list)
     assert [edition["slug"] for edition in payload["editions"]] == [
         "2026-11-03",
         "2026-11-02",
@@ -618,3 +627,90 @@ def test_canonicalize_url_normalizes_youtube_encoding_and_default_ports_idempote
     overlong = "A" * (TITLE_CHAR_LIMIT + 1)
     with pytest.raises(NewsError, match=f"at most {TITLE_CHAR_LIMIT} characters"):
         parse_edition("2026-11-03", f"- [{overlong}](https://example.com/x): Short note.\n")
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://www.youtube.com/watch?v=abc", "video"),
+        ("https://m.youtube.com/watch?v=abc", "video"),
+        ("https://youtu.be/abc", "video"),
+        ("https://arxiv.org/abs/2601.00001", "paper"),
+        ("https://huggingface.co/papers/2601.00001", "paper"),
+        ("https://cdn.example.com/report.pdf", "paper"),
+        ("https://x.com/user/status/1", "discussion"),
+        ("https://old.reddit.com/r/MachineLearning/comments/1/x", "discussion"),
+        ("https://github.com/org/repo/discussions/42", "discussion"),
+        ("https://github.com/org/repo", "code"),
+        ("https://huggingface.co/Qwen/Qwen4-35B-A3B", "code"),
+        ("https://huggingface.co/blog/release", "article"),
+        ("https://blog.google/technology/ai/post/", "article"),
+    ],
+)
+def test_classify_medium_handles_known_hosts_and_paths(url: str, expected: str) -> None:
+    assert classify_medium(url) == expected
+    assert expected in NEWS_MEDIA
+
+
+def test_classify_categories_feed_attributes_and_filtered_search() -> None:
+    assert classify_categories("Securing MCP agents", "Red-teaming sandboxed tools.", "wiz.io") == (
+        "agents",
+        "security",
+    )
+    assert classify_categories("Python uv 1.0", "Fast PyPI resolver for Python.", "astral.sh") == ("python",)
+    assert classify_categories("Unrelated parody", "A funny comedy skit.", "example.com") == ()
+
+    edition_a = parse_edition(
+        "2026-11-04",
+        "\n".join(
+            [
+                "- [AI Agent Sandbox](https://www.youtube.com/watch?v=sec1): Securing MCP tool execution on GKE.",
+                "- [Qwen4 Weights](https://huggingface.co/Qwen/Qwen4-35B-A3B): Open-weight reasoning model release.",
+                "- [Generic Note](https://example.com/plain): Just a plain observation.",
+            ]
+        ),
+    )
+    edition_b = parse_edition(
+        "2026-11-03-cloud-next",
+        "\n".join(
+            [
+                "- [GKE Security](https://cloud.google.com/blog/sec): Hardening Kubernetes clusters.",
+                "- [Python Packaging](https://github.com/astral-sh/uv): Fast Python package manager.",
+            ]
+        ),
+    )
+
+    assert edition_a.categories == ("agents", "security", "models", "cloud")
+    assert all(category in NEWS_CATEGORIES for category in edition_a.categories)
+    summary_a = edition_a.summary()
+    assert summary_a.items[0].medium == "video"
+    assert summary_a.items[0].categories == ("agents", "security", "cloud")
+    assert summary_a.items[1].medium == "code"
+    assert summary_a.items[2].categories == ()
+
+    feed_xml = render_news_feed((edition_a,))
+    for term in ("agents", "security", "models", "cloud"):
+        assert f'<category term="{term}"' in feed_xml
+    assert 'data-medium="video" data-categories="agents,security,cloud"' in feed_xml
+    assert 'data-medium="article"&gt;&lt;a href="https://example.com/plain"' in feed_xml
+
+    # Filter without a text query keeps only matching items and supports pagination.
+    sec_editions, sec_total = search_news_page((edition_a, edition_b), None, category="security", offset=0, limit=1)
+    assert sec_total == 2
+    assert len(sec_editions) == 1
+    assert [item.title for item in sec_editions[0].items] == ["AI Agent Sandbox"]
+
+    # Filter by medium without query skips editions without matching items.
+    videos = search_news_editions((edition_a, edition_b), medium="video")
+    assert [ed.slug for ed in videos] == ["2026-11-04"]
+    assert [item.title for item in videos[0].items] == ["AI Agent Sandbox"]
+
+    # Header match combined with category filter keeps only the filtered items in that edition.
+    cloud_python = search_news_editions((edition_a, edition_b), "cloud next", category="python")
+    assert [ed.slug for ed in cloud_python] == ["2026-11-03-cloud-next"]
+    assert [item.title for item in cloud_python[0].items] == ["Python Packaging"]
+
+    # Query + filter skips editions with zero surviving candidates.
+    code_models = search_news_editions((edition_a, edition_b), "qwen4", category="models", medium="code")
+    assert [ed.slug for ed in code_models] == ["2026-11-04"]
+    assert [item.title for item in code_models[0].items] == ["Qwen4 Weights"]
