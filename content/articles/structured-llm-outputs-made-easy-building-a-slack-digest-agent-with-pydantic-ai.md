@@ -7,7 +7,7 @@ slug = "structured-llm-outputs-made-easy-building-a-slack-digest-agent-with-pyda
 draft = false
 +++
 
-As developers and AI practitioners, many of us belong to vibrant online communities, like the [MLOps Community on Slack](https://go.mlops.community/slack). These platforms are fantastic hubs for knowledge sharing, discussion, and collaboration. However, they can also become overwhelming sources of information. Keeping up with dozens of channels and hundreds of messages daily is a real challenge!
+As developers and AI practitioners, many of us belong to vibrant online communities, like the [MLOps Community on Slack](https://aaif.io/). These platforms are fantastic hubs for knowledge sharing, discussion, and collaboration. However, they can also become overwhelming sources of information. Keeping up with dozens of channels and hundreds of messages daily is a real challenge!
 
 ![This is fine meme: a dog sips coffee in a burning room labeled Tons of unread Slack threads](/static/img/articles/structured-llm-outputs-made-easy-building-a-slack-digest-agent-with-pydantic-ai/cover.webp)
 

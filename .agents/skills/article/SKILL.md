@@ -20,4 +20,4 @@ metadata:
 1. **Inspect layout and diagrams**: check desktop and mobile; figures must fit the 1280px column without horizontal scroll, with diagram labels ≥12px and height ≤1300px (fix unreadable diagrams at source).
 1. **Run gates**: pass `mise run all`, `mise run check:links`, and `mise run check:vale content/articles/<slug>.md` locally (only legitimate exceptions in `typos.toml`). Follow [release](../release/SKILL.md) when authorized.
 
-`src/www/content.py` disables raw HTML, normalizes section anchors, folds a following paragraph into `<figcaption>` only when it matches image alt text, keeps `FIGURE_SIZES` aligned with CSS, and exposes H2 rail navigation at ≥1920px when ≥2 H2s exist (verify long labels and no-JS links).
+`src/www/article_media.py` disables raw HTML, normalizes section anchors, folds a following paragraph into `<figcaption>` only when it matches image alt text, keeps `FIGURE_SIZES` aligned with CSS, and exposes H2 rail navigation at ≥1920px when ≥2 H2s exist (verify long labels and no-JS links).

@@ -79,6 +79,6 @@ Using Python packages for MLOps is a good practice, but creating the best packag
 
 To reflect on this task, I like to compare programming to martial arts. The goal is not to beat your opponent with brute force tactics but to inflict the most deadly strikes in the swiftest manner. It is a balance of power, moderation, and respect for your opponent. Similarly, I think creating good software is a form of art, and a never-ending quest to surpass yourself.
 
-As a final note, I always love to discuss development practices with my peers. Feel free to drop me a message on the [MLOps Community Slack](https://go.mlops.community/slack), [create an issue on GitHub](https://github.com/fmind/mlops-python-package/issues), or [contribute directly to the repository](https://github.com/fmind/mlops-python-package/pulls). [This is the power of open source after all](https://www.youtube.com/watch?v=9sJUDx7iEJw) :)
+As a final note, I always love to discuss development practices with my peers. Feel free to drop me a message on the [MLOps Community Slack](https://aaif.io/), [create an issue on GitHub](https://github.com/fmind/mlops-python-package/issues), or [contribute directly to the repository](https://github.com/fmind/mlops-python-package/pulls). [This is the power of open source after all](https://www.youtube.com/watch?v=9sJUDx7iEJw) :)
 
 ![Neo from The Matrix in a kung fu stance in the dojo training program](/static/img/articles/a-great-mlops-project-should-start-with-a-good-python-package/05.webp)
