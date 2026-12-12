@@ -254,8 +254,8 @@ def security_policy() -> bytes:
 
 
 def mta_sts_policy() -> bytes:
-    # RFC 8461 MTA-STS policy for Google Workspace MX (testing mode before enforce).
-    return b"version: STSv1\nmode: testing\nmx: smtp.google.com\nmax_age: 86400\n"
+    # RFC 8461 MTA-STS policy for Google Workspace MX (enforced).
+    return b"version: STSv1\nmode: enforce\nmx: smtp.google.com\nmax_age: 604800\n"
 
 
 @dataclass(frozen=True, slots=True)

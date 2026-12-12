@@ -588,7 +588,7 @@ def test_mta_sts_policy_serves_rfc8461_plaintext(client: AppClient) -> None:
     response = client.get("/.well-known/mta-sts.txt", headers={"host": "mta-sts.fmind.dev"})
     assert response.status_code == 200
     assert response.headers["content-type"] == "text/plain; charset=utf-8"
-    assert response.text == "version: STSv1\nmode: testing\nmx: smtp.google.com\nmax_age: 86400\n"
+    assert response.text == "version: STSv1\nmode: enforce\nmx: smtp.google.com\nmax_age: 604800\n"
     assert response.headers["cache-control"] == "public, max-age=86400, must-revalidate"
 
 
