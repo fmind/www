@@ -2,6 +2,61 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.13.0] - 2026-12-12
+
+### Features
+
+- _(news)_ Add 2026-11-23 edition
+- _(news)_ Add 2026-11-24 edition
+- _(news)_ Add 2026-11-25 edition
+- _(news)_ Add 2026-11-26 edition
+- _(news)_ Add 2026-11-30 edition
+- _(news)_ Add 2026-12-01 edition
+- _(news)_ Add 2026-12-02 edition
+- _(news)_ Add 2026-12-03 edition
+- _(news)_ Add 2026-12-04 edition
+- _(mail)_ Serve RFC 8461 MTA-STS policy on mta-sts.fmind.dev
+- _(news)_ Add 2026-12-07 edition
+- _(news)_ Add 2026-12-08 edition
+- _(news)_ Add 2026-12-09 edition
+- _(news)_ Add 2026-12-10 edition
+- _(news)_ Add 2026-12-11 edition
+- _(mail)_ Enforce RFC 8461 MTA-STS policy with 7d max_age
+- _(infra)_ Add Cloud Monitoring uptime and TLS checks for MTA-STS
+- _(sites)_ Refresh December 2026 LLM pricing and model catalog
+- _(news)_ Add deterministic medium and categories to API, feed, and MCP
+
+### Bug Fixes
+
+- _(test)_ Update Gemini 4 Argon and Carbon post-intro pricing order
+- _(news)_ Translate EduConnect title in 2026-12-07 edition
+- Harden middleware aborts, SSRF/ReDoS guards, news writer, and verifier
+- _(security)_ Harden MTA-STS isolation, news drafts, and DNS pinning
+- _(content)_ Repair broken external links in published articles
+
+### Refactor
+
+- Split large modules, slim mise.toml, and add complexity checks
+- Remove dead helpers, internal shims, and un-specced mocks
+- Simplify Brotli compression, image locks, and script helpers
+- _(ci)_ Move Lighthouse runner and diff-coverage guard to Python
+
+### Documentation
+
+- _(skills)_ Rename infra skill to www-infra and add Search Console checks
+
+### Build & CI
+
+- _(workflows)_ Adopt shared setup-mise v1.1.0 and drop audit waiver
+- Adopt Python 3.15.2, distroless runtime, actions.lock, and dot gates
+- _(tooling)_ Add strict jactionlint rules and host ignores
+
+### Miscellaneous
+
+- _(security)_ Ignore dev-only lighthouse ws CVE-2026-140009
+- _(security)_ Migrate Trivy exceptions to path-scoped .trivyignore.yaml
+- _(docker)_ Bump distroless cc-debian13 digest
+
 ## [2.12.0] - 2026-11-23
 
 ### 🚀 Features
