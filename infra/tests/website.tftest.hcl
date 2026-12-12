@@ -205,7 +205,7 @@ run "custom_domain_contract" {
       google_cloud_run_domain_mapping.www.spec[0].route_name == google_cloud_run_v2_service.web.name &&
       google_cloud_run_domain_mapping.mta_sts.spec[0].route_name == google_cloud_run_v2_service.web.name
     )
-    error_message = "Both the apex and www hosts must route to the website service, which redirects the apex to www."
+    error_message = "The apex, www, and mta-sts hosts must all route to the website service."
   }
 }
 
@@ -266,6 +266,10 @@ run "alerting_contract" {
     target = google_monitoring_uptime_check_config.apex
     values = { uptime_check_id = "apex-check" }
   }
+  override_resource {
+    target = google_monitoring_uptime_check_config.mta_sts
+    values = { uptime_check_id = "mta-sts-check" }
+  }
 
   assert {
     condition = (
@@ -277,17 +281,22 @@ run "alerting_contract" {
       google_monitoring_uptime_check_config.apex.timeout == "60s" &&
       google_monitoring_uptime_check_config.apex.http_check[0].validate_ssl &&
       google_monitoring_uptime_check_config.apex.http_check[0].path == "/health" &&
-      length(google_monitoring_uptime_check_config.apex.http_check[0].accepted_response_status_codes) == 0
+      length(google_monitoring_uptime_check_config.apex.http_check[0].accepted_response_status_codes) == 0 &&
+      google_monitoring_uptime_check_config.mta_sts.monitored_resource[0].labels["host"] == "mta-sts.fmind.dev" &&
+      google_monitoring_uptime_check_config.mta_sts.timeout == "60s" &&
+      google_monitoring_uptime_check_config.mta_sts.http_check[0].validate_ssl &&
+      google_monitoring_uptime_check_config.mta_sts.http_check[0].path == "/.well-known/mta-sts.txt" &&
+      google_monitoring_uptime_check_config.mta_sts.content_matchers[0].content == "version: STSv1"
     )
-    error_message = "Both hosts need a 60s TLS-validating /health uptime check accepting the final 2xx response after redirects."
+    error_message = "All three hosts need 60s TLS-validating uptime checks covering /health and the MTA-STS policy."
   }
 
   assert {
     condition = alltrue([for policy in [google_monitoring_alert_policy.uptime_health, google_monitoring_alert_policy.tls_expiry] :
-      strcontains(policy.conditions[0].condition_threshold[0].filter, "metric.label.check_id = one_of(\"www-check\", \"apex-check\")") &&
+      strcontains(policy.conditions[0].condition_threshold[0].filter, "metric.label.check_id = one_of(\"www-check\", \"apex-check\", \"mta-sts-check\")") &&
       policy.conditions[0].condition_threshold[0].aggregations[0].group_by_fields == tolist(["resource.label.host"])
     ])
-    error_message = "Uptime and certificate alerts must cover both hosts and alert per host."
+    error_message = "Uptime and certificate alerts must cover www, apex, and mta-sts and alert per host."
   }
 
   assert {

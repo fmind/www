@@ -50,6 +50,7 @@
 | [google_monitoring_notification_channel.email](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/monitoring_notification_channel) | resource |
 | [google_monitoring_uptime_check_config.apex](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/monitoring_uptime_check_config) | resource |
 | [google_monitoring_uptime_check_config.health](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/monitoring_uptime_check_config) | resource |
+| [google_monitoring_uptime_check_config.mta_sts](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/monitoring_uptime_check_config) | resource |
 | [google_project_iam_member.github_actions_run_viewer](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/project_iam_member) | resource |
 | [google_project_service.artifactregistry](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/project_service) | resource |
 | [google_project_service.bigquery](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/project_service) | resource |
@@ -75,7 +76,7 @@
 | Name | Description | Type | Default | Required |
 | ---- | ----------- | ---- | ------- | :------: |
 | <a name="input_analytics_location"></a> [analytics\_location](#input\_analytics\_location) | The BigQuery location for privacy-preserving pageview analytics | `string` | `"EU"` | no |
-| <a name="input_apex_domain"></a> [apex\_domain](#input\_apex\_domain) | The registered domain; Cloud Run serves it and its www host | `string` | `"fmind.dev"` | no |
+| <a name="input_apex_domain"></a> [apex\_domain](#input\_apex\_domain) | The registered domain; Cloud Run serves it, its www host, and its mta-sts host | `string` | `"fmind.dev"` | no |
 | <a name="input_billing_account"></a> [billing\_account](#input\_billing\_account) | Cloud Billing account ID that pays for the project (supplied at plan/apply via TF\_VAR\_billing\_account, never committed) | `string` | n/a | yes |
 | <a name="input_budget_shared_project_numbers"></a> [budget\_shared\_project\_numbers](#input\_budget\_shared\_project\_numbers) | Numeric project IDs of companion projects sharing this gross-cost budget (supplied at plan/apply via TF\_VAR\_budget\_shared\_project\_numbers, never committed) | `list(string)` | n/a | yes |
 | <a name="input_github_owner_numeric_id"></a> [github\_owner\_numeric\_id](#input\_github\_owner\_numeric\_id) | Immutable GitHub owner ID used by Workload Identity Federation | `string` | `"3929438"` | no |

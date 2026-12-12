@@ -12,7 +12,7 @@ variable "analytics_location" {
 }
 
 variable "apex_domain" {
-  description = "The registered domain; Cloud Run serves it and its www host"
+  description = "The registered domain; Cloud Run serves it, its www host, and its mta-sts host"
   type        = string
   default     = "fmind.dev"
 

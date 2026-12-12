@@ -2,8 +2,8 @@
 # Observability: notification channel, uptime checks, and alert policies.
 #
 # Cost (Cloud Monitoring pricing, November 2026): uptime checks run from six
-# locations every five minutes, about 104k executions a month for both, inside
-# the free million per project. Alerting charges start no sooner than September
+# locations every five minutes, about 156k executions a month across all three,
+# inside the free million per project. Alerting charges start no sooner than September
 # 2027 at $0.35 per metric reference a month; uptime-metric policies are exempt,
 # so the 5xx, log-match, instance-saturation, and latency conditions would then
 # cost about $1.40 a month.
@@ -15,6 +15,7 @@ locals {
   uptime_check_ids = [
     google_monitoring_uptime_check_config.health.uptime_check_id,
     google_monitoring_uptime_check_config.apex.uptime_check_id,
+    google_monitoring_uptime_check_config.mta_sts.uptime_check_id,
   ]
   uptime_check_filter = "resource.type = \"uptime_url\" AND metric.label.check_id = one_of(${join(", ", [for id in local.uptime_check_ids : "\"${id}\""])})"
 }
@@ -87,6 +88,38 @@ resource "google_monitoring_uptime_check_config" "apex" {
   depends_on = [time_sleep.wait_for_apis]
 }
 
+# The MTA-STS mapping has its own managed certificate and serves the RFC 8461
+# policy file without redirecting, so validate_ssl checks its own certificate
+# and reports time_until_ssl_cert_expires directly.
+resource "google_monitoring_uptime_check_config" "mta_sts" {
+  display_name = "Uptime - ${var.service_name} mta-sts"
+  # Match Cloud Run's 60s startup probe budget so a scale-to-zero cold start does not page.
+  timeout = "60s"
+  period  = "300s"
+
+  http_check {
+    path         = "/.well-known/mta-sts.txt"
+    port         = 443
+    use_ssl      = true
+    validate_ssl = true
+  }
+
+  content_matchers {
+    content = "version: STSv1"
+    matcher = "CONTAINS_STRING"
+  }
+
+  monitored_resource {
+    type = "uptime_url"
+    labels = {
+      project_id = var.project_id
+      host       = "mta-sts.${var.apex_domain}"
+    }
+  }
+
+  depends_on = [time_sleep.wait_for_apis]
+}
+
 # Alert when a host's uptime check fails from more than one location (a single
 # flaky probe location alone will not page). Grouping by host alerts each
 # mapping separately.
@@ -123,11 +156,11 @@ resource "google_monitoring_alert_policy" "uptime_health" {
 
   documentation {
     mime_type = "text/markdown"
-    subject   = "Uptime check failing for ${var.apex_domain} or www.${var.apex_domain}"
+    subject   = "Uptime check failing for ${var.apex_domain}, www.${var.apex_domain}, or mta-sts.${var.apex_domain}"
     content   = <<-EOT
-      Several probe locations get no healthy /health answer: 200 on www, or a 301 to www on the apex. Visitors to that host see an outage.
+      Several probe locations get no healthy answer: 200 on www /health, a 301 to www on the apex, or 200 with version: STSv1 on mta-sts/.well-known/mta-sts.txt.
 
-      1. Run `curl -sSI https://www.${var.apex_domain}/health` and `curl -sSI https://${var.apex_domain}/health` to see which host fails and how (status or TLS).
+      1. Run `curl -sSI https://www.${var.apex_domain}/health`, `curl -sSI https://${var.apex_domain}/health`, and `curl -sS https://mta-sts.${var.apex_domain}/.well-known/mta-sts.txt` to see which host fails and how (status, body, or TLS).
       2. Run `gcloud run services describe ${var.service_name} --region=${var.region} --project=${var.project_id}` for readiness and traffic, then read the serving revision's error logs.
       3. Run `gcloud beta run domain-mappings describe --domain=<host> --region=${var.region} --project=${var.project_id}` for mapping and certificate status; authoritative DNS lives in a separate Cloud DNS project.
       4. Roll back a bad revision with `mise run deploy <digest-ref> <commit-sha>` (README, Deployment).
@@ -182,9 +215,9 @@ resource "google_monitoring_alert_policy" "tls_expiry" {
 
   documentation {
     mime_type = "text/markdown"
-    subject   = "Managed certificate for www.${var.apex_domain} is not renewing"
+    subject   = "Managed certificate for www.${var.apex_domain} or mta-sts.${var.apex_domain} is not renewing"
     content   = <<-EOT
-      The Google-managed certificate for www.${var.apex_domain} has fewer than 21 days left, so renewal has stalled (redirect-following probes evaluate the final www hop; an expired ${var.apex_domain} apex certificate fails validate_ssl in Uptime Check Failing immediately).
+      The Google-managed certificate for www.${var.apex_domain} or mta-sts.${var.apex_domain} has fewer than 21 days left, so renewal has stalled (redirect-following probes evaluate the final www hop; an expired ${var.apex_domain} apex certificate fails validate_ssl in Uptime Check Failing immediately).
 
       1. Run `gcloud beta run domain-mappings describe --domain=<host> --region=${var.region} --project=${var.project_id}` and read the certificate and readiness conditions.
       2. Compare the records the mapping expects (`status.resourceRecords`) with those in the authoritative Cloud DNS zone, and reconcile any drift there.
