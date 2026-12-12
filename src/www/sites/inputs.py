@@ -24,34 +24,18 @@ from .query import (
     DEFAULT_PRESET,
     FLEET_FIELDS,
     OPTION_FIELDS,
+    Query,
     field_label,
+    first_value,
     parse_bounded_float,
     parse_choice,
     parse_fields,
-)
-from .query import (
-    Query as Query,
-)
-from .query import (
-    demand_preset as demand_preset,
-)
-from .query import (
-    first_value as first_value,
-)
-from .query import (
-    hosting_url as hosting_url,
-)
-from .query import (
-    pilot_configuration_id as pilot_configuration_id,
-)
-from .query import (
-    scenario_parameters as scenario_parameters,
-)
-from .query import (
-    without_pilot_evidence as without_pilot_evidence,
+    pilot_configuration_id,
+    scenario_parameters,
+    without_pilot_evidence,
 )
 
-LEGACY_WEB_MODELS: Mapping[str, str] = {"kimi-k3": "kimi-k3-1-pro"}
+LEGACY_WEB_MODELS: Mapping[str, str] = {"kimi-k3": "kimi-k3-1-pro", "qwen3-8-27b": "qwen4-35b-a3b"}
 LEGACY_WEB_NODES: Mapping[str, str] = {"a4-cud-3y": "cud-3y", "a4-flex": "flex"}
 
 

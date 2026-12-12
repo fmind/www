@@ -65,13 +65,13 @@ def test_hand_calculated_tokens_context_and_costs_for_selected_servers() -> None
     assert haiku.per_thousand_requests_usd == pytest.approx(0.2634)
     assert haiku.month_usd == pytest.approx(1.5804)
     # Context share divides by each model's maximum input, not its total context window.
-    astra = next(model for model in view.models if model.name == "GPT-6 Astra")
+    astra = next(model for model in view.models if model.name == "GPT-6.2 Astra")
     assert (astra.input_token_limit, astra.context_percent) == (922_000, pytest.approx(100 * 2634 / 922_000))
     assert not any(model.needs_review for model in view.models)
 
 
 def test_prices_follow_the_shared_snapshot_validity_and_review_dates() -> None:
-    later = build_context_view(("memory",), 1, now=datetime(2027, 1, 2, tzinfo=UTC))
+    later = build_context_view(("memory",), 1, now=datetime(2027, 1, 13, tzinfo=UTC))
     gemini = next(model for model in later.models if model.name == "Gemini 3.8 Flash")
     # The announced January 2027 rate doubles; every dated price now needs review.
     assert gemini.input_per_million == 1.5

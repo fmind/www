@@ -1045,9 +1045,11 @@ test("simple calculator chooses compatible native hardware and preserves commitm
   await expect(page.getByRole("link", { name: "Compare costs", exact: true })).toHaveCount(0);
   await expect(page.locator("#platform, #hosting-reading"))
     .toHaveCount(0);
-  await expect(page.locator("#model option[value=nemotron-3-5-super-vl]")).toHaveText(
-    "Nemotron 3.5 Super VL · 120B / 12B active",
+  await expect(page.locator("#model option[value=qwen4-35b-a3b]")).toHaveText(
+    "Qwen4 35B A3B · 35B / 3B active",
   );
+  await expect(page.locator("#model option[value=muse-glimmer-30b]")).toContainText("Muse Glimmer 30B");
+  await expect(page.locator("#model option[value=amazon-ergo]")).toContainText("Amazon Ergo");
   await expect(page.locator("#model option[value=gemma-4-26b-a4b]")).toContainText("Gemma 4 26B A4B");
   await expect(page.locator("#model option[value=gemma-4-31b]")).toContainText("Gemma 4 31B");
   await expect(page.locator("#model option[value=kimi-k3-1-pro]")).toContainText("Kimi K3.1 Pro");
@@ -1070,13 +1072,13 @@ test("simple calculator chooses compatible native hardware and preserves commitm
   await page.locator("#preset").selectOption("department");
   await expect(page.locator("#requests-help")).toContainText("= 5 calls/day for 2,000 employees");
   await page.locator("#window").selectOption("8");
-  await page.locator("#model").selectOption("nemotron-3-5-super-vl");
+  await page.locator("#model").selectOption("qwen4-35b-a3b");
   await page.locator("#billing").selectOption("cud-3y");
   await page.locator("#update-comparison").click();
   await expect(page.locator("[data-update-status]")).toHaveText("Comparison updated.");
   await expect(page.locator("#update-comparison")).toBeFocused();
   await expect(page.locator("#recommended-fleet")).toContainText("G4");
-  await expect(page.locator("#recommended-fleet")).toContainText("NVFP4");
+  await expect(page.locator("#recommended-fleet")).toContainText("FP8");
   await expect(page.locator("main")).toContainText("6 replicas");
   await expect(page.locator("#recommended-fleet")).toContainText("Always-on service");
   await expect(page.locator("#billing-help")).toContainText("even while idle");
@@ -1093,20 +1095,22 @@ test("simple calculator chooses compatible native hardware and preserves commitm
       "GPT-6 Luna",
       "Gemini 3.5 Flash-Lite",
       "Gemini 3.8 Flash",
+      "Amazon Ergo 1.0",
       "GPT-6.1 Terra",
+      "Gemini 4 Hydrogen",
       "Claude Sonnet 5.5",
-      "GPT-6.1 Sol",
-      "Gemini 4 Argon",
+      "GPT-6.2 Sol",
+      "Gemini 4 Neon",
       "Gemini 4 Carbon",
       "Claude Opus 5.5",
       "Claude Fable 5.2",
-      "GPT-6 Astra",
+      "GPT-6.2 Astra",
     ]);
   await expect(page.locator("main")).toContainText("not measured GPU utilization");
   await page.screenshot({ path: testInfo.outputPath("gke-simple.png"), fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
   await page.locator("#advanced-mode").click();
-  await expect(page.locator("#quant")).toHaveValue("nvfp4");
+  await expect(page.locator("#quant")).toHaveValue("fp8");
   await expect(page.locator("#node")).toHaveValue("g4-standard-48");
   await expect(page.locator("#requests")).toHaveValue("10000");
   await expect(page.locator("#window")).toHaveValue("8");
@@ -1114,11 +1118,11 @@ test("simple calculator chooses compatible native hardware and preserves commitm
   await page.locator("#quant").selectOption("fp16");
   await page.locator("#node").selectOption("auto");
   await page.locator("#update-comparison").click();
-  await expect(page.locator("#node")).toHaveValue("a3-ultra");
+  await expect(page.locator("#node")).toHaveValue("g4-standard-48");
   await expect(page.locator("#billing")).toHaveValue("cud-3y");
   await page.locator("#simple-mode").click();
   await expect(page.locator("#quant")).toHaveCount(0);
-  await expect(page.locator("#recommended-fleet")).toContainText("NVFP4");
+  await expect(page.locator("#recommended-fleet")).toContainText("FP8");
   await expect(page.locator("#preset")).toHaveValue("department");
   await expect(page.locator("#window")).toHaveValue("8");
   await page.goto(calculator + "?preset=service&model=kimi-k3-1-pro&window=1");
@@ -1138,7 +1142,7 @@ test("simple calculator works without JavaScript", async ({ browser, baseURL }) 
     await page.goto(calculator);
     await page.locator("#preset").selectOption("document-pipeline");
     await page.locator("#window").selectOption("1");
-    await page.locator("#model").selectOption("nemotron-3-5-super-vl");
+    await page.locator("#model").selectOption("qwen4-35b-a3b");
     await page.locator("#billing").selectOption("cud-1y");
     await page.locator("#update-comparison").click();
     await expect(page.locator("#preset")).toHaveValue("document-pipeline");
@@ -1148,7 +1152,7 @@ test("simple calculator works without JavaScript", async ({ browser, baseURL }) 
     await expect(page.locator("#recommended-fleet")).toContainText("G4");
     expect(new URL(page.url()).searchParams.get("mode")).toBe("simple");
     await page.locator("#advanced-mode").click();
-    await expect(page.locator("#quant")).toHaveValue("nvfp4");
+    await expect(page.locator("#quant")).toHaveValue("fp8");
     await expect(page.locator("#requests")).toHaveValue("1000");
     await expect(page.locator("#window")).toHaveValue("1");
     await expect(page.locator("#replicas")).toHaveValue("3");
@@ -1199,6 +1203,24 @@ test(
     }
   },
 );
+
+test("switching away from a Flex-start batch preset resets billing without validation warnings", async ({ page }) => {
+  await page.goto(calculator + "?mode=simple&preset=document-pipeline&billing=flex");
+  await expect(page.locator("#billing")).toHaveValue("flex");
+  await expect(page.locator("#billing option[value=\"flex\"]")).toHaveCount(1);
+
+  await page.locator("#preset").selectOption("small-team");
+  await expect(page.locator("#billing")).toHaveValue("auto");
+  await expect(page.locator("#billing option[value=\"flex\"]")).toHaveCount(0);
+
+  await page.locator("#update-comparison").click();
+  await expect(page.locator("#preset")).toHaveValue("small-team");
+  await expect(page.locator("#billing")).toHaveValue("auto");
+  await expect(page.locator("main")).not.toContainText("was not recognized");
+
+  await page.locator("#preset").selectOption("document-pipeline");
+  await expect(page.locator("#billing option[value=\"flex\"]")).toHaveCount(1);
+});
 
 test("Fmind palette reaches page surfaces, controls, charts, and code", async ({ page, request }) => {
   await page.goto("/");
@@ -1772,14 +1794,16 @@ test("MCP context calculator toggles servers with the keyboard", async ({ page }
       "GPT-6 Luna",
       "Gemini 3.5 Flash-Lite",
       "Gemini 3.8 Flash",
+      "Amazon Ergo 1.0",
       "GPT-6.1 Terra",
+      "Gemini 4 Hydrogen",
       "Claude Sonnet 5.5",
-      "GPT-6.1 Sol",
-      "Gemini 4 Argon",
+      "GPT-6.2 Sol",
+      "Gemini 4 Neon",
       "Gemini 4 Carbon",
       "Claude Opus 5.5",
       "Claude Fable 5.2",
-      "GPT-6 Astra",
+      "GPT-6.2 Astra",
     ]);
   await page.locator("#reset-context").click();
   await expect(page.locator("#server-github")).toBeChecked();

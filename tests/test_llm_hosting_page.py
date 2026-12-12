@@ -12,7 +12,7 @@ from litestar import Litestar
 from litestar.testing import TestClient
 
 import www.sites.calculator as calculator
-import www.sites.economics as economics
+import www.sites.catalog_apis as catalog_apis
 import www.sites.inputs as hosting_inputs
 from tests.llm_hosting_support import view
 from www.sites.agent import compare_hosting
@@ -21,8 +21,8 @@ from www.sites.capacity import find_node_pool
 from www.sites.data import API_BASELINES, DEFAULT_HOSTING_INPUTS, DEMAND_PRESETS, FRONTIER_MODELS, GKE_NODE_POOLS
 from www.sites.economics import CLUSTER_HOURLY_USD
 from www.sites.formatting import format_usd2
-from www.sites.inputs import hosting_url, scenario_parameters
 from www.sites.models import BillingPlan
+from www.sites.query import hosting_url, scenario_parameters
 
 PAGE = "/sites/llm-self-hosting/?mode=advanced"
 
@@ -108,7 +108,7 @@ def test_no_available_api_is_explicit(client: AppClient) -> None:
 
 def test_chart_styles_scale_with_the_baseline_count(client: AppClient, monkeypatch: pytest.MonkeyPatch) -> None:
     extra = tuple(replace(baseline, name=f"{baseline.name} copy") for baseline in API_BASELINES[:2])
-    monkeypatch.setattr(economics, "API_BASELINES", API_BASELINES + extra)
+    monkeypatch.setattr(catalog_apis, "API_BASELINES", API_BASELINES + extra)
     expected = len(API_BASELINES) + len(extra)
 
     assert [line.series for line in view().cost_plot.lines] == list(range(expected + 1))
@@ -177,7 +177,7 @@ def test_blocked_fleets_replace_break_even_capacity_verdicts(client: AppClient) 
     assert unsupported.count('<dd class="font-semibold">Unsupported configuration</dd>') == len(API_BASELINES)
     assert api_table(unsupported).count("<td>Unsupported configuration</td>") == len(API_BASELINES)
 
-    query = {"input-tokens": "300000", "tokens": "1000"}
+    query = {"model": "gemma-4-31b", "input-tokens": "300000", "tokens": "1000"}
     assert view(query).estimate.context_issue
     accepted = sum(not api.request_issue for api in view(query).apis)
     over_context = client.get(PAGE, params=query).text
@@ -213,40 +213,41 @@ def test_unknown_billing_text_is_not_reflected_into_the_page(client: AppClient) 
 
 def test_catalog_hides_footprints_of_unsupported_checkpoints(client: AppClient) -> None:
     # Each row is sized on its own machine, so only a recipe limit can block one here.
-    html = client.get(PAGE, params={"input-tokens": "250000", "tokens": "1000"}).text
+    html = client.get(PAGE, params={"input-tokens": "300000", "tokens": "1000"}).text
     rows = re.findall(r"<tr>(.*?)</tr>", html[html.index('id="frontier-table"') :], flags=re.DOTALL)
-    nemotron = next(row for row in rows if ">Nemotron 3.5 Super VL</a>" in row)  # Recipes stop at 114,688 tokens.
-    qwen = next(row for row in rows if ">Qwen3.5 4B</a>" in row)
-    assert len(re.findall(r"<td(?:\s+[^>]*)?>—</td>", nemotron)) == 2
-    assert " GB</td>" not in nemotron
+    mistral = next(row for row in rows if ">Mistral Large 4</a>" in row)  # Recipes stop at 262,144 tokens.
+    qwen = next(row for row in rows if ">Qwen4 35B A3B</a>" in row)
+    assert len(re.findall(r"<td(?:\s+[^>]*)?>—</td>", mistral)) == 2
+    assert " GB</td>" not in mistral
     assert " GB</td>" in qwen
     assert not re.search(r"<td(?:\s+[^>]*)?>—</td>", qwen)
     # The fleet cell names the row's own machine and precision, not the visitor's selection.
     assert "1 node / 1 GPU" in qwen
-    assert f"{find_node_pool('g2-standard-12').name} · 16-bit</span>" in qwen
+    assert f"{find_node_pool('g4-standard-48').name} · FP8</span>" in qwen
 
 
 def test_assumption_copy_renders_the_inputs_and_snapshot(client: AppClient, monkeypatch: pytest.MonkeyPatch) -> None:
     cached = client.get(PAGE, params={"api-mode": "cached"}).text
     assert (
         "Minimum: 512 for Claude Haiku 5.5, Claude Sonnet 5.5, Claude Opus 5.5, Claude Fable 5.2; "
-        "1,024 for GPT-6 Luna, GPT-6.1 Terra, GPT-6.1 Sol, GPT-6 Astra; "
-        "4,096 for Gemini 3.8 Flash, Gemini 3.5 Flash-Lite, Gemini 4 Argon, Gemini 4 Carbon. "
+        "1,024 for Amazon Ergo 1.0, GPT-6 Luna, GPT-6.1 Terra, GPT-6.2 Sol, GPT-6.2 Astra; "
+        "4,096 for Gemini 3.5 Flash-Lite, Gemini 3.8 Flash, Gemini 4 Hydrogen, Gemini 4 Neon, Gemini 4 Carbon. "
         "Ineligible requests use standard rates."
     ) in cached
     assert (
         "Assumes no misses within each group: "
-        "30-minute minimum retention for GPT-6 Luna, GPT-6.1 Terra, GPT-6.1 Sol, GPT-6 Astra; "
-        "best-effort implicit prefix reuse (explicit caching unsupported) for Gemini 4 Argon, Gemini 4 Carbon; "
-        "five-minute explicit GenerateContent storage for Gemini 3.8 Flash, Gemini 3.5 Flash-Lite; "
+        "30-minute Bedrock prompt cache TTL for Amazon Ergo 1.0; "
+        "30-minute minimum retention for GPT-6 Luna, GPT-6.1 Terra, GPT-6.2 Sol, GPT-6.2 Astra; "
+        "best-effort implicit prefix reuse (explicit caching unsupported) for Gemini 4 Hydrogen, Gemini 4 Neon, Gemini 4 Carbon; "
+        "five-minute explicit GenerateContent storage for Gemini 3.5 Flash-Lite, Gemini 3.8 Flash; "
         "five-minute writes for Claude Haiku 5.5, Claude Sonnet 5.5, Claude Opus 5.5, Claude Fable 5.2."
     ) in cached
     monkeypatch.setattr(
-        economics,
+        catalog_apis,
         "API_BASELINES",
-        tuple(replace(row, cache_minimum=2048) if row.name == "GPT-6 Astra" else row for row in API_BASELINES),
+        tuple(replace(row, cache_minimum=2048) if row.name == "GPT-6.2 Astra" else row for row in API_BASELINES),
     )
-    assert "; 2,048 for GPT-6 Astra; " in client.get(PAGE, params={"api-mode": "cached"}).text
+    assert "; 2,048 for GPT-6.2 Astra; " in client.get(PAGE, params={"api-mode": "cached"}).text
 
     defaults = replace(DEFAULT_HOSTING_INPUTS, tokens_per_second=250, target_utilization=80, memory_overhead_pct=10)
     monkeypatch.setattr(hosting_inputs, "DEFAULT_HOSTING_INPUTS", defaults)
@@ -273,11 +274,9 @@ def test_monthly_hours_come_from_the_server_constant(client: AppClient, monkeypa
 
 
 def test_simple_mode_has_basic_choices_and_a_clean_shareable_url(client: AppClient) -> None:
-    result = build_llm_self_hosting_view(
-        {"preset": "department", "model": "nemotron-3-5-super-vl", "billing": "cud-3y"}
-    )
+    result = build_llm_self_hosting_view({"preset": "department", "model": "qwen4-35b-a3b", "billing": "cud-3y"})
     assert result.inputs.mode == "simple"
-    assert result.inputs.quantization_id == "nvfp4"
+    assert result.inputs.quantization_id == "fp8"
     assert result.inputs.node_pool_id == "g4-standard-48"
     assert result.inputs.memory_overhead_pct == 25
     assert result.estimate.requests_month == 220000
@@ -310,7 +309,8 @@ def test_presets_and_models_are_presented_from_smallest_to_largest(client: AppCl
     assert "1,000, 10,000, or 100,000" in html
     # Simple mode explains sizes in the picker, including mixture-of-experts active parameters.
     assert '<option value="qwen3-5-4b">Qwen3.5 4B · 4B</option>' in html
-    assert '<option value="nemotron-3-5-super-vl">Nemotron 3.5 Super VL · 120B / 12B active</option>' in html
+    assert '<option value="qwen4-35b-a3b" selected>Qwen4 35B A3B · 35B / 3B active</option>' in html
+    assert '<option value="amazon-ergo">Amazon Ergo · 1.1T / 55B active</option>' in html
     assert "B = billion, T = trillion" in html
 
 
@@ -378,10 +378,10 @@ def test_simple_mode_explains_a_checkpoint_fallback(client: AppClient) -> None:
 
 
 def test_setup_notes_come_from_the_selected_checkpoint_and_machine(client: AppClient) -> None:
-    html = client.get("/sites/llm-self-hosting/", params={"model": "nemotron-3-5-super-vl"}).text
+    html = client.get("/sites/llm-self-hosting/", params={"model": "mistral-large-4", "billing": "cud-1y"}).text
     assert "The economical NVFP4 checkpoint needs quality testing." in html
-    assert "The verified recipe caps this setup at 16,384 context tokens" in html
-    # No NVFP4 note or context cap for the default BF16 model on G4.
+    assert "The verified recipe caps this setup at 262,144 context tokens" in html
+    # No NVFP4 note or context cap for the default FP8 model on G4.
     default = client.get("/sites/llm-self-hosting/").text
     assert "needs quality testing" not in default
     assert "The verified recipe caps this setup" not in default

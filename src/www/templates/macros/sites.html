@@ -66,7 +66,7 @@
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
       {% if view.inputs.mode == "simple" %}<div>
         <label for="preset" class="block font-semibold mb-2">Workload</label>
-        <select id="preset" name="preset" class="select w-full" aria-describedby="preset-help">{% for preset in view.presets %}<option value="{{ preset.id }}"{% if preset.id == view.selected_preset.id %} selected{% endif %} data-calls="{{ format_ungrouped(preset.requests_per_day, 0) }}" data-scale="Active: {{ format_decimal(preset.requests_per_day, 0) }}/day ({{ format_employee_equivalent(preset.requests_per_day) }}). Try 1,000, 10,000, or 100,000; count every agent step." data-plan="{{ default_plan_label(preset) }}" data-description="{{ preset.description }}" data-window="{{ format_ungrouped(preset.window_hours, 0) }}">{{ preset.name }}</option>{% endfor %}</select>
+        <select id="preset" name="preset" class="select w-full" aria-describedby="preset-help">{% for preset in view.presets %}<option value="{{ preset.id }}"{% if preset.id == view.selected_preset.id %} selected{% endif %} data-batch="{{ 'true' if preset.api_mode == 'batch' else 'false' }}" data-calls="{{ format_ungrouped(preset.requests_per_day, 0) }}" data-scale="Active: {{ format_decimal(preset.requests_per_day, 0) }}/day ({{ format_employee_equivalent(preset.requests_per_day) }}). Try 1,000, 10,000, or 100,000; count every agent step." data-plan="{{ default_plan_label(preset) }}" data-description="{{ preset.description }}" data-window="{{ format_ungrouped(preset.window_hours, 0) }}">{{ preset.name }}</option>{% endfor %}</select>
         <p id="preset-help" class="text-sm text-base-content/70 mt-2">{{ view.selected_preset.description }}</p>
       </div>{% endif %}
       <div>

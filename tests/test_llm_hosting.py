@@ -9,11 +9,12 @@ import pytest
 
 import www.sites.calculator as calculator
 import www.sites.capacity as capacity
-import www.sites.economics as economics
+import www.sites.catalog_apis as catalog_apis
 from tests.llm_hosting_support import NOW, view
 from www.sites.agent import compare_hosting
 from www.sites.calculator import build_llm_self_hosting_view
 from www.sites.capacity import configuration_issue, find_node_pool, find_quantization, replicas_for_demand
+from www.sites.catalog_apis import current_api_baselines
 from www.sites.data import (
     API_BASELINES,
     DEFAULT_HOSTING_INPUTS,
@@ -22,7 +23,7 @@ from www.sites.data import (
     GKE_NODE_POOLS,
     QUANTIZATIONS,
 )
-from www.sites.economics import api_monthly_cost, current_api_baselines, estimate_hosting
+from www.sites.economics import api_monthly_cost, estimate_hosting
 from www.sites.formatting import (
     format_budget,
     format_count,
@@ -34,18 +35,15 @@ from www.sites.formatting import (
     hosting_decision_copy,
     hosting_decision_title,
 )
-from www.sites.inputs import (
-    hosting_url,
-    parse_inputs,
-    scenario_parameters,
-)
+from www.sites.inputs import parse_inputs
 from www.sites.models import APIRates, BillingPlan, CostFrame, FrontierModel
+from www.sites.query import hosting_url, scenario_parameters
 
 # Fleet sizing, billing plans, demand presets, and input validation.
 
 
 def test_estimate_uses_whole_nodes_and_compute_plus_cluster_cost() -> None:
-    model = next(model for model in FRONTIER_MODELS if model.id == "qwen3-8-27b")
+    model = next(model for model in FRONTIER_MODELS if model.id == "muse-glimmer-30b")
     node = next(node for node in GKE_NODE_POOLS if node.id == "a2-ultra-1g")
     quantization = next(item for item in QUANTIZATIONS if item.id == "fp16")
     inputs = replace(
@@ -60,7 +58,7 @@ def test_estimate_uses_whole_nodes_and_compute_plus_cluster_cost() -> None:
 
     estimate = estimate_hosting(model, node, quantization, inputs)
 
-    assert estimate.required_memory_gb == pytest.approx(55.562855904 * 1.25)
+    assert estimate.required_memory_gb == pytest.approx(59.553253376 * 1.25)
     assert estimate.nodes_per_replica == 1
     assert estimate.total_nodes == 2
     assert estimate.total_gpus == 2
@@ -113,14 +111,14 @@ def test_api_baselines_charge_both_token_directions_at_actual_demand() -> None:
     result = view({"preset": "small-team"})
 
     assert [row.monthly_usd for row in result.apis] == pytest.approx(
-        [82.5, 46.2, 220, 220, 11, 220, 440, 880, 11, 110, 220, 1100]
+        [46.2, 82.5, 165, 330, 440, 83.6, 11, 220, 440, 880, 11, 110, 220, 880]
     )
     assert result.estimate.demand_fits
     assert result.estimate.output_tokens_month == 13_200_000
     assert result.estimate.input_tokens_month == 44_000_000
 
     pipeline = view({"preset": "document-pipeline"})
-    assert pipeline.apis[0].monthly_usd == pytest.approx(236.25)
+    assert pipeline.apis[0].monthly_usd == pytest.approx(109.5)
     assert pipeline.estimate.total_monthly_usd == result.estimate.total_monthly_usd
 
 
@@ -148,9 +146,15 @@ def test_astra_long_context_pricing_boundary_is_provider_specific() -> None:
     short_by_name = {row.baseline.name: row.baseline for row in short.apis}
     long_by_name = {row.baseline.name: row.baseline for row in long.apis}
 
-    assert (short_by_name["GPT-6 Astra"].input_per_million, short_by_name["GPT-6 Astra"].output_per_million) == (10, 50)
-    assert (long_by_name["GPT-6 Astra"].input_per_million, long_by_name["GPT-6 Astra"].output_per_million) == (20, 75)
-    assert (short_by_name["GPT-6.1 Sol"].input_per_million, long_by_name["GPT-6.1 Sol"].input_per_million) == (2, 4)
+    assert (short_by_name["GPT-6.2 Astra"].input_per_million, short_by_name["GPT-6.2 Astra"].output_per_million) == (
+        8,
+        40,
+    )
+    assert (long_by_name["GPT-6.2 Astra"].input_per_million, long_by_name["GPT-6.2 Astra"].output_per_million) == (
+        16,
+        60,
+    )
+    assert (short_by_name["GPT-6.2 Sol"].input_per_million, long_by_name["GPT-6.2 Sol"].input_per_million) == (2, 4)
     assert (short_by_name["GPT-6.1 Terra"].input_per_million, long_by_name["GPT-6.1 Terra"].input_per_million) == (1, 2)
     assert (short_by_name["GPT-6 Luna"].input_per_million, long_by_name["GPT-6 Luna"].input_per_million) == (0.1, 0.2)
     assert long_by_name["Gemini 3.8 Flash"].input_per_million == short_by_name["Gemini 3.8 Flash"].input_per_million
@@ -176,22 +180,22 @@ def test_unknown_preset_keeps_validated_manual_demand() -> None:
 def test_checkpoint_precision_changes_memory_and_whole_nodes_determine_cost() -> None:
     small = view()
     by_format = {row.quantization.id: row.estimate for row in small.precisions}
-    assert by_format["fp8"].weight_memory_gb == pytest.approx(30.866866928)
-    assert by_format["fp16"].weight_memory_gb == pytest.approx(55.562855904)
+    assert by_format["fp8"].weight_memory_gb == pytest.approx(39.7)
+    assert by_format["fp16"].weight_memory_gb == pytest.approx(72.7)
     assert by_format["fp8"].total_monthly_usd == by_format["fp16"].total_monthly_usd
-    large = view({"model": "nemotron-3-5-super-vl", "node": "g4-standard-48", "quant": "nvfp4"})
+    large = view({"model": "muse-spark-open", "node": "a4", "quant": "nvfp4", "billing": "cud-1y"})
     by_format = {row.quantization.id: row.estimate for row in large.precisions}
     assert by_format["nvfp4"].total_gpus < by_format["fp16"].total_gpus
     assert by_format["nvfp4"].total_monthly_usd < by_format["fp16"].total_monthly_usd
 
 
 def test_view_compares_all_catalog_models_in_deterministic_order() -> None:
-    result = view({"model": "qwen3-8-27b", "node": "a2-ultra-1g"})
-    assert len(result.models) == len(result.comparison) == 14
+    result = view({"model": "muse-glimmer-30b", "node": "a2-ultra-1g", "quant": "fp16"})
+    assert len(result.models) == len(result.comparison) == 12
     assert tuple(row.model for row in result.comparison) == FRONTIER_MODELS
     assert result.estimate.nodes_per_replica == 1
-    assert len(API_BASELINES) == 12
-    assert isclose(result.estimate.weight_memory_gb, 55.562855904)
+    assert len(API_BASELINES) == 14
+    assert isclose(result.estimate.weight_memory_gb, 59.553253376)
 
 
 def test_query_mapping_uses_first_repeated_value() -> None:
@@ -220,10 +224,24 @@ def test_window_picker_follows_the_first_window_value(query: dict[str, str | lis
 
 
 def test_current_api_baselines_returns_immutable_date_adjusted_snapshots() -> None:
-    adjusted = current_api_baselines(datetime(2027, 1, 1, tzinfo=UTC), DEFAULT_HOSTING_INPUTS)
+    adjusted = current_api_baselines(datetime(2027, 1, 1, tzinfo=UTC))
+    flash_before = next(row for row in API_BASELINES if row.name == "Gemini 3.8 Flash")
+    flash_after = next(row for row in adjusted if row.name == "Gemini 3.8 Flash")
 
-    assert adjusted[0].input_per_million == API_BASELINES[0].input_per_million * 2
-    assert API_BASELINES[0].input_per_million == 0.75
+    assert flash_after.input_per_million == flash_before.input_per_million * 2
+    assert flash_before.input_per_million == 0.75
+
+
+def test_compare_hosting_skips_html_only_plots_and_sensitivity(monkeypatch: pytest.MonkeyPatch) -> None:
+    def forbidden(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("HTML-only view helper must not run for MCP compare_hosting")
+
+    monkeypatch.setattr(calculator, "hosting_cost_plot", forbidden)
+    monkeypatch.setattr(calculator, "hosting_sensitivity", forbidden)
+    result = compare_hosting({})
+    assert result.inputs.model_id == DEFAULT_HOSTING_INPUTS.model_id
+    assert result.apis
+    assert result.model_comparisons
 
 
 def test_template_decision_helpers_preserve_capacity_before_cost() -> None:
@@ -250,7 +268,7 @@ def test_template_decision_helpers_preserve_capacity_before_cost() -> None:
 def test_page_decision_and_own_sensitivity_cell_share_one_verdict() -> None:
     queries = (
         {"model": "kimi-k3-1-pro", "node": "g4-standard-48"},
-        {"input-tokens": "900000"},
+        {"model": "gemma-4-31b", "input-tokens": "900000"},
         {"model": "kimi-k3-1-pro"},
         {"preset": "service", "throughput": "0.1"},
         {"tokens": "200000", "requests": "1"},
@@ -293,7 +311,7 @@ def test_every_published_billing_plan_charges_whole_nodes_and_keeps_idle_commitm
     for price in node.prices:
         full = view(model | {"node": node.id, "billing": price.plan.value, "replicas": "2"})
         partial = view(model | {"node": node.id, "billing": price.plan.value, "replicas": "2", "duty": "25"})
-        assert bool(full.validation) == (node.id == "g2-standard-12" or price.plan.value == "flex")
+        assert bool(full.validation) == (node.id in ("g2-standard-12", "a2-ultra-1g") or price.plan.value == "flex")
         assert full.selected_price == price
         assert full.estimate.compute_monthly_usd == pytest.approx(full.estimate.total_nodes * price.hourly_usd * 730)
         assert partial.estimate.compute_monthly_usd == pytest.approx(
@@ -382,8 +400,10 @@ def test_automatic_setup_uses_native_checkpoint_and_a_compatible_topology(model)
 def test_api_modes_include_warmup_and_storage() -> None:
     batch = view({"api-mode": "batch"})
     assert [row.monthly_usd for row in batch.apis] == pytest.approx(
-        [41.25, 23.1, 110, 110, 5.5, 110, 220, 440, 5.5, 55, 110, 550]
+        [23.1, 41.25, 82.5, 165, 220, 83.6, 5.5, 110, 220, 440, 5.5, 55, 110, 440]
     )
+    ergo_batch = next(row for row in batch.apis if row.baseline.name == "Amazon Ergo 1.0")
+    assert "no batch discount" in ergo_batch.mode_note
 
     cached = view(
         {
@@ -397,10 +417,12 @@ def test_api_modes_include_warmup_and_storage() -> None:
     )
     assert [row.monthly_usd for row in cached.apis] == pytest.approx(
         [
-            0.07237466666666667,
             0.03922293333333333,
-            0.1921344,
-            0.1921344,
+            0.07237466666666667,
+            0.1441008,
+            0.2882016,
+            0.3842688,
+            0.07553472,
             0.01009824,
             0.1941824,
             0.3883648,
@@ -408,16 +430,16 @@ def test_api_modes_include_warmup_and_storage() -> None:
             0.01009824,
             0.0970912,
             0.1941824,
-            1.009824,
+            0.7767296,
         ],
     )
-    for baseline in current_api_baselines(NOW, cached.inputs):
+    for baseline in current_api_baselines(NOW, cached.inputs.input_tokens_request):
         _, one_group = api_monthly_cost(cached.inputs, baseline, 20)
         _, partial_group = api_monthly_cost(cached.inputs, baseline, 21)
         assert partial_group == one_group * 2
 
     fallback = view({"api-mode": "cached"})
-    assert fallback.apis[0].monthly_usd == 82.5
+    assert fallback.apis[0].monthly_usd == pytest.approx(46.2)
     assert "Standard rates applied" in fallback.apis[0].mode_note
     sonnet_fallback = next(row for row in fallback.apis if row.baseline.name == "Claude Sonnet 5.5")
     assert sonnet_fallback.monthly_usd < 220
@@ -443,12 +465,15 @@ def test_price_expiry_and_review_are_visible() -> None:
     after = build_llm_self_hosting_view(
         now=datetime(2027, 1, 1, tzinfo=UTC),
     )
+    overdue = build_llm_self_hosting_view(
+        now=datetime(2027, 1, 13, tzinfo=UTC),
+    )
 
-    assert after.apis[0].monthly_usd == before.apis[0].monthly_usd * 2
-    assert after.apis[1].monthly_usd == before.apis[1].monthly_usd
-    assert after.apis[0].needs_review
-    assert "overdue" in after.apis[0].freshness
-    assert not view().apis[0].needs_review
+    assert after.apis[1].monthly_usd == before.apis[1].monthly_usd * 2
+    assert after.apis[0].monthly_usd == before.apis[0].monthly_usd
+    assert overdue.apis[1].needs_review
+    assert "overdue" in overdue.apis[1].freshness
+    assert not view().apis[1].needs_review
 
 
 def test_scenario_links_preserve_every_assumption() -> None:
@@ -486,7 +511,7 @@ def test_cost_explorer_frames_use_billing_and_capacity() -> None:
     assert frame_daily_requests(current) * result.inputs.active_days == result.estimate.requests_month
     assert "$82.50" in current.summary
     assert result.cost_plot.capacity_x
-    assert len(result.cost_plot.break_evens) == 12
+    assert len(result.cost_plot.break_evens) == len(API_BASELINES)
 
     previous = 0.0
     for frame in result.cost_plot.frames:
@@ -664,16 +689,16 @@ def test_whole_quantities_reject_fractions_for_agents(parameter: str) -> None:
 
 def test_unavailable_apis_are_never_the_lowest_or_plotted() -> None:
     result = view({"tokens": "100000"})
-    unavailable = result.apis[:4]
-    available = result.apis[4:]
-    assert len(unavailable) == 4
+    unavailable = result.apis[:5]
+    available = result.apis[5:]
+    assert len(unavailable) == 5
     assert all(api.request_issue for api in unavailable)
     assert all(not api.request_issue for api in available)
 
     for row in result.sensitivity:
         for cell in row.cells:
             requests = cell.inputs.requests_per_day * cell.inputs.active_days
-            costs = [economics.api_monthly_cost(cell.inputs, api.baseline, requests)[0] for api in available]
+            costs = [api_monthly_cost(cell.inputs, api.baseline, requests)[0] for api in available]
             assert cell.cheapest_api_usd == min(costs)
 
     plot = result.cost_plot
@@ -758,7 +783,7 @@ def pilot():
 
 
 def test_context_budget_is_retained_but_cannot_produce_a_hosting_verdict() -> None:
-    result = view({"input-tokens": "262144", "tokens": "1"})
+    result = view({"model": "gemma-4-31b", "input-tokens": "262144", "tokens": "1"})
     assert result.inputs.input_tokens_request == 262144
     assert result.estimate.context_issue
     assert not result.estimate.qualified
@@ -768,8 +793,14 @@ def test_context_budget_is_retained_but_cannot_produce_a_hosting_verdict() -> No
 
 
 def test_context_limit_is_inclusive_of_input_and_output() -> None:
-    assert view({"input-tokens": "261144", "tokens": "1000"}).estimate.qualified
-    assert not view({"input-tokens": "261144", "tokens": "1001"}).estimate.qualified
+    assert view({"model": "gemma-4-31b", "input-tokens": "261144", "tokens": "1000"}).estimate.qualified
+    assert not view({"model": "gemma-4-31b", "input-tokens": "261144", "tokens": "1001"}).estimate.qualified
+    assert view(
+        {"model": "qwen4-35b-a3b", "input-tokens": "1000000", "tokens": "48576", "requests": "1"}
+    ).estimate.qualified
+    assert not view(
+        {"model": "qwen4-35b-a3b", "input-tokens": "1000000", "tokens": "48577", "requests": "1"}
+    ).estimate.qualified
 
 
 def test_l4_memory_spanning_hosts_requires_a_configuration_pilot() -> None:
@@ -811,7 +842,7 @@ def test_partial_multi_host_pilot_cannot_qualify_the_configuration() -> None:
     assert "unproved" in partial.latency_title
 
 
-@pytest.mark.parametrize("model", ["qwen3-8-27b", "kimi-k3-1-pro"])
+@pytest.mark.parametrize("model", ["qwen4-35b-a3b", "kimi-k3-1-pro"])
 def test_mcp_comparisons_cannot_borrow_another_configuration_pilot(model: str) -> None:
     parameters = {
         "model": model,
@@ -843,32 +874,35 @@ def test_mcp_comparisons_cannot_borrow_another_configuration_pilot(model: str) -
                 assert not precision.estimate.qualified
 
 
-@pytest.mark.parametrize("tokens", ["128001", "1000000"])
+@pytest.mark.parametrize("tokens", ["131073", "1000000"])
 def test_api_output_limits_disable_unavailable_comparisons(tokens: str) -> None:
     result = view({"tokens": tokens})
     assert all(api.request_issue for api in result.apis)
     assert not result.comparison_ready
+    # Amazon Ergo 1.0 accepts up to 131,072 output tokens, beyond the 128,000 Claude/OpenAI cap.
+    ergo_only = view({"tokens": "128001"})
+    assert [api.baseline.name for api in ergo_only.apis if not api.request_issue] == ["Amazon Ergo 1.0"]
 
 
 def test_api_limits_enforce_combined_context_windows() -> None:
     over_limit = view({"input-tokens": "1000000", "tokens": "60000"})
-    # Gemini 3.x publishes separate input/output limits; Gemini 4, Claude, and OpenAI enforce combined windows.
+    # Gemini 3.x publishes separate input/output limits; Gemini 4, Bedrock Ergo, Claude, and OpenAI enforce combined windows.
     assert all(not api.request_issue for api in over_limit.apis[:2])
     assert all(api.request_issue for api in over_limit.apis[2:])
 
     gemini_limit = view({"input-tokens": "983040", "tokens": "65536"})
-    assert all(not api.request_issue for api in gemini_limit.apis[:4])
+    assert all(not api.request_issue for api in gemini_limit.apis[:6])
     assert all(
         api.request_issue == "Input plus output exceeds the 1,000,000-token context limit"
-        for api in gemini_limit.apis[4:8]
+        for api in gemini_limit.apis[6:10]
     )
-    assert all(api.request_issue == "Input exceeds the 922,000-token limit" for api in gemini_limit.apis[8:])
+    assert all(api.request_issue == "Input exceeds the 922,000-token limit" for api in gemini_limit.apis[10:])
 
-    # OpenAI GPT-6/6.1 models cap input at 922,000 tokens inside a 1,050,000-token context window.
+    # OpenAI GPT-6/6.1/6.2 models cap input at 922,000 tokens inside a 1,050,000-token context window.
     openai_limit = view({"input-tokens": "922000", "tokens": "128000"})
-    assert all(not api.request_issue for api in openai_limit.apis[8:])
+    assert all(not api.request_issue for api in openai_limit.apis[10:])
     openai_over = view({"input-tokens": "922001", "tokens": "1000"})
-    assert all(api.request_issue == "Input exceeds the 922,000-token limit" for api in openai_over.apis[8:])
+    assert all(api.request_issue == "Input exceeds the 922,000-token limit" for api in openai_over.apis[10:])
 
 
 def test_pilot_confirmation_survives_a_shared_url() -> None:
@@ -882,7 +916,7 @@ def test_pilot_confirmation_survives_a_shared_url() -> None:
 
 
 def test_precision_alternative_clears_pilot_when_automatic_hardware_changes() -> None:
-    parameters = {"model": "qwen3-8-27b", "quant": "fp16", "node": "a3-ultra"}
+    parameters = {"model": "qwen4-35b-a3b", "quant": "fp16", "node": "a3-ultra"}
     measured = view(
         parameters
         | {
@@ -909,7 +943,7 @@ def test_precision_alternative_clears_pilot_when_automatic_hardware_changes() ->
     [
         {"model": "kimi-k3-1-pro"},
         {"node": "a2-ultra-1g"},
-        {"quant": "fp8"},
+        {"quant": "fp16"},
         {"input-tokens": "4000"},
         {"tokens": "1000"},
         {"replicas": "2"},
@@ -1191,18 +1225,18 @@ def test_every_simple_model_has_a_supported_checkpoint_and_billing_plan(model, b
 @pytest.mark.parametrize(
     "parameters",
     [
-        {"model": "qwen3-8-27b", "node": "a2-ultra-1g", "quant": "fp8"},
-        {"model": "qwen3-8-27b", "node": "g2-standard-12", "quant": "fp16"},
-        {"model": "nemotron-3-5-super-vl", "node": "a3-ultra", "quant": "nvfp4"},
-        {"model": "nemotron-3-5-super-vl", "node": "g4-standard-48", "quant": "fp16"},
-        {"model": "nemotron-3-5-super-vl", "node": "a4", "quant": "nvfp4", "billing": "cud-1y"},
+        {"model": "qwen4-35b-a3b", "node": "a2-ultra-1g", "quant": "fp8"},
+        {"model": "qwen4-35b-a3b", "node": "g2-standard-12", "quant": "fp16"},
+        {"model": "muse-glimmer-30b", "node": "a3-ultra", "quant": "nvfp4"},
+        {"model": "muse-glimmer-30b", "node": "g2-standard-12", "quant": "fp16"},
+        {"model": "amazon-ergo", "node": "a4", "quant": "mxfp4", "billing": "cud-1y"},
         {"model": "kimi-k3-1-pro", "node": "g4-standard-48", "quant": "mxfp4"},
         {"model": "glm-5-3", "node": "a3-high", "quant": "fp8"},
-        {"model": "glm-5-3-flash", "node": "g4-standard-48", "quant": "fp8"},
+        {"model": "amazon-ergo", "node": "g4-standard-48", "quant": "mxfp4"},
         {"model": "mistral-large-4", "node": "a4", "quant": "fp8", "billing": "cud-1y"},
         {"model": "mistral-large-4", "node": "a3-high", "quant": "fp8"},
-        {"model": "minimax-m3-1-flash", "node": "tpu7x-standard-4t", "quant": "mixed-nvfp4"},
-        {"model": "qwen3-8-27b", "node": "ct6e-standard-8t", "quant": "fp16"},
+        {"model": "amazon-ergo", "node": "tpu7x-standard-4t", "quant": "mxfp4"},
+        {"model": "qwen4-35b-a3b", "node": "ct6e-standard-8t", "quant": "fp16"},
         {"model": "qwen3-5-4b", "node": "tpu7x-standard-4t", "quant": "fp16"},
         {"model": "gemma-4-26b-a4b", "node": "ct6e-standard-8t", "quant": "fp8"},
         {"model": "gemma-4-26b-a4b", "node": "tpu7x-standard-4t", "quant": "nvfp4"},
@@ -1230,10 +1264,10 @@ def test_unsupported_combinations_cannot_qualify_or_be_overridden_by_a_pilot(par
 
 
 def test_native_fp4_sizes_include_mixed_precision_and_scales() -> None:
-    nemotron = build_llm_self_hosting_view({"model": "nemotron-3-5-super-vl", "quant": "nvfp4", "node": "auto"})
-    assert nemotron.inputs.node_pool_id == "g4-standard-48"
-    assert nemotron.estimate.weight_memory_gb == pytest.approx(75.010189968)
-    assert not nemotron.validation
+    glimmer = build_llm_self_hosting_view({"model": "muse-glimmer-30b", "quant": "nvfp4", "node": "auto"})
+    assert glimmer.inputs.node_pool_id == "g4-standard-48"
+    assert glimmer.estimate.weight_memory_gb == pytest.approx(25.4183064)
+    assert not glimmer.validation
     gemma = build_llm_self_hosting_view({"model": "gemma-4-26b-a4b", "quant": "nvfp4", "node": "auto"})
     assert gemma.estimate.weight_memory_gb == pytest.approx(16.417035012)
     assert gemma.inputs.node_pool_id == "g4-standard-48"
@@ -1242,8 +1276,9 @@ def test_native_fp4_sizes_include_mixed_precision_and_scales() -> None:
     )
     assert muse.estimate.weight_memory_gb == pytest.approx(533.011023472)
     assert muse.inputs.node_pool_id == "a4"
-    minimax = build_llm_self_hosting_view({"model": "minimax-m3-1-flash"})
-    assert minimax.estimate.weight_memory_gb == pytest.approx(250.1034112)
+    ergo = build_llm_self_hosting_view({"model": "amazon-ergo"})
+    assert (ergo.inputs.node_pool_id, ergo.inputs.quantization_id) == ("a3-ultra", "mxfp4")
+    assert ergo.estimate.weight_memory_gb == pytest.approx(625.993710592)
     large = build_llm_self_hosting_view({"model": "mistral-large-4", "billing": "cud-1y"})
     assert (large.inputs.node_pool_id, large.inputs.quantization_id) == ("a4", "nvfp4")
     assert large.estimate.weight_memory_gb == pytest.approx(610.030457408)
@@ -1300,14 +1335,6 @@ def test_cloud_tpu_multi_host_slices_and_gpu_vs_tpu_demand_comparison() -> None:
     assert (tpu_row.family, tpu_row.node.id) == ("Cloud TPU", "tpu7x-standard-4t")
     assert tpu_row.estimate.total_monthly_usd < gpu_row.estimate.total_monthly_usd
 
-    trillium_slice = build_llm_self_hosting_view(
-        {"mode": "advanced", "model": "qwen3-8-flash-next", "node": "ct6e-standard-8t", "quant": "fp16"}
-    )
-    assert not trillium_slice.estimate.compatibility_issue
-    assert trillium_slice.estimate.nodes_per_replica == 2
-    assert trillium_slice.estimate.total_gpus == 16
-    assert not trillium_slice.estimate.topology_confirmed
-
     ironwood_slice = build_llm_self_hosting_view(
         {"mode": "advanced", "model": "glm-5-3", "node": "tpu7x-standard-4t", "quant": "fp8", "overhead": "0"}
     )
@@ -1323,12 +1350,6 @@ def test_cloud_tpu_multi_host_slices_and_gpu_vs_tpu_demand_comparison() -> None:
     assert glm_bf16_ironwood.estimate.nodes_per_replica == 4
     assert glm_bf16_ironwood.estimate.total_gpus == 16
 
-    glm_flash_trillium = build_llm_self_hosting_view(
-        {"mode": "advanced", "model": "glm-5-3-flash", "node": "ct6e-standard-8t", "quant": "fp16", "overhead": "0"}
-    )
-    assert glm_flash_trillium.estimate.nodes_per_replica == 4
-    assert glm_flash_trillium.estimate.total_gpus == 32
-
     muse_simple = build_llm_self_hosting_view({"model": "muse-spark-open"})
     assert muse_simple.selected_node.id == "a3-ultra"
     assert muse_simple.estimate.nodes_per_replica == 2
@@ -1340,8 +1361,10 @@ def test_cloud_tpu_multi_host_slices_and_gpu_vs_tpu_demand_comparison() -> None:
     muse_trillium_zero = build_llm_self_hosting_view(
         {"mode": "advanced", "model": "muse-spark-open", "node": "ct6e-standard-8t", "quant": "fp16", "overhead": "0"}
     )
+    assert not muse_trillium_zero.estimate.compatibility_issue
     assert muse_trillium_zero.estimate.nodes_per_replica == 8
     assert muse_trillium_zero.estimate.total_gpus == 64
+    assert not muse_trillium_zero.estimate.topology_confirmed
 
     muse_trillium_default = build_llm_self_hosting_view(
         {"mode": "advanced", "model": "muse-spark-open", "node": "ct6e-standard-8t", "quant": "fp16"}
@@ -1360,25 +1383,25 @@ def test_cloud_tpu_multi_host_slices_and_gpu_vs_tpu_demand_comparison() -> None:
         assert not replayed.validation
         assert replayed.estimate == row.estimate
 
-    nemotron_over_g4_context = build_llm_self_hosting_view(
+    qwen4_gpu_only = build_llm_self_hosting_view(
         {
             "mode": "advanced",
-            "model": "nemotron-3-5-super-vl",
+            "model": "qwen4-35b-a3b",
             "quant": "fp16",
             "input-tokens": "20000",
             "tokens": "500",
         }
     )
-    gpu_nemotron, tpu_nemotron = nemotron_over_g4_context.accelerators
-    assert (gpu_nemotron.quantization.id, gpu_nemotron.node.id) == ("fp16", "a3-ultra")
-    assert gpu_nemotron.estimate.qualified
-    assert "requires one of the verified machines: G4 · " in tpu_nemotron.estimate.compatibility_issue
-    assert not tpu_nemotron.estimate.qualified
+    gpu_qwen4, tpu_qwen4 = qwen4_gpu_only.accelerators
+    assert (gpu_qwen4.quantization.id, gpu_qwen4.node.id) == ("fp16", "g4-standard-48")
+    assert gpu_qwen4.estimate.qualified
+    assert "requires one of the verified machines: G4 · " in tpu_qwen4.estimate.compatibility_issue
+    assert not tpu_qwen4.estimate.qualified
 
     flex_batch = build_llm_self_hosting_view(
         {
             "mode": "advanced",
-            "model": "qwen3-8-flash-next",
+            "model": "deepseek-v4-1-flash",
             "node": "a4",
             "billing": "flex",
             "api-mode": "batch",
@@ -1514,9 +1537,9 @@ def test_daily_capacity_gate_reaches_charts_and_break_even() -> None:
 
 
 def test_invalid_advanced_auto_selection_retains_the_requested_model() -> None:
-    parameters = {"mode": "advanced", "model": "nemotron-3-5-super-vl", "quant": "fp8", "node": "auto"}
+    parameters = {"mode": "advanced", "model": "amazon-ergo", "quant": "fp8", "node": "auto"}
     result = build_llm_self_hosting_view(parameters)
-    assert result.selected_model.id == "nemotron-3-5-super-vl"
+    assert result.selected_model.id == "amazon-ergo"
     assert result.selected_quant.id == "fp8"
     assert result.estimate.compatibility_issue
     assert not result.estimate.qualified
@@ -1582,23 +1605,24 @@ def test_compact_model_supplies_a_sourced_l4_budget() -> None:
 
 
 def test_economical_nvfp4_checkpoint_has_a_bounded_context_and_comparable_alternative() -> None:
-    result = build_llm_self_hosting_view({"model": "nemotron-3-5-super-vl"})
+    result = build_llm_self_hosting_view({"model": "mistral-large-4", "billing": "cud-1y"})
     assert result.inputs.quantization_id == "nvfp4"
-    assert result.inputs.node_pool_id == "g4-standard-48"
-    assert result.estimate.total_monthly_usd == pytest.approx(3357.9489)
-    alternative = next(row for row in result.precisions if row.quantization.id == "fp16")
+    assert result.inputs.node_pool_id == "a4"
+    assert result.estimate.total_monthly_usd == pytest.approx(88.9272 * 730 + 73)
+    alternative = next(row for row in result.precisions if row.quantization.id == "fp8")
     assert alternative.node.id == "a3-ultra"
     assert alternative.estimate.total_monthly_usd > result.estimate.total_monthly_usd
     shared = build_llm_self_hosting_view(parse_qs(urlsplit(alternative.url).query))
     assert shared.estimate == alternative.estimate
     assert not shared.validation
-    with pytest.raises(ValueError, match="16,384 context"):
+    with pytest.raises(ValueError, match="262,144 context"):
         compare_hosting(
             {
-                "model": "nemotron-3-5-super-vl",
+                "model": "mistral-large-4",
                 "quant": "nvfp4",
-                "node": "g4-standard-48",
-                "input-tokens": "16000",
+                "node": "a4",
+                "billing": "cud-1y",
+                "input-tokens": "262000",
                 "tokens": "500",
             }
         )
@@ -1655,51 +1679,47 @@ def test_catalog_sizes_each_model_on_its_own_automatic_machine() -> None:
     # Workload and fleet inputs still apply to every row.
     replicated = view({"replicas": "3"})
     assert all(row.estimate.total_nodes == 3 * row.estimate.nodes_per_replica for row in replicated.comparison)
-    # Nemotron NVFP4 on G4 stops at 16,384 tokens, so a longer request uses the BF16 checkpoint on Hopper.
-    medium_context = view({"input-tokens": "20000", "tokens": "1000"})
-    nemotron = next(row for row in medium_context.comparison if row.model.id == "nemotron-3-5-super-vl")
-    assert nemotron.quantization.id == "fp16"
-    assert nemotron.node.id in ("a3-high", "a3-ultra")
-    assert not nemotron.estimate.compatibility_issue
+    # Amazon Ergo fits single-node H200 on MXFP4; Qwen4 35B A3B fits single-GPU G4 on FP8.
+    ergo = next(row for row in result.comparison if row.model.id == "amazon-ergo")
+    assert (ergo.node.id, ergo.quantization.id, ergo.estimate.nodes_per_replica) == ("a3-ultra", "mxfp4", 1)
+    assert not ergo.estimate.compatibility_issue
     # When no checkpoint accepts the request, the row reports the default checkpoint's limit.
-    long_context = view({"input-tokens": "250000", "tokens": "1000"})
-    nemotron = next(row for row in long_context.comparison if row.model.id == "nemotron-3-5-super-vl")
-    assert nemotron.decision == "Unsupported configuration"
-    assert "limited to 16,384 context tokens" in nemotron.estimate.compatibility_issue
+    long_context = view({"input-tokens": "300000", "tokens": "1000"})
+    mistral_long = next(row for row in long_context.comparison if row.model.id == "mistral-large-4")
+    assert mistral_long.decision == "Unsupported configuration"
+    assert "limited to 262,144 context tokens" in mistral_long.estimate.compatibility_issue
     # Interactive Flex-start has no machine for any checkpoint; the row says so instead of borrowing one.
     flex = view({"node": "a4", "billing": "flex"})
-    blocked = next(row for row in flex.comparison if row.model.id == "nemotron-3-5-super-vl")
+    blocked = next(row for row in flex.comparison if row.model.id == "amazon-ergo")
     assert blocked.decision == "Unsupported configuration"
-    assert blocked.estimate.compatibility_issue == "No compatible hardware for Nemotron 3.5 Super VL under flex"
+    assert blocked.estimate.compatibility_issue == "No compatible hardware for Amazon Ergo under flex"
     assert not blocked.estimate.qualified
 
 
 def test_automatic_machine_switches_checkpoint_only_when_the_precision_is_unpinned() -> None:
-    query = {"model": "nemotron-3-5-super-vl", "node": "auto", "input-tokens": "20000", "tokens": "1000"}
+    query = {"model": "mistral-large-4", "node": "auto", "billing": "on-demand"}
     automatic = view(query)
     assert not automatic.validation
-    assert automatic.selected_quant.id == "fp16"
-    assert automatic.selected_node.id in ("a3-high", "a3-ultra")
-    # A chosen precision is kept, and its recipe's context limit is reported.
+    assert automatic.selected_quant.id == "fp8"
+    assert automatic.selected_node.id == "a3-ultra"
+    # A chosen precision is kept, and its unavailability under on-demand is reported.
     pinned = view({**query, "quant": "nvfp4"})
     assert pinned.selected_quant.id == "nvfp4"
-    assert pinned.selected_node.id == "g4-standard-48"
-    assert any("limited to 16,384 context tokens" in issue for issue in pinned.validation)
+    assert any("No compatible hardware" in issue for issue in pinned.validation)
 
 
 def test_api_pricing_rules_live_on_the_baseline_data(monkeypatch: pytest.MonkeyPatch) -> None:
-    astra = next(row for row in API_BASELINES if row.name == "GPT-6 Astra")
+    astra = next(row for row in API_BASELINES if row.name == "GPT-6.2 Astra")
     # Renaming a baseline keeps its long-prompt tier; name matching would silently drop it.
-    monkeypatch.setattr(economics, "API_BASELINES", (replace(astra, name="Renamed Astra"),))
-    long_prompt = replace(DEFAULT_HOSTING_INPUTS, input_tokens_request=272_001)
-    (renamed,) = current_api_baselines(NOW, long_prompt)
-    assert (renamed.input_per_million, renamed.output_per_million) == (20, 75)
-    assert (renamed.cache_read_per_million, renamed.cache_write_per_million) == (2, 25)
-    (standard,) = current_api_baselines(NOW, replace(long_prompt, input_tokens_request=272_000))
-    assert standard.input_per_million == 10
+    monkeypatch.setattr(catalog_apis, "API_BASELINES", (replace(astra, name="Renamed Astra"),))
+    (renamed,) = current_api_baselines(NOW, 272_001)
+    assert (renamed.input_per_million, renamed.output_per_million) == (16, 60)
+    assert (renamed.cache_read_per_million, renamed.cache_write_per_million) == (0.8, 20)
+    (standard,) = current_api_baselines(NOW, 272_000)
+    assert standard.input_per_million == 8
     gemini = next(row for row in API_BASELINES if row.valid_through)
-    monkeypatch.setattr(economics, "API_BASELINES", (replace(gemini, name="Renamed Gemini"),))
-    (expired,) = current_api_baselines(datetime(2027, 1, 1, tzinfo=UTC), DEFAULT_HOSTING_INPUTS)
+    monkeypatch.setattr(catalog_apis, "API_BASELINES", (replace(gemini, name="Renamed Gemini"),))
+    (expired,) = current_api_baselines(datetime(2027, 1, 1, tzinfo=UTC))
     assert expired.note == gemini.post_validity_note
     assert expired.cache_storage_per_million_hour == 2 * gemini.cache_storage_per_million_hour
     assert expired.cache_write_per_million == gemini.cache_write_per_million
@@ -1712,6 +1732,7 @@ def test_api_pricing_rules_live_on_the_baseline_data(monkeypatch: pytest.MonkeyP
         ({"long_prompt_threshold": 100_000}, "long_prompt_threshold and long_prompt_rates"),
         ({"long_prompt_rates": APIRates(1, 2, 0.1, 1.25)}, "long_prompt_threshold and long_prompt_rates"),
         ({"cache_retention": ""}, "cache_retention is required"),
+        ({"batch_multiplier": 0.0}, "batch_multiplier must be in"),
     ],
 )
 def test_half_described_api_pricing_rules_fail_at_construction(change: dict[str, object], message: str) -> None:
@@ -1727,10 +1748,10 @@ def test_cache_notes_name_each_baseline_retention_from_data() -> None:
     result = view({"api-mode": "cached", "cache-prefix": "4096", "input-tokens": "8000"})
     for row in result.apis:
         assert row.baseline.cache_retention in row.mode_note, row.baseline.name
-    astra = next(row for row in result.apis if row.baseline.name == "GPT-6 Astra")
+    astra = next(row for row in result.apis if row.baseline.name == "GPT-6.2 Astra")
     assert astra.mode_note.endswith("while it stays cached (30-minute minimum retention).")
     # Claude rows no longer borrow Astra's retention sentence.
-    assert all("Astra" not in row.mode_note for row in result.apis if row.baseline.name != "GPT-6 Astra")
+    assert all("Astra" not in row.mode_note for row in result.apis if row.baseline.name != "GPT-6.2 Astra")
 
 
 def test_catalog_lookups_fail_instead_of_guessing_a_precision() -> None:
@@ -1937,18 +1958,26 @@ def test_provider_api_families_enforce_long_context_cache_and_expiry_rules() -> 
     by_name = {row.baseline.name: row for row in cached.apis}
     assert by_name["Claude Fable 5.2"].baseline.cache_read_per_million == 0.2
     assert by_name["GPT-6.1 Terra"].baseline.cache_read_per_million == 0.05
-    assert by_name["GPT-6.1 Sol"].baseline.cache_read_per_million == 0.1
-    assert by_name["Gemini 4 Argon"].mode_note.startswith("Implicit cache: $2.00/M standard input on the first call")
-    assert by_name["Gemini 4 Carbon"].mode_note.startswith("Implicit cache: $2.00/M standard input on the first call")
+    assert by_name["GPT-6.2 Sol"].baseline.cache_read_per_million == 0.1
+    assert by_name["GPT-6.2 Astra"].baseline.cache_read_per_million == 0.4
+    assert by_name["Amazon Ergo 1.0"].baseline.cache_read_per_million == 0.03
+    assert by_name["Gemini 4 Hydrogen"].mode_note.startswith("Implicit cache: $1.50/M standard input on the first call")
+    assert by_name["Gemini 4 Neon"].mode_note.startswith("Implicit cache: $3.00/M standard input on the first call")
+    assert by_name["Gemini 4 Carbon"].mode_note.startswith("Implicit cache: $4.00/M standard input on the first call")
 
-    # Gemini 4 Argon and Carbon double from introductory to standard rates on Dec 1, 2026.
-    nov = {
-        row.baseline.name: row
-        for row in build_llm_self_hosting_view(now=datetime(2026, 11, 30, 23, 59, tzinfo=UTC)).apis
-    }
+    # Gemini 3.8 Flash doubles from introductory to standard rates on Jan 1, 2027 while Gemini 4 stays flat.
     dec = {
-        row.baseline.name: row for row in build_llm_self_hosting_view(now=datetime(2026, 12, 1, 0, 0, tzinfo=UTC)).apis
+        row.baseline.name: row
+        for row in build_llm_self_hosting_view(now=datetime(2026, 12, 31, 23, 59, tzinfo=UTC)).apis
     }
-    for name in ("Gemini 4 Argon", "Gemini 4 Carbon"):
-        assert dec[name].monthly_usd == pytest.approx(nov[name].monthly_usd * 2)
-    assert dec["Gemini 3.8 Flash"].monthly_usd == pytest.approx(nov["Gemini 3.8 Flash"].monthly_usd)
+    jan = {
+        row.baseline.name: row for row in build_llm_self_hosting_view(now=datetime(2027, 1, 1, 0, 0, tzinfo=UTC)).apis
+    }
+    assert jan["Gemini 3.8 Flash"].monthly_usd == pytest.approx(dec["Gemini 3.8 Flash"].monthly_usd * 2)
+    assert jan["Gemini 4 Carbon"].monthly_usd == pytest.approx(dec["Gemini 4 Carbon"].monthly_usd)
+    # Legacy Qwen3.8 27B web URLs redirect to Qwen4 35B A3B while MCP rejects them.
+    legacy = build_llm_self_hosting_view({"model": "qwen3-8-27b"}, now=NOW)
+    assert not legacy.validation
+    assert legacy.selected_model.id == "qwen4-35b-a3b"
+    with pytest.raises(ValueError, match=r"Model \(model\) was not recognized"):
+        compare_hosting({"model": "qwen3-8-27b"})

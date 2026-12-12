@@ -189,7 +189,7 @@ def automatic_setup(
     """Pick the lowest-cost machine for the checkpoint, else for the model's next supported one.
 
     A checkpoint can lack hardware with this plan (Mistral Large 4 NVFP4 runs only on A4, which
-    has no on-demand rate) or reject the workload (Nemotron NVFP4 on G4 stops at 16,384 context
+    has no on-demand rate) or reject the workload (Gemma 4 on Trillium stops at 16,384 context
     tokens). Unless the caller chose the precision, prefer the first checkpoint whose machine
     accepts the workload (the current one, the model default, then the other supported ones);
     otherwise keep the first compatible one, so the caller reports its limit.

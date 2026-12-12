@@ -12,7 +12,6 @@ from .economics import (
     pilot_measurements_complete,
 )
 from .formatting import format_decimal, format_usd2
-from .inputs import demand_preset, hosting_url, pilot_configuration_id, without_pilot_evidence
 from .models import (
     APIBaseline,
     APIComparison,
@@ -24,6 +23,7 @@ from .models import (
     SensitivityCell,
     SensitivityRow,
 )
+from .query import demand_preset, hosting_url, pilot_configuration_id, without_pilot_evidence
 
 # Source-faithful UI copy intentionally uses multiplication signs.
 # ruff: noqa: RUF001
@@ -31,6 +31,11 @@ from .models import (
 
 def api_mode_note(inputs: HostingInputs, baseline: APIBaseline) -> str:
     if inputs.api_mode is APIMode.BATCH:
+        if baseline.batch_multiplier == 1.0:
+            return (
+                "Batch: same rate as Standard (no batch discount on this model). "
+                "Asynchronous jobs, up to 24 hours; unsuitable for live chat. No cache discount combined here."
+            )
         return (
             "Batch: 50% off input and output. Asynchronous jobs, up to 24 hours; "
             "unsuitable for live chat. No cache discount combined here."

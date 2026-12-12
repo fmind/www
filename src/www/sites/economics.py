@@ -1,7 +1,6 @@
 """Self-hosting calculator economics."""
 
-from dataclasses import asdict, replace
-from datetime import UTC, datetime
+from dataclasses import replace
 from math import ceil, floor
 from typing import Literal
 
@@ -13,10 +12,6 @@ from .capacity import (
     serving_capacity,
     weight_memory_gb,
 )
-from .data import (
-    API_BASELINES,
-)
-from .inputs import pilot_configuration_id
 from .models import (
     APIBaseline,
     APIMode,
@@ -26,6 +21,7 @@ from .models import (
     HostingInputs,
     Quantization,
 )
+from .query import pilot_configuration_id
 
 CLUSTER_HOURLY_USD = 0.10
 
@@ -149,24 +145,6 @@ def api_request_issue(inputs: HostingInputs, baseline: APIBaseline) -> str:
     return ""
 
 
-def current_api_baselines(
-    now: datetime,
-    inputs: HostingInputs,
-) -> tuple[APIBaseline, ...]:
-    """Apply each baseline's own dated and long-prompt rate rules to this request."""
-    current_date = utc_date(now)
-    rows: list[APIBaseline] = []
-    for baseline in API_BASELINES:
-        row = baseline
-        # APIBaseline rejects a baseline that carries both rules, so at most one applies.
-        if row.post_validity_rates is not None and current_date > row.valid_through:
-            row = replace(row, **asdict(row.post_validity_rates), note=row.post_validity_note)
-        if row.long_prompt_rates is not None and inputs.input_tokens_request > row.long_prompt_threshold:
-            row = replace(row, **asdict(row.long_prompt_rates))
-        rows.append(row)
-    return tuple(rows)
-
-
 def api_monthly_cost(
     inputs: HostingInputs,
     baseline: APIBaseline,
@@ -175,7 +153,7 @@ def api_monthly_cost(
     input_cost = inputs.input_tokens_request * requests * baseline.input_per_million
     output_cost = inputs.output_tokens_request * requests * baseline.output_per_million
     if inputs.api_mode is APIMode.BATCH:
-        return (input_cost + output_cost) / 2_000_000, 0
+        return (input_cost + output_cost) * baseline.batch_multiplier / 1_000_000, 0
     overhead = 0.0
     if inputs.api_mode is APIMode.CACHED:
         prefix = inputs.cache_prefix_tokens
@@ -191,7 +169,3 @@ def api_monthly_cost(
                 overhead = writes * prefix * baseline.cache_write_per_million
             input_cost += reads * prefix * baseline.cache_read_per_million + overhead
     return (input_cost + output_cost) / 1_000_000, overhead / 1_000_000
-
-
-def utc_date(now: datetime) -> str:
-    return now.astimezone(UTC).date().isoformat()

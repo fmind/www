@@ -16,8 +16,7 @@ from urllib.parse import urlencode
 from pydantic import BaseModel, ConfigDict
 
 from www.data import METADATA
-from www.sites.data import DEFAULT_HOSTING_INPUTS, MODEL_SNAPSHOT
-from www.sites.economics import current_api_baselines, utc_date
+from www.sites.catalog_apis import MODEL_SNAPSHOT, current_api_baselines, utc_date
 from www.sites.formatting import format_decimal
 
 from .data import BENCHMARK_TREE_URL, SERVERS, SNAPSHOT_DATE, ServerSnapshot
@@ -121,8 +120,8 @@ def build_context_view(
     requests_month = requests_per_day * DAYS_PER_MONTH
     now = now or datetime.now(UTC)
     today = utc_date(now)
-    # Definitions are a short prompt prefix, so the default scenario selects standard-tier rates.
-    baselines = sorted(current_api_baselines(now, DEFAULT_HOSTING_INPUTS), key=lambda row: row.input_per_million)
+    # Definitions are a short prompt prefix, so standard-tier rates apply.
+    baselines = sorted(current_api_baselines(now), key=lambda row: row.input_per_million)
     models = tuple(
         ModelCost(
             name=baseline.name,

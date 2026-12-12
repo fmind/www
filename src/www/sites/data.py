@@ -167,12 +167,6 @@ QUANTIZATIONS = (
         0.53125,
         "MXFP4 weights with block scales; hardware and runtime restrictions belong to the exact model recipe.",
     ),
-    Quantization(
-        "mixed-nvfp4",
-        "Mixed NVFP4/MXFP8 · quantization-aware checkpoint",
-        0.625,
-        "Official quantization-aware checkpoint: NVFP4 experts and MXFP8 dense layers. Blackwell runs FP4 natively; Hopper uses the recipe's Marlin kernels.",
-    ),
 )
 
 DEMAND_PRESETS = (
@@ -220,9 +214,9 @@ DEMAND_PRESETS = (
 )
 
 DEFAULT_HOSTING_INPUTS = HostingInputs(
-    model_id="qwen3-8-27b",
+    model_id="qwen4-35b-a3b",
     node_pool_id="g4-standard-48",
-    quantization_id="fp16",
+    quantization_id="fp8",
     replicas=1,
     duty_cycle_percent=100,
     memory_overhead_pct=25,

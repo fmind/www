@@ -3,8 +3,8 @@
 from datetime import UTC, datetime
 
 from www.sites.calculator import build_llm_self_hosting_view
-from www.sites.inputs import Query
 from www.sites.models import LLMSelfHostingView
+from www.sites.query import Query
 
 # A fixed date before every API price review and expiry date, so views do not depend on the clock.
 NOW = datetime(2026, 9, 5, 12, tzinfo=UTC)

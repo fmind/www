@@ -8,17 +8,21 @@ from datetime import UTC, datetime
 from pydantic import BaseModel, ConfigDict
 
 from www.data import METADATA
-from www.sites.calculator import build_llm_self_hosting_view
+from www.sites.calculator import compute_hosting_comparison
 from www.sites.capacity import MONTHLY_HOURS
-from www.sites.data import DEFAULT_HOSTING_INPUTS
-from www.sites.inputs import (
-    LEGACY_WEB_MODELS,
-    LEGACY_WEB_NODES,
-    hosting_url,
-    parse_inputs,
-    pilot_configuration_id,
-    scenario_parameters,
+from www.sites.data import (
+    DEFAULT_HOSTING_INPUTS,
+    DEMAND_PRESETS,
+    FLEX_START_SOURCE_URL,
+    FRONTIER_MODELS,
+    GKE_NODE_POOLS,
+    GKE_SOURCE_URL,
+    MODEL_SNAPSHOT,
+    PRICE_SOURCE_URL,
+    QUANTIZATIONS,
+    TPU_PRICE_SOURCE_URL,
 )
+from www.sites.inputs import LEGACY_WEB_MODELS, LEGACY_WEB_NODES, parse_inputs
 from www.sites.models import (
     APIComparison,
     DemandPreset,
@@ -28,6 +32,7 @@ from www.sites.models import (
     HostingInputs,
     Quantization,
 )
+from www.sites.query import hosting_url, pilot_configuration_id, scenario_parameters
 
 # Strip only web-form fallback clauses ("<reason>; <fallback> was/were used/kept/cleared"),
 # preserving semicolon-separated machine lists and guidance clauses in configuration_issue.
@@ -135,17 +140,17 @@ def compare_hosting(parameters: Mapping[str, str]) -> HostingResult:
                 "Invalid calculator parameters: pilot and confirm-pilot must match the current pilot_configuration."
             )
     now = datetime.now(UTC)
-    view = build_llm_self_hosting_view(parameters, now=now)
+    core = compute_hosting_comparison(parsed, now=now)
     return HostingResult(
-        scenario_url=METADATA.site_url + hosting_url(view.inputs),
-        parameters=scenario_parameters(view.inputs),
-        inputs=view.inputs,
-        estimate=view.estimate,
-        apis=view.apis,
-        models=view.models,
-        node_pools=view.node_pools,
-        quantizations=view.quantizations,
-        presets=view.presets,
+        scenario_url=METADATA.site_url + hosting_url(core.inputs),
+        parameters=scenario_parameters(core.inputs),
+        inputs=core.inputs,
+        estimate=core.estimate,
+        apis=core.apis,
+        models=FRONTIER_MODELS,
+        node_pools=GKE_NODE_POOLS,
+        quantizations=QUANTIZATIONS,
+        presets=DEMAND_PRESETS,
         model_comparisons=tuple(
             ModelRow(
                 model_id=row.model.id,
@@ -154,11 +159,11 @@ def compare_hosting(parameters: Mapping[str, str]) -> HostingResult:
                 estimate=row.estimate,
                 decision=row.decision,
             )
-            for row in view.comparison
+            for row in core.comparison
         ),
         precision_comparisons=tuple(
             PrecisionRow(quantization_id=row.quantization.id, node_id=row.node.id, estimate=row.estimate, url=row.url)
-            for row in view.precisions
+            for row in core.precisions
         ),
         accelerator_comparisons=tuple(
             AcceleratorRow(
@@ -168,20 +173,20 @@ def compare_hosting(parameters: Mapping[str, str]) -> HostingResult:
                 estimate=row.estimate,
                 url=row.url,
             )
-            for row in view.accelerators
+            for row in core.accelerators
         ),
-        comparison_ready=view.comparison_ready,
-        validation=view.validation,
-        latency=f"{view.latency_title}. {view.latency_detail}",
-        pilot_configuration=view.current_pilot_config,
+        comparison_ready=core.comparison_ready,
+        validation=core.validation,
+        latency=f"{core.latency_title}. {core.latency_detail}",
+        pilot_configuration=core.current_pilot_config,
         calculated_on=now.date().isoformat(),
-        snapshot_date=view.snapshot_date,
+        snapshot_date=MODEL_SNAPSHOT,
         sources={
-            "models": view.model_source_url,
-            "gke": view.gke_source_url,
-            "compute": view.price_source_url,
-            "tpu": view.tpu_price_source_url,
-            "flex_start": view.flex_start_source_url,
+            "models": core.model_source_url,
+            "gke": GKE_SOURCE_URL,
+            "compute": PRICE_SOURCE_URL,
+            "tpu": TPU_PRICE_SOURCE_URL,
+            "flex_start": FLEX_START_SOURCE_URL,
         },
         units={
             "currency": "USD",

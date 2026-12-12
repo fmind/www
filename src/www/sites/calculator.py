@@ -1,6 +1,7 @@
 """Self-hosting calculator."""
 
-from dataclasses import replace
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 from .capacity import (
@@ -13,6 +14,7 @@ from .capacity import (
     find_quantization,
     replicas_for_demand,
 )
+from .catalog_apis import current_api_baselines, utc_date
 from .charts import hosting_cost_plot
 from .comparisons import (
     compare_apis,
@@ -32,32 +34,33 @@ from .data import (
     QUANTIZATIONS,
     TPU_PRICE_SOURCE_URL,
 )
-from .economics import (
-    CLUSTER_HOURLY_USD,
-    current_api_baselines,
-    estimate_hosting,
-    utc_date,
-)
-from .inputs import (
-    Query,
-    demand_preset,
-    first_value,
-    hosting_url,
-    parse_inputs,
-    pilot_configuration_id,
-    scenario_parameters,
-    without_pilot_evidence,
-)
+from .economics import CLUSTER_HOURLY_USD, estimate_hosting
+from .inputs import parse_inputs
 from .models import (
     AcceleratorComparison,
+    APIBaseline,
+    APIComparison,
     APIMode,
     BillingPlan,
+    DemandPreset,
     FrontierModel,
+    GKENodePool,
+    HostingEstimate,
     HostingInputs,
     LLMSelfHostingView,
     ModelComparison,
     PlanAlternative,
     PrecisionComparison,
+    Quantization,
+)
+from .query import (
+    Query,
+    demand_preset,
+    first_value,
+    hosting_url,
+    pilot_configuration_id,
+    scenario_parameters,
+    without_pilot_evidence,
 )
 
 
@@ -171,14 +174,37 @@ def _plan_alternatives(inputs: HostingInputs, model: FrontierModel) -> tuple[Pla
     return tuple(sorted(rows, key=lambda row: row.monthly_usd))
 
 
-def build_llm_self_hosting_view(
-    query: Query | None = None,
+@dataclass(frozen=True, slots=True)
+class HostingComparison:
+    """Core estimates and comparisons shared by the HTML view and MCP agent endpoint."""
+
+    inputs: HostingInputs
+    model: FrontierModel
+    node: GKENodePool
+    quantization: Quantization
+    estimate: HostingEstimate
+    preset: DemandPreset
+    validation: tuple[str, ...]
+    baselines: tuple[APIBaseline, ...]
+    apis: tuple[APIComparison, ...]
+    comparison: tuple[ModelComparison, ...]
+    precisions: tuple[PrecisionComparison, ...]
+    accelerators: tuple[AcceleratorComparison, ...]
+    latency_title: str
+    latency_detail: str
+    current_pilot_config: str
+    model_source_url: str
+    comparison_ready: bool
+
+
+def compute_hosting_comparison(
+    inputs: HostingInputs,
+    parsed_validation: Sequence[str] = (),
     *,
     now: datetime | None = None,
-) -> LLMSelfHostingView:
-    query = query or {}
+) -> HostingComparison:
+    """Evaluate one already-parsed hosting scenario without HTML-only charts or sensitivity grids."""
     now = now or datetime.now(UTC)
-    inputs, parsed_validation = parse_inputs(query)
     validation = list(parsed_validation)
     model = find_model(inputs.model_id)
     node = find_node_pool(inputs.node_pool_id)
@@ -187,7 +213,7 @@ def build_llm_self_hosting_view(
     preset = demand_preset(inputs)
     if estimate.context_issue and estimate.context_issue not in validation:
         validation.append(estimate.context_issue)
-    baselines = current_api_baselines(now, inputs)
+    baselines = current_api_baselines(now, inputs.input_tokens_request)
     review_date = utc_date(now)
     apis = tuple(
         replace(
@@ -211,11 +237,7 @@ def build_llm_self_hosting_view(
     for item in QUANTIZATIONS:
         if item.id not in model.supported_quantizations:
             continue
-        scenario = replace(
-            inputs,
-            mode="advanced",
-            quantization_id=item.id,
-        )
+        scenario = replace(inputs, mode="advanced", quantization_id=item.id)
         try:
             precision_node = automatic_node(scenario, inputs.billing_plan)
         except ValueError:
@@ -228,51 +250,80 @@ def build_llm_self_hosting_view(
                 item, estimate_hosting(model, precision_node, item, scenario), precision_node, hosting_url(scenario)
             )
         )
+    return HostingComparison(
+        inputs=inputs,
+        model=model,
+        node=node,
+        quantization=quantization,
+        estimate=estimate,
+        preset=preset,
+        validation=tuple(validation),
+        baselines=baselines,
+        apis=apis,
+        comparison=tuple(_catalog_comparison(inputs, candidate) for candidate in FRONTIER_MODELS),
+        precisions=tuple(precisions),
+        accelerators=_hosting_accelerators(inputs, model),
+        latency_title=latency_title,
+        latency_detail=latency_detail,
+        current_pilot_config=current_pilot_config,
+        model_source_url=next(
+            (url for precision, url in model.checkpoint_urls if precision == quantization.id), model.weights_url
+        ),
+        comparison_ready=estimate.qualified and any(not row.request_issue for row in apis),
+    )
+
+
+def build_llm_self_hosting_view(
+    query: Query | None = None,
+    *,
+    now: datetime | None = None,
+) -> LLMSelfHostingView:
+    query = query or {}
+    inputs, parsed_validation = parse_inputs(query)
+    core = compute_hosting_comparison(inputs, parsed_validation, now=now)
     budgets = []
     for speed in (0.5, 2):
         scenario = replace(inputs, tokens_per_second=inputs.tokens_per_second * speed)
         scenario = replace(scenario, replicas=replicas_for_demand(scenario))
-        budgets.append(estimate_hosting(model, node, quantization, scenario).total_monthly_usd)
+        budgets.append(estimate_hosting(core.model, core.node, core.quantization, scenario).total_monthly_usd)
     return LLMSelfHostingView(
         inputs=inputs,
         models=FRONTIER_MODELS,
         node_pools=GKE_NODE_POOLS,
         quantizations=QUANTIZATIONS,
-        selected_model=model,
-        selected_node=node,
-        selected_price=node.price(inputs.billing_plan),
-        selected_quant=quantization,
-        estimate=estimate,
-        comparison=tuple(_catalog_comparison(inputs, candidate) for candidate in FRONTIER_MODELS),
-        validation=tuple(validation),
+        selected_model=core.model,
+        selected_node=core.node,
+        selected_price=core.node.price(inputs.billing_plan),
+        selected_quant=core.quantization,
+        estimate=core.estimate,
+        comparison=core.comparison,
+        validation=core.validation,
         snapshot_date=MODEL_SNAPSHOT,
         presets=DEMAND_PRESETS,
-        apis=apis,
-        precisions=tuple(precisions),
-        accelerators=_hosting_accelerators(inputs, model),
+        apis=core.apis,
+        precisions=core.precisions,
+        accelerators=core.accelerators,
         demand_label=demand_label(inputs),
-        selected_preset=preset,
+        selected_preset=core.preset,
         window_is_auto=first_value(query, "window") in (None, "auto"),
         billing_is_auto=first_value(query, "billing") in (None, "", "auto"),
-        plan_alternatives=_plan_alternatives(inputs, model) if inputs.mode == "simple" else (),
+        plan_alternatives=_plan_alternatives(inputs, core.model) if inputs.mode == "simple" else (),
         flex_start_source_url=FLEX_START_SOURCE_URL,
-        custom_requests=inputs.requests_per_day != preset.requests_per_day,
+        custom_requests=inputs.requests_per_day != core.preset.requests_per_day,
         budget_low_usd=min(budgets),
         budget_high_usd=max(budgets),
-        cost_plot=hosting_cost_plot(inputs, estimate, apis),
-        sensitivity=hosting_sensitivity(inputs, baselines),
-        latency_title=latency_title,
-        latency_detail=latency_detail,
-        model_source_url=next(
-            (url for precision, url in model.checkpoint_urls if precision == quantization.id), model.weights_url
-        ),
+        cost_plot=hosting_cost_plot(inputs, core.estimate, core.apis),
+        sensitivity=hosting_sensitivity(inputs, core.baselines),
+        latency_title=core.latency_title,
+        latency_detail=core.latency_detail,
+        model_source_url=core.model_source_url,
         gke_source_url=GKE_SOURCE_URL,
         cluster_hourly_usd=CLUSTER_HOURLY_USD,
         monthly_hours=MONTHLY_HOURS,
         price_source_url=PRICE_SOURCE_URL,
         tpu_price_source_url=TPU_PRICE_SOURCE_URL,
-        current_pilot_config=current_pilot_config,
-        comparison_ready=estimate.qualified and any(not row.request_issue for row in apis),
+        current_pilot_config=core.current_pilot_config,
+        comparison_ready=core.comparison_ready,
         form_values=scenario_parameters(replace(inputs, mode="advanced")),
         advanced_url=hosting_url(replace(inputs, mode="advanced")),
         simple_url=hosting_url(
@@ -281,7 +332,7 @@ def build_llm_self_hosting_view(
                 mode="simple",
                 # Simple mode offers Flex-start to batch workloads only.
                 billing_plan=BillingPlan.ON_DEMAND
-                if inputs.billing_plan is BillingPlan.FLEX and preset.api_mode is not APIMode.BATCH
+                if inputs.billing_plan is BillingPlan.FLEX and core.preset.api_mode is not APIMode.BATCH
                 else inputs.billing_plan,
             )
         ),

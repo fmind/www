@@ -129,6 +129,8 @@ class APIBaseline:
     input_token_limit: int
     output_token_limit: int
     context_token_limit: int = 0
+    # Batch API multiplier relative to standard rates (0.5 = 50% off; 1.0 = same rate as Standard).
+    batch_multiplier: float = field(default=0.5, kw_only=True)
     # How long a cached prefix lives, as the cache notes name it.
     cache_retention: str = field(default="", kw_only=True)
     # Requests with more input tokens than the threshold pay long_prompt_rates in full.
@@ -140,6 +142,9 @@ class APIBaseline:
 
     def __post_init__(self) -> None:
         """Fail at import when a pricing rule is only half described."""
+        if not (0 < self.batch_multiplier <= 1):
+            msg = f"{self.name}: batch_multiplier must be in (0, 1]"
+            raise ValueError(msg)
         if not self.cache_retention:
             msg = f"{self.name}: cache_retention is required"
             raise ValueError(msg)

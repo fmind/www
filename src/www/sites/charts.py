@@ -5,7 +5,6 @@ from math import ceil, floor, log10
 
 from .economics import api_monthly_cost
 from .formatting import format_decimal, format_number, format_usd2
-from .inputs import hosting_url
 from .models import (
     APIComparison,
     CostFrame,
@@ -15,6 +14,7 @@ from .models import (
     PlotLine,
     PlotTick,
 )
+from .query import hosting_url
 
 
 def _plot_coordinate(value: float) -> str:

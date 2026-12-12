@@ -31,7 +31,20 @@ document.addEventListener('change', function (event) {
   requests.placeholder = selected.dataset.calls;
   if (!requests.value) document.getElementById('requests-help').textContent = selected.dataset.scale;
   document.querySelector('#window option[value="auto"]').textContent = 'Workload default · ' + selected.dataset.window + ' hours';
-  document.querySelector('#billing option[value="auto"]').textContent = 'Workload default · ' + selected.dataset.plan;
+  var billing = document.getElementById('billing');
+  billing.querySelector('option[value="auto"]').textContent = 'Workload default · ' + selected.dataset.plan;
+  var flexOption = billing.querySelector('option[value="flex"]');
+  if (selected.dataset.batch === 'true') {
+    if (!flexOption) {
+      flexOption = document.createElement('option');
+      flexOption.value = 'flex';
+      flexOption.textContent = 'Flex-start · queued batch jobs only';
+      billing.appendChild(flexOption);
+    }
+  } else {
+    if (billing.value === 'flex') billing.value = 'auto';
+    if (flexOption) flexOption.remove();
+  }
 });
 // Back/forward form restoration can change the range after initialization without an input event.
 window.addEventListener('pageshow', function () {
