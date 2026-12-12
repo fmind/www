@@ -85,10 +85,8 @@ def test_image_builders_pin_one_buildkit_digest() -> None:
 def test_lighthouse_and_gcloud_pins_stay_synchronized() -> None:
     repository = Path(__file__).resolve().parents[1]
     tools = _load_toml(repository / "mise.toml")["tools"]
-    lighthouse_script = (repository / "scripts" / "lighthouse.mjs").read_text(encoding="utf-8")
-    assert re.findall(r'^const LIGHTHOUSE_VERSION = "([^"]+)";$', lighthouse_script, re.MULTILINE) == [
-        tools["npm:lighthouse"]
-    ]
+    lighthouse_script = (repository / "scripts" / "lighthouse.py").read_text(encoding="utf-8")
+    assert re.findall(r'^LIGHTHOUSE_VERSION = "([^"]+)"$', lighthouse_script, re.MULTILINE) == [tools["npm:lighthouse"]]
 
     workflows = sorted((repository / ".github" / "workflows").glob("*.yml"))
     gcloud_versions: list[str] = []

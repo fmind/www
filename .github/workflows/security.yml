@@ -27,7 +27,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false # scanners only read the checkout
       - name: Set up security scanners
-        uses: fmind/.github/actions/setup-mise@v2.0.0
+        uses: fmind/.github/actions/setup-mise@v2.1.0
         with:
           version: 2026.12.3
           tools: aqua:astral-sh/uv betterleaks github:github/gh-actions-lock jactionlint lychee shellcheck trivy
@@ -67,7 +67,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up scanner and runtime
-        uses: fmind/.github/actions/setup-mise@v2.0.0
+        uses: fmind/.github/actions/setup-mise@v2.1.0
         with:
           version: 2026.12.3
           tools: python trivy

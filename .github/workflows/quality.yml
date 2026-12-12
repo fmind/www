@@ -35,7 +35,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up pinned tools
-        uses: fmind/.github/actions/setup-mise@v2.0.0
+        uses: fmind/.github/actions/setup-mise@v2.1.0
         with:
           version: 2026.12.3
           tools: ${{ inputs.target == 'production' && 'node npm:playwright' || 'aqua:astral-sh/uv python node github:dobicinaitis/tailwind-cli-extra npm:playwright' }}
@@ -95,10 +95,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up pinned tools
-        uses: fmind/.github/actions/setup-mise@v2.0.0
+        uses: fmind/.github/actions/setup-mise@v2.1.0
         with:
           version: 2026.12.3
-          tools: ${{ inputs.target == 'production' && 'node npm:playwright npm:lighthouse' || 'aqua:astral-sh/uv python node github:dobicinaitis/tailwind-cli-extra npm:playwright npm:lighthouse' }}
+          tools: ${{ inputs.target == 'production' && 'python node npm:playwright npm:lighthouse' || 'aqua:astral-sh/uv python node github:dobicinaitis/tailwind-cli-extra npm:playwright npm:lighthouse' }}
       - name: Cache uv downloads
         if: ${{ inputs.target != 'production' }}
         uses: actions/cache@v6.1.0
@@ -128,7 +128,7 @@ jobs:
       - name: Qualify portfolio pages
         run: |
           if [ "$QUALITY_TARGET" = "production" ]; then
-            mise run --skip-deps test:lighthouse:local
+            mise run test:lighthouse -- --base-url https://www.fmind.dev
           else
             mise run test:lighthouse:local
           fi
