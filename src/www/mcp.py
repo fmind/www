@@ -35,12 +35,7 @@ from www.mcp_models import (
 from www.mcp_models import (
     TAG_LIMIT as TAG_LIMIT,
 )
-from www.mcp_models import (
-    ArticleResult as ArticleResult,
-)
-from www.mcp_models import (
-    NewsResult as NewsResult,
-)
+from www.mcp_models import ArticleResult, NewsResult
 from www.mcp_tools import (
     register_article_tools,
     register_calculator_tools,

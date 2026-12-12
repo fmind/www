@@ -219,6 +219,48 @@ def source_facts(url: str, fetch: Fetch = fetch_text) -> dict[str, str]:
     return extract_source_facts(url, fetch)
 
 
+def _resolve_shortener(url: str, fetch: Fetch) -> tuple[str | None, str]:
+    """Expand a shortener URL without echoing attacker-controlled HTTP text or redirect Locations."""
+    try:
+        resolved = fetch(url)[0]
+    except OSError:
+        return None, "shortener redirect failed"
+    except ValueError:
+        return None, "shortener redirected to disallowed or invalid URL"
+    try:
+        return canonicalize_url(resolved), ""
+    except ValueError:
+        return None, "shortener redirected to disallowed or invalid URL"
+
+
+def _dedupe_redirected_facts(
+    fetched: Sequence[dict[str, str]], published: dict[str, str], pending: Sequence[str]
+) -> list[dict[str, str]]:
+    """Mark non-shortener redirects whose canonical final URL is already published or repeated in this batch."""
+    seen_batch = set(pending)
+    deduped: list[dict[str, str]] = []
+    for fact in fetched:
+        final_url = fact.get("final_url", "")
+        if not final_url:
+            deduped.append(fact)
+            continue
+        try:
+            final_canonical = canonicalize_url(final_url)
+        except ValueError:
+            deduped.append(fact)
+            continue
+        if final_canonical != fact["url"]:
+            if final_canonical in published:
+                deduped.append({"status": "duplicate", "url": final_canonical, "edition": published[final_canonical]})
+                continue
+            if final_canonical in seen_batch:
+                deduped.append({"status": "duplicate", "url": final_canonical, "edition": "this batch"})
+                continue
+            seen_batch.add(final_canonical)
+        deduped.append(fact)
+    return deduped
+
+
 def prepare(
     urls: Sequence[str], news_dir: Path = Path("content/news"), fetch: Fetch = fetch_text
 ) -> list[dict[str, str]]:
@@ -229,11 +271,15 @@ def prepare(
     for raw in urls:
         try:
             url = canonicalize_url(raw)
-            if normalized_host(url) in SHORTENERS:
-                url = canonicalize_url(fetch(url)[0])
-        except (OSError, ValueError) as error:
+        except ValueError as error:
             results.append({"status": "invalid", "url": raw, "error": f"{type(error).__name__}: {error}"})
             continue
+        if normalized_host(url) in SHORTENERS:
+            resolved, shortener_error = _resolve_shortener(url, fetch)
+            if resolved is None:
+                results.append({"status": "invalid", "url": url, "error": shortener_error})
+                continue
+            url = resolved
         if url in published:
             results.append({"status": "duplicate", "url": url, "edition": published[url]})
         elif url in pending:
@@ -242,5 +288,6 @@ def prepare(
             pending.append(url)
     if pending:
         with ThreadPoolExecutor(max_workers=min(WORKERS, len(pending))) as pool:
-            results.extend(pool.map(lambda url: source_facts(url, fetch), pending))
+            fetched = list(pool.map(lambda url: source_facts(url, fetch), pending))
+        results.extend(_dedupe_redirected_facts(fetched, published, pending))
     return results

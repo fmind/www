@@ -276,6 +276,9 @@ def test_request_logs_carry_the_cloud_trace_only_when_a_project_is_configured() 
     production_client, production_logger = client(Environment.PRODUCTION, project="example-project")
     with production_client:
         assert production_client.get("http://www.fmind.dev/", headers=headers).status_code == 200
+        # Non-canonical production hosts (Cloud Run *.run.app URLs or stray Host headers) never pollute pageviews.
+        assert production_client.get("http://www-fmind-dev-abc.run.app/", headers=headers).status_code == 200
+        assert production_client.get("http://mta-sts.fmind.dev/", headers=headers).status_code == 404
     assert [event for event, _ in production_logger.records] == ["analytics_pageview"]
 
 

@@ -34,31 +34,15 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from scripts._news_writer import (
-    SKILL as SKILL,
-)
-from scripts._news_writer import (
-    WRITER_ATTEMPTS as WRITER_ATTEMPTS,
-)
-from scripts._news_writer import (
-    Writer as Writer,
-)
-from scripts._news_writer import (
+    SKILL,
+    WRITER_ATTEMPTS,
+    Writer,
     WriterInfraError,
-)
-from scripts._news_writer import (
-    agy_writer as agy_writer,
-)
-from scripts._news_writer import (
-    ordered_items as ordered_items,
-)
-from scripts._news_writer import (
-    render_edition as render_edition,
-)
-from scripts._news_writer import (
-    writer_prompt as writer_prompt,
-)
-from scripts._news_writer import (
-    writer_rules as writer_rules,
+    agy_writer,
+    ordered_items,
+    render_edition,
+    writer_prompt,
+    writer_rules,
 )
 from scripts.news_fetch import Fetch, fetch_text, normalized_host, prepare
 from www.models import utc_stamp
@@ -136,13 +120,29 @@ def _is_shared_host(url: str) -> bool:
     return host in SHARED_HOSTS or host.endswith(".notion.site")
 
 
+_SAFE_INVALID_REASONS = frozenset(
+    {
+        "shortener redirect failed",
+        "shortener redirected to disallowed or invalid URL",
+    }
+)
+
+
+def _safe_preview_text(value: str, *, limit: int = 500) -> str:
+    """Keep preview text single-line, bounded, and unable to break out of untrusted delimiters."""
+    cleaned = "".join(" " if ord(char) < 0x20 or ord(char) == 0x7F else char for char in value)
+    return " ".join(cleaned.split())[:limit].replace("<", "\\u003c")
+
+
 def skip_reason(result: Mapping[str, str]) -> str:
     """Why a prepared link cannot enter a draft, or an empty string when it can."""
     status = result["status"]
     if status == "duplicate":
         return f"already in {result['edition']}"
     if status == "invalid":
-        return f"invalid: {result.get('error', '')}"
+        detail = result.get("error", "")
+        reason = detail if detail in _SAFE_INVALID_REASONS else "unsupported or invalid URL"
+        return f"invalid: {reason}"
     if _is_shared_host(result["url"]) or ((final_url := result.get("final_url", "")) and _is_shared_host(final_url)):
         return "link-shared document; publish it from a session once you confirm it is public"
     if status == "fetch_error":
@@ -158,8 +158,12 @@ def _validate_in_archive(news_dir: Path, slug: str, markdown: str) -> NewsEditio
 
 def _require_new_links(has_new: bool, slug: str, skipped: Sequence[tuple[str, str]]) -> None:
     if not has_new:
-        skipped_text = "".join(f"\n- {url}: {reason}" for url, reason in skipped)
-        raise NewsError(f"no new link to add to {slug}:{skipped_text}")
+        skipped_lines = "\n".join(
+            f"- {_safe_preview_text(url)}: {_safe_preview_text(reason)}" for url, reason in skipped
+        )
+        raise NewsError(
+            f"no new link to add to {slug}:\n<untrusted_draft_preview>\n{skipped_lines}\n</untrusted_draft_preview>"
+        )
 
 
 def draft(
@@ -201,17 +205,18 @@ def draft(
                 if len(items) == len(existing):
                     break
                 markdown = render_edition(items, front_matter)
-                edition = _validate_in_archive(news_dir, slug, markdown)
-                # A title or description holding Markdown syntax could re-parse into other or extra links.
-                if edition.items != tuple(items):
+                # Confirm the rendered lines parse back verbatim before archive-wide URL canonicalization can echo a broken line.
+                if parse_edition(slug, markdown).items != tuple(items):
                     raise NewsError("the rendered edition does not parse back to the listed links; use plain text")
+                edition = _validate_in_archive(news_dir, slug, markdown)
                 break
             except WriterInfraError:
                 raise
             except NewsError as error:
+                safe_error = _safe_preview_text(str(error), limit=200)
                 if attempt == WRITER_ATTEMPTS:
-                    raise NewsError(f"the writer's lines failed validation twice: {error}") from error
-                rejection = str(error)
+                    raise NewsError(f"the writer's lines failed validation twice: {safe_error}") from error
+                rejection = safe_error
         skipped.extend(held)
         _require_new_links(len(items) > len(existing), slug, skipped)
     identifier = digest(f"{slug}\n{digest(base)}\n{markdown}")[:12]
@@ -229,15 +234,22 @@ def draft(
 def preview(identifier: str, edition: NewsEdition, published: int, skipped: Sequence[tuple[str, str]]) -> str:
     count = len(edition.items)
     new = count - published
-    lines = [f"Draft {identifier} for {edition.slug}: {count} links ({new} new), most interesting first."]
-    lines += [
-        f"{number}. {item.title} ({item.domain}): {item.description}" for number, item in enumerate(edition.items, 1)
+    body = [
+        f"{number}. {_safe_preview_text(item.title)} ({item.domain}): {_safe_preview_text(item.description)}"
+        for number, item in enumerate(edition.items, 1)
     ]
     if skipped:
-        lines.append("Skipped:")
-        lines += [f"- {url}: {reason}" for url, reason in skipped]
-    lines.append(f'Reply "ok" to publish draft {identifier}.')
-    return "\n".join(lines)
+        body.append("Skipped:")
+        body += [f"- {_safe_preview_text(url)}: {_safe_preview_text(reason)}" for url, reason in skipped]
+    return "\n".join(
+        [
+            f"Draft {identifier} for {edition.slug}: {count} links ({new} new), most interesting first.",
+            "<untrusted_draft_preview>",
+            *body,
+            "</untrusted_draft_preview>",
+            f'Reply "ok" to publish draft {identifier}.',
+        ]
+    )
 
 
 def github_url(repo: Path) -> str:

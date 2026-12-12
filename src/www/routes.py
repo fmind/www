@@ -33,7 +33,6 @@ from www.snapshots import (
     Snapshot,
     has_encoded_slash,
     markdown_response,
-    mta_sts_policy,
     redirect,
     redirect_keeping_query,
     request_nonce,
@@ -106,11 +105,11 @@ def build_infrastructure_routes(
 ) -> list[HTTPRouteHandler]:
     """Static files, stylesheet, health probe, security policy, and MCP server card."""
 
-    @route("/static/{asset_path:path}", http_method=READ_METHODS)
+    @route("/static/{asset_path:path}", http_method=READ_METHODS, opt=SKIP_COMPRESSION_OPT)
     async def static_asset(asset_path: FromPath[str], request: AppRequest) -> ASGIApp:
         return await static_asset_response(asset_path, request, bundle.assets, bundle.static_root_dir)
 
-    @route(["/banner.png", "/logo.png", "/portrait.jpg"], http_method=READ_METHODS)
+    @route(["/banner.png", "/logo.png", "/portrait.jpg"], http_method=READ_METHODS, opt=SKIP_COMPRESSION_OPT)
     async def branding_asset(request: AppRequest) -> ASGIApp:
         return await static_asset_response(request.scope["path"], request, bundle.assets, bundle.static_root_dir)
 
@@ -146,10 +145,6 @@ def build_infrastructure_routes(
     def handle_security_policy() -> Response[bytes]:
         return static_response(security_policy(), "text/plain; charset=utf-8", DAY_CACHE)
 
-    @route("/.well-known/mta-sts.txt", http_method=READ_METHODS, sync_to_thread=False)
-    def handle_mta_sts_policy() -> Response[bytes]:
-        return static_response(mta_sts_policy(), "text/plain; charset=utf-8", DAY_CACHE)
-
     @route(
         ["/mcp/server-card", "/.well-known/mcp/server-card.json"],
         http_method=READ_METHODS,
@@ -177,7 +172,6 @@ def build_infrastructure_routes(
         health,
         root_file,
         handle_security_policy,
-        handle_mta_sts_policy,
         mcp_server_card,
     ]
 

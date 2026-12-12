@@ -591,6 +591,25 @@ def test_mta_sts_policy_serves_rfc8461_plaintext(client: AppClient) -> None:
     assert response.text == "version: STSv1\nmode: enforce\nmx: smtp.google.com\nmax_age: 604800\n"
     assert response.headers["cache-control"] == "public, max-age=86400, must-revalidate"
 
+    head = client.head("/.well-known/mta-sts.txt", headers={"host": "mta-sts.fmind.dev"})
+    assert head.status_code == 200
+    assert head.content == b""
+    assert head.headers["content-length"] == str(len(response.content))
+
+    post = client.post("/.well-known/mta-sts.txt", headers={"host": "mta-sts.fmind.dev"})
+    assert post.status_code == 405
+    assert post.headers["allow"] == "GET, HEAD"
+    assert post.headers["x-robots-tag"] == "noindex"
+
+    for blocked in ("/", "/articles/", "/robots.txt", "/api/profile", "//.well-known/mta-sts.txt"):
+        mirror = client.get(blocked, headers={"host": "mta-sts.fmind.dev"}, follow_redirects=False)
+        assert mirror.status_code == 404, blocked
+        assert mirror.headers["content-type"] == "text/plain; charset=utf-8"
+        assert mirror.headers["x-robots-tag"] == "noindex"
+
+    on_www = client.get("/.well-known/mta-sts.txt", headers={"host": "www.fmind.dev"})
+    assert on_www.status_code == 404
+
 
 def test_static_assets_have_content_hash_revalidation_without_download_headers(
     client: AppClient,
@@ -1394,6 +1413,8 @@ def test_cross_origin_resource_policy_matches_surface_isolation(client: AppClien
         response = client.get(cross_origin_path)
         assert response.status_code == 200, cross_origin_path
         assert response.headers["cross-origin-resource-policy"] == "cross-origin", cross_origin_path
+        if cross_origin_path == "/favicon.ico":
+            assert "content-encoding" not in response.headers
         not_modified = client.get(cross_origin_path, headers={"if-none-match": response.headers["etag"]})
         assert not_modified.status_code == 304, cross_origin_path
         assert not_modified.headers["cross-origin-resource-policy"] == "cross-origin", cross_origin_path

@@ -17,6 +17,7 @@ WRITER_ATTEMPTS = 2
 PROMPT_LIMIT = 100_000  # stays under Linux's 128 KiB limit for one argument
 REASON_CHAR_LIMIT = 160
 REASON_WORD_LIMIT = 20
+_UNSAFE_TITLE = re.compile(r"[\[\]<>]|://")
 _UNSAFE_REASON = re.compile(r"[\[\]<>()]|://")
 # Every agy tool kind is denied, so fetched text that carries instructions reaches a model that cannot act on them.
 WRITER_DENY = ("read_file(*)", "write_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "mcp(*)")
@@ -151,6 +152,62 @@ def agy_writer(prompt: str) -> Mapping[str, Any]:
     return output
 
 
+def _has_control_chars(value: str) -> bool:
+    return any(ord(char) < 0x20 or ord(char) == 0x7F for char in value)
+
+
+def _parse_writer_item(
+    entry: object,
+    published: Mapping[str, NewsItem],
+    expected: set[str],
+    seen: set[str],
+) -> NewsItem:
+    if not isinstance(entry, dict) or not all(isinstance(entry.get(key), str) for key in WRITER_FIELDS):
+        raise NewsError("each item needs string url, title, and description fields")
+    try:
+        url = canonicalize_url(entry["url"])
+    except NewsError as error:
+        raise NewsError("item URL is not one of the listed links") from error
+    if url not in expected or url in seen:
+        raise NewsError("item URL is not one of the listed links, or appears twice")
+    seen.add(url)
+    if url in published:
+        return published[url]
+    raw_title, raw_description = entry["title"], entry["description"]
+    if _has_control_chars(raw_title) or _has_control_chars(raw_description):
+        raise NewsError("item title and description must be single-line plain text")
+    title = " ".join(raw_title.split())
+    if _UNSAFE_TITLE.search(title):
+        raise NewsError("item title must be plain text without brackets, HTML, or URLs")
+    return NewsItem(title, url, " ".join(raw_description.split()))
+
+
+def _parse_unverified_entry(
+    entry: object,
+    allowed_new: set[str],
+    seen: set[str],
+) -> tuple[str, str]:
+    if not isinstance(entry, dict) or not all(isinstance(entry.get(key), str) for key in ("url", "reason")):
+        raise NewsError("each unverified entry needs string url and reason fields")
+    try:
+        url = canonicalize_url(entry["url"])
+    except NewsError as error:
+        raise NewsError("unverified URL cannot be held back as unverified") from error
+    raw_reason = entry["reason"]
+    if _has_control_chars(raw_reason):
+        raise NewsError("unverified reason must be single-line plain text")
+    reason = " ".join(raw_reason.split())
+    if url not in allowed_new or url in seen or not reason:
+        raise NewsError("entry cannot be held back as unverified, appears twice, or has no reason")
+    if len(reason) > REASON_CHAR_LIMIT or len(reason.split()) > REASON_WORD_LIMIT or _UNSAFE_REASON.search(reason):
+        raise NewsError(
+            f"unverified reason must be plain text of at most {REASON_WORD_LIMIT} words "
+            f"and {REASON_CHAR_LIMIT} characters without URLs or markup"
+        )
+    seen.add(url)
+    return url, f"insufficient facts ({reason}); publish it from a session after checking the source"
+
+
 def ordered_items(
     output: Mapping[str, Any], existing: Sequence[NewsItem], new_urls: Sequence[str]
 ) -> tuple[list[NewsItem], list[tuple[str, str]]]:
@@ -158,41 +215,19 @@ def ordered_items(
     published = {canonicalize_url(item.url): item for item in existing}
     allowed_new = set(new_urls)
     expected = set(published) | allowed_new
-    items: list[NewsItem] = []
-    unverified: list[tuple[str, str]] = []
     seen: set[str] = set()
     entries = output.get("items")
     if not isinstance(entries, list):
         raise NewsError("the answer has no `items` list")
-    for entry in entries:
-        if not isinstance(entry, dict) or not all(isinstance(entry.get(key), str) for key in WRITER_FIELDS):
-            raise NewsError("each item needs string url, title, and description fields")
-        url = canonicalize_url(entry["url"])
-        if url not in expected or url in seen:
-            raise NewsError(f"{url} is not one of the listed links, or appears twice")
-        seen.add(url)
-        items.append(
-            published.get(url) or NewsItem(entry["title"].strip(), url, " ".join(entry["description"].split()))
-        )
+    items = [_parse_writer_item(entry, published, expected, seen) for entry in entries]
     held = output.get("unverified", [])
     if not isinstance(held, list):
         raise NewsError("`unverified` must be a list")
-    for entry in held:
-        if not isinstance(entry, dict) or not all(isinstance(entry.get(key), str) for key in ("url", "reason")):
-            raise NewsError("each unverified entry needs string url and reason fields")
-        url = canonicalize_url(entry["url"])
-        reason = " ".join(entry["reason"].split())
-        if url not in allowed_new or url in seen or not reason:
-            raise NewsError(f"{url} cannot be held back as unverified, appears twice, or has no reason")
-        if len(reason) > REASON_CHAR_LIMIT or len(reason.split()) > REASON_WORD_LIMIT or _UNSAFE_REASON.search(reason):
-            raise NewsError(
-                f"{url} unverified reason must be plain text of at most {REASON_WORD_LIMIT} words "
-                f"and {REASON_CHAR_LIMIT} characters without URLs or markup"
-            )
-        seen.add(url)
-        unverified.append((url, f"insufficient facts ({reason}); publish it from a session after checking the source"))
+    unverified = [_parse_unverified_entry(entry, allowed_new, seen) for entry in held]
     if missing := expected - seen:
-        raise NewsError(f"the answer leaves out {', '.join(sorted(missing))}")
+        count = len(missing)
+        noun = "link" if count == 1 else "links"
+        raise NewsError(f"the answer leaves out {count} listed {noun}")
     return items, unverified
 
 

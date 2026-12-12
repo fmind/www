@@ -16,8 +16,13 @@ from www.data import METADATA
 from www.log import CLOUD_TRACE_LOG_KEY, CURRENT_CLOUD_TRACE
 
 CANONICAL_TARGET = METADATA.site_url
-CANONICAL_APEX = (urlsplit(METADATA.site_url).hostname or "").removeprefix("www.")
+CANONICAL_HOST = (urlsplit(METADATA.site_url).hostname or "").lower()
+CANONICAL_APEX = CANONICAL_HOST.removeprefix("www.")
+MTA_STS_HOST = f"mta-sts.{CANONICAL_APEX}"
 ANALYTICS_LOG_NAME = "analytics_pageview"
+_MTA_STS_PATH = "/.well-known/mta-sts.txt"
+# RFC 8461 MTA-STS policy for Google Workspace MX (enforced).
+_MTA_STS_POLICY = b"version: STSv1\nmode: enforce\nmx: smtp.google.com\nmax_age: 604800\n"
 
 _BOT_TOKENS = (
     "bot",
@@ -72,7 +77,6 @@ _SILENT_PATHS = frozenset(
         "/humans.txt",
         "/security.txt",
         "/.well-known/security.txt",
-        "/.well-known/mta-sts.txt",
     }
 )
 _PUBLIC_MEDIA_PATHS = frozenset({"/favicon.ico", "/logo.png", "/banner.png", "/portrait.jpg"})
@@ -289,14 +293,23 @@ class SiteMiddleware:
         host = request_headers.get("host", "").partition(":")[0].rstrip(".").lower()
         return nonce, path, request_headers, cloud_trace, host
 
+    async def _handle_host_boundary(self, scope: Scope, send: Send, nonce: str, host: str) -> bool:
+        """Short-circuit dedicated policy and apex-redirect hosts before routing or analytics."""
+        if host == MTA_STS_HOST:
+            await self._serve_mta_sts(scope, send, nonce)
+            return True
+        if self.environment is Environment.PRODUCTION and host == CANONICAL_APEX:
+            await self._redirect(scope, send, nonce)
+            return True
+        return False
+
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
         nonce, path, request_headers, cloud_trace, host = self._init_request(scope)
-        if self.environment is Environment.PRODUCTION and host == CANONICAL_APEX:
-            await self._redirect(scope, send, nonce)
+        if await self._handle_host_boundary(scope, send, nonce, host):
             return
 
         stats = _ResponseState()
@@ -308,6 +321,7 @@ class SiteMiddleware:
             stats.finalized = True
             self._emit_request_logs(
                 scope,
+                host=host,
                 path=path,
                 stats=stats,
                 request_headers=request_headers,
@@ -378,6 +392,7 @@ class SiteMiddleware:
         self,
         scope: Scope,
         *,
+        host: str,
         path: str,
         stats: _ResponseState,
         request_headers: Headers,
@@ -399,9 +414,10 @@ class SiteMiddleware:
                 **trace_fields(cloud_trace),
             }
             self.logger.info("http request processed", **log_values)
-        # HEAD probes (link checkers, unfurlers) and in-page fetch updates are not pageviews.
+        # HEAD probes (link checkers, unfurlers), non-canonical production hosts, and in-page fetch updates are not pageviews.
         if (
             not stats.aborted
+            and (self.environment is not Environment.PRODUCTION or host == CANONICAL_HOST)
             and scope.get("method") == "GET"
             and stats.content_type.lower().startswith("text/html")
             and not 300 <= stats.status < 400
@@ -425,6 +441,41 @@ class SiteMiddleware:
             headers[name] = value
         headers["cross-origin-resource-policy"] = "cross-origin" if cross_origin_resource else "same-origin"
         _vary_accept_encoding(headers)
+
+    async def _serve_mta_sts(self, scope: Scope, send: Send, nonce: str) -> None:
+        """Isolate mta-sts.<apex> to RFC 8461 policy delivery without mirroring the main site."""
+        raw_path = scope.get("raw_path")
+        raw_target = raw_path.split(b"?", 1)[0] if isinstance(raw_path, bytes) else b""
+        exact_policy_path = scope.get("path") == _MTA_STS_PATH and b"%2f" not in raw_target.lower()
+        method = scope.get("method", "GET")
+        if exact_policy_path and method in {"GET", "HEAD"}:
+            status, body = 200, _MTA_STS_POLICY
+            headers = [
+                (b"cache-control", b"public, max-age=86400, must-revalidate"),
+                (b"content-type", b"text/plain; charset=utf-8"),
+                (b"content-length", str(len(body)).encode("ascii")),
+            ]
+        elif exact_policy_path:
+            status, body = 405, b"Method Not Allowed\n"
+            headers = [
+                (b"allow", b"GET, HEAD"),
+                (b"cache-control", b"no-cache"),
+                (b"content-type", b"text/plain; charset=utf-8"),
+                (b"content-length", str(len(body)).encode("ascii")),
+                (b"x-robots-tag", b"noindex"),
+            ]
+        else:
+            status, body = 404, b"404 page not found\n"
+            headers = [
+                (b"cache-control", b"no-cache"),
+                (b"content-type", b"text/plain; charset=utf-8"),
+                (b"content-length", str(len(body)).encode("ascii")),
+                (b"x-robots-tag", b"noindex"),
+            ]
+        start: Message = {"type": "http.response.start", "status": status, "headers": headers}
+        self._secure(MutableScopeHeaders(start), nonce)
+        await send(start)
+        await send({"type": "http.response.body", "body": b"" if method == "HEAD" else body, "more_body": False})
 
     async def _redirect(self, scope: Scope, send: Send, nonce: str) -> None:
         raw_path = scope.get("raw_path")
