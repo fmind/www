@@ -239,6 +239,24 @@ def test_canonical_redirects_preserve_only_the_established_queries(client: AppCl
         assert response.headers["location"] == location
 
 
+def test_legacy_alias_paths_redirect_permanently(client: AppClient) -> None:
+    cases = {
+        "/contact": "/connect",
+        "/contact/": "/connect",
+        "/support": "/connect",
+        "/support/": "/connect",
+        "/about": "/",
+        "/about/": "/",
+        "/about-us": "/",
+        "/about-us/": "/",
+    }
+
+    for path, location in cases.items():
+        response = client.get(path, follow_redirects=False)
+        assert response.status_code == 301, path
+        assert response.headers["location"] == location
+
+
 @pytest.mark.parametrize(("name", "size"), [("logo", (1254, 1254)), ("banner", (2056, 765))])
 def test_brand_downloads_serve_full_resolution_pngs(client: AppClient, name: str, size: tuple[int, int]) -> None:
     path = f"/{name}.png"

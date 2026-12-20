@@ -320,8 +320,25 @@ def _page_route(
     return static_page
 
 
+_LEGACY_ALIAS_REDIRECTS: Mapping[str, str] = {
+    "/contact": "/connect",
+    "/support": "/connect",
+    "/about": "/",
+    "/about-us": "/",
+}
+
+
+def _redirect_route(path: str, target: str) -> HTTPRouteHandler:
+    @route(path, http_method=READ_METHODS, sync_to_thread=False)
+    def legacy_redirect() -> Redirect:
+        return redirect(target)
+
+    return legacy_redirect
+
+
 def build_page_and_site_routes(bundle: AppBundle) -> list[HTTPRouteHandler]:
     """Homepage, static informational pages, decision-tool sites, and 404 catch-all."""
+    alias_routes = [_redirect_route(path, target) for path, target in _LEGACY_ALIAS_REDIRECTS.items()]
     page_routes = [
         _page_route(bundle, "/agents", PageTemplate.AGENTS, bundle.pages.agents_page),
         _page_route(bundle, "/privacy", PageTemplate.PRIVACY, bundle.pages.privacy_page),
@@ -385,4 +402,4 @@ def build_page_and_site_routes(bundle: AppBundle) -> list[HTTPRouteHandler]:
         # Litestar wraps a multi-path sync handler once per path, so offload explicitly.
         return await sync_to_thread(render_not_found, bundle, request)
 
-    return [*page_routes, sites_index, site_page, home, not_found]
+    return [*alias_routes, *page_routes, sites_index, site_page, home, not_found]
