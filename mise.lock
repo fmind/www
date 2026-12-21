@@ -2,51 +2,48 @@
 
 lockfile_version = 4
 
-[[tools."aqua:astral-sh/uv"]]
-version = "0.13.13"
-backend = "aqua:astral-sh/uv"
-specifiers = ["0.13.13"]
+[[tools.arbitre]]
+version = "3.0.0"
+backend = "packslip:github.com/jdx/arbitre"
+specifiers = ["3.0.0"]
 
-[tools."aqua:astral-sh/uv"."platforms.linux-arm64"]
-checksum = "sha256:0fde2c32458c8679c6abfd391a99a3c313527d777859ac2331aa9882bff0aa9e"
-checksum_source = "mise-versions"
-url = "https://github.com/astral-sh/uv/releases/download/0.13.13/uv-aarch64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/832743801"
+[tools.arbitre."platforms.linux-arm64"]
+checksum = "sha256:3102ab2308012ea3c82e2ed8b7c6209be533cae444a3f49b730e9649ba96bcac"
+url = "https://github.com/jdx/arbitre/releases/download/v3.0.0/arbitre_3.0.0_linux_arm64.tar.gz"
+signer = "sigstore-oidc:https://github.com/jdx/arbitre/.github/workflows/release-v3.yaml"
 
-[tools."aqua:astral-sh/uv"."platforms.linux-x64"]
-checksum = "sha256:f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9"
-checksum_source = "mise-versions"
-url = "https://github.com/astral-sh/uv/releases/download/0.13.13/uv-x86_64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/832744071"
+[tools.arbitre."platforms.linux-x64"]
+checksum = "sha256:044b6c032ca208eb68f1a0d2f811ccf212d9cc1b7579ea1b850db130bf358a6d"
+url = "https://github.com/jdx/arbitre/releases/download/v3.0.0/arbitre_3.0.0_linux_amd64.tar.gz"
+signer = "sigstore-oidc:https://github.com/jdx/arbitre/.github/workflows/release-v3.yaml"
 
-[tools."aqua:astral-sh/uv"."platforms.macos-arm64"]
-checksum = "sha256:9e859ab62a9ad9a37ad8f33bb6982fd1529f1d6cd166355b77eb30fec703a5e5"
-checksum_source = "mise-versions"
-url = "https://github.com/astral-sh/uv/releases/download/0.13.13/uv-aarch64-apple-darwin.tar.gz"
-url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/832743768"
+[tools.arbitre."platforms.macos-arm64"]
+checksum = "sha256:85994f7c5d89817c2c06e95d809def4ef98ca921c59270331ff27552e21608f6"
+url = "https://github.com/jdx/arbitre/releases/download/v3.0.0/arbitre_3.0.0_darwin_arm64.tar.gz"
+signer = "sigstore-oidc:https://github.com/jdx/arbitre/.github/workflows/release-v3.yaml"
 
 [[tools.betterleaks]]
-version = "1.10.1"
+version = "2.0.3"
 backend = "aqua:betterleaks/betterleaks"
-specifiers = ["1.10.1"]
+specifiers = ["2.0.3"]
 
 [tools.betterleaks."platforms.linux-arm64"]
-checksum = "sha256:62a63199f9f61a6b5e5a6f58f048493db20fbc8c770014f4d903a4d97886e1bf"
-checksum_source = "mise-versions"
-url = "https://github.com/betterleaks/betterleaks/releases/download/v1.10.1/betterleaks_1.10.1_linux_arm64.tar.gz"
-url_api = "https://api.github.com/repos/betterleaks/betterleaks/releases/assets/740237676"
+checksum = "sha256:8790663ed57553f56aa8b750773c745fc900a5bf88055a224317fea37f096927"
+url = "https://github.com/betterleaks/betterleaks/releases/download/v2.0.3/betterleaks_2.0.3_linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/betterleaks/betterleaks/releases/assets/891866243"
+provenance = "cosign"
 
 [tools.betterleaks."platforms.linux-x64"]
-checksum = "sha256:c174b42d7aa60caf58c0c3e555c0e4bed01fe6b0d99a412bce777b5af4ce913e"
-checksum_source = "mise-versions"
-url = "https://github.com/betterleaks/betterleaks/releases/download/v1.10.1/betterleaks_1.10.1_linux_x64.tar.gz"
-url_api = "https://api.github.com/repos/betterleaks/betterleaks/releases/assets/740237681"
+checksum = "sha256:08300905d9c526a19712779ba05084a734ed9fdcc633da72a8ec4a708a6ba2ac"
+url = "https://github.com/betterleaks/betterleaks/releases/download/v2.0.3/betterleaks_2.0.3_linux_x64.tar.gz"
+url_api = "https://api.github.com/repos/betterleaks/betterleaks/releases/assets/891866116"
+provenance = "cosign"
 
 [tools.betterleaks."platforms.macos-arm64"]
-checksum = "sha256:ca91eb3b006f15478411f235b5e2712fb15cea74f6701ebadc2364efe0af1403"
-checksum_source = "mise-versions"
-url = "https://github.com/betterleaks/betterleaks/releases/download/v1.10.1/betterleaks_1.10.1_darwin_arm64.tar.gz"
-url_api = "https://api.github.com/repos/betterleaks/betterleaks/releases/assets/740237732"
+checksum = "sha256:66b4ee570aeb0a8183503c89f39c5f619a526756ddc07ceaf67e7903754b7fce"
+url = "https://github.com/betterleaks/betterleaks/releases/download/v2.0.3/betterleaks_2.0.3_darwin_arm64.tar.gz"
+url_api = "https://api.github.com/repos/betterleaks/betterleaks/releases/assets/891866110"
+provenance = "cosign"
 
 [[tools.dprint]]
 version = "0.65.0"
@@ -116,48 +113,6 @@ checksum_source = "mise-versions"
 url = "https://github.com/dobicinaitis/tailwind-cli-extra/releases/download/v2.10.35/tailwindcss-extra-macos-arm64"
 url_api = "https://api.github.com/repos/dobicinaitis/tailwind-cli-extra/releases/assets/711018667"
 
-[[tools."github:github/gh-actions-lock"]]
-version = "0.5.1"
-backend = "github:github/gh-actions-lock"
-specifiers = ["0.5.1"]
-
-[tools."github:github/gh-actions-lock".options]
-asset_pattern = "linux-arm64"
-
-[tools."github:github/gh-actions-lock"."platforms.linux-arm64"]
-checksum = "sha256:b51f0ba96784950bf945272c7e0d3f9fb4c53d378b37070f8eb6cdbe71b190a8"
-checksum_source = "mise-versions"
-url = "https://github.com/github/gh-actions-lock/releases/download/v0.5.1/linux-arm64"
-url_api = "https://api.github.com/repos/github/gh-actions-lock/releases/assets/769472040"
-
-[[tools."github:github/gh-actions-lock"]]
-version = "0.5.1"
-backend = "github:github/gh-actions-lock"
-specifiers = ["0.5.1"]
-
-[tools."github:github/gh-actions-lock".options]
-asset_pattern = "linux-amd64"
-
-[tools."github:github/gh-actions-lock"."platforms.linux-x64"]
-checksum = "sha256:94009f287cfcc046ff371824824c203a8a44c981ca2dac344052744897c29c3a"
-checksum_source = "mise-versions"
-url = "https://github.com/github/gh-actions-lock/releases/download/v0.5.1/linux-amd64"
-url_api = "https://api.github.com/repos/github/gh-actions-lock/releases/assets/769472046"
-
-[[tools."github:github/gh-actions-lock"]]
-version = "0.5.1"
-backend = "github:github/gh-actions-lock"
-specifiers = ["0.5.1"]
-
-[tools."github:github/gh-actions-lock".options]
-asset_pattern = "darwin-arm64"
-
-[tools."github:github/gh-actions-lock"."platforms.macos-arm64"]
-checksum = "sha256:223fa3e843a560a23964a5d0e037f500ad42b4e0c57b995f1ec99766355ae11e"
-checksum_source = "mise-versions"
-url = "https://github.com/github/gh-actions-lock/releases/download/v0.5.1/darwin-arm64"
-url_api = "https://api.github.com/repos/github/gh-actions-lock/releases/assets/769471972"
-
 [[tools."github:modelcontextprotocol/registry"]]
 version = "1.8.13"
 backend = "github:modelcontextprotocol/registry"
@@ -220,29 +175,6 @@ url_api = "https://api.github.com/repos/hadolint/hadolint/releases/assets/496546
 checksum = "sha256:5c09f3213f8e40406abe048233d985eebef336d4a6a20021be47fadb6cf480a2"
 url = "https://github.com/hadolint/hadolint/releases/download/v2.15.1/hadolint-macos-arm64"
 url_api = "https://api.github.com/repos/hadolint/hadolint/releases/assets/496546505"
-
-[[tools.jactionlint]]
-version = "2.7.1"
-backend = "packslip:github.com/jdx/jactionlint"
-specifiers = ["2.7.1"]
-
-[tools.jactionlint."platforms.linux-arm64"]
-checksum = "sha256:a299fff0ccb1aafe4b34ad28912ba0325a45f712ead9cff7ed1a833f3ba78f74"
-url = "https://github.com/jdx/jactionlint/releases/download/v2.7.1/jactionlint_2.7.1_linux_arm64.tar.gz"
-signer = "sigstore-oidc:https://github.com/jdx/jactionlint/.github/workflows/release.yaml"
-repository_ids = { repository = "1404951382" }
-
-[tools.jactionlint."platforms.linux-x64"]
-checksum = "sha256:4aea8bb6a67b0a08820d6990a9abcede410ceff0b357d51ae6c854840a53fdbb"
-url = "https://github.com/jdx/jactionlint/releases/download/v2.7.1/jactionlint_2.7.1_linux_amd64.tar.gz"
-signer = "sigstore-oidc:https://github.com/jdx/jactionlint/.github/workflows/release.yaml"
-repository_ids = { repository = "1404951382" }
-
-[tools.jactionlint."platforms.macos-arm64"]
-checksum = "sha256:963e891df3b04f4144ce1add18fcb3e7d54d2b56c9d8f2f4546eaadd29960bd7"
-url = "https://github.com/jdx/jactionlint/releases/download/v2.7.1/jactionlint_2.7.1_darwin_arm64.tar.gz"
-signer = "sigstore-oidc:https://github.com/jdx/jactionlint/.github/workflows/release.yaml"
-repository_ids = { repository = "1404951382" }
 
 [[tools.lefthook]]
 version = "2.2.2"
@@ -309,11 +241,17 @@ aube = { path = ".mise/locks/npm-lighthouse/13.5.0", digest = "sha256:530da3fce6
 backend = "npm:lighthouse"
 specifiers = ["13.5.0"]
 
+[tools."npm:lighthouse".provenance]
+repository = "github.com/GoogleChrome/lighthouse"
+
 [[tools."npm:playwright"]]
 version = "1.65.1"
 aube = { path = ".mise/locks/npm-playwright/1.65.1", digest = "sha256:f87d3323cec54802bd1cae015bbcbb00af6f4192ffe35c191a6ccdad4cd955e0" }
 backend = "npm:playwright"
 specifiers = ["1.65.1"]
+
+[tools."npm:playwright".provenance]
+repository = "github.com/microsoft/playwright"
 
 [[tools.opentofu]]
 version = "1.13.9"
@@ -467,3 +405,26 @@ checksum = "sha256:b8e7b8b81f28cc808fd763b6d935536e15ba1ef72613bbb6d628b58a891da
 checksum_source = "mise-versions"
 url = "https://github.com/crate-ci/typos/releases/download/v1.52.2/typos-v1.52.2-aarch64-apple-darwin.tar.gz"
 url_api = "https://api.github.com/repos/crate-ci/typos/releases/assets/733789873"
+
+[[tools.uv]]
+version = "0.13.13"
+backend = "aqua:astral-sh/uv"
+specifiers = ["0.13.13"]
+
+[tools.uv."platforms.linux-arm64"]
+checksum = "sha256:0fde2c32458c8679c6abfd391a99a3c313527d777859ac2331aa9882bff0aa9e"
+url = "https://github.com/astral-sh/uv/releases/download/0.13.13/uv-aarch64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/832743801"
+provenance = "github-attestations"
+
+[tools.uv."platforms.linux-x64"]
+checksum = "sha256:f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9"
+url = "https://github.com/astral-sh/uv/releases/download/0.13.13/uv-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/832744071"
+provenance = "github-attestations"
+
+[tools.uv."platforms.macos-arm64"]
+checksum = "sha256:9e859ab62a9ad9a37ad8f33bb6982fd1529f1d6cd166355b77eb30fec703a5e5"
+url = "https://github.com/astral-sh/uv/releases/download/0.13.13/uv-aarch64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/832743768"
+provenance = "github-attestations"

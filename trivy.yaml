@@ -6,6 +6,10 @@ scan:
   # Keep scans local: no usage data or version notices to Aqua (top-level keys are ignored).
   disable-telemetry: true
   skip-version-check: true
+  # Betterleaks owns secret scanning; keep one secret scanner per repository.
+  scanners:
+    - vuln
+    - misconfig
   file-patterns:
     - 'pnpm:aube-lock\.yaml'
   skip-dirs:

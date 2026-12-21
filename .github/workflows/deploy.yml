@@ -32,24 +32,24 @@ jobs:
       head: ${{ steps.head.outputs.head }}
     steps:
       - name: Git Checkout
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # check:leaks scans the last 100 commits on push; PRs need full history
           # so check:test-diff can resolve merge-base against the base branch.
           fetch-depth: ${{ github.event_name != 'pull_request' && 100 || 0 }}
           persist-credentials: false # the gate only reads the tree, never pushes back
       - name: Set up mise tools
-        uses: fmind/.github/actions/setup-mise@v2.1.0
+        uses: fmind/.github/actions/setup-mise@9f3f8893a61fb3529ec60508639f95f360c7badd # v2.1.0
         with:
           version: 2026.12.3
       - name: Cache uv downloads
-        uses: actions/cache@v6.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/uv
           key: uv-${{ runner.os }}-${{ hashFiles('uv.lock') }}
           restore-keys: uv-${{ runner.os }}-
       - name: Cache Playwright browsers
-        uses: actions/cache@v6.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-ubuntu-26.04-${{ hashFiles('.mise/locks/npm-playwright/**') }}
@@ -58,7 +58,7 @@ jobs:
           mise run install:python
           mise run install:browser
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4.4.1
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           # Pin the builder: the action otherwise pulls the mutable buildx-stable-1
           # tag. Dependabot does not bump driver-opts; keep both jobs in step.
@@ -68,7 +68,7 @@ jobs:
         run: echo "key=trivy-db-${RUNNER_OS}-$(date -u +%F)" >> "$GITHUB_OUTPUT"
       - name: Cache the Trivy vulnerability database
         # Trivy still refreshes a cached database once its NextUpdate passes.
-        uses: actions/cache@v6.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/trivy/db
           key: ${{ steps.trivy-cache.outputs.key }}
@@ -99,7 +99,7 @@ jobs:
         run: uv run --locked python -m scripts.deploy --check-head
       - name: Retain browser results on failure
         if: ${{ failure() }}
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: browser-results
           path: tmp/browser-results
@@ -117,14 +117,14 @@ jobs:
       id-token: write
     steps:
       - name: Git Checkout
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false # deploy authenticates to GCP via WIF, not git
       - name: Set up pinned deployment tools
-        uses: fmind/.github/actions/setup-mise@v2.1.0
+        uses: fmind/.github/actions/setup-mise@9f3f8893a61fb3529ec60508639f95f360c7badd # v2.1.0
         with:
           version: 2026.12.3
-          tools: aqua:astral-sh/uv python trivy
+          tools: uv python trivy
           cache: false # this job holds id-token; never read shared caches
       - name: Install locked smoke environment
         run: UV_MALWARE_CHECK=1 uv sync --locked --no-dev --group ops --preview-features malware-check
@@ -136,29 +136,29 @@ jobs:
         run: uv run --locked --no-dev --group ops python -m scripts.deploy --check-head && grep -qx head=true "$GITHUB_OUTPUT"
       - name: Google Auth
         id: auth
-        uses: google-github-actions/auth@v3.0.0
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         with:
           token_format: access_token
           service_account: ${{ env.SERVICE_ACCOUNT }}
           workload_identity_provider: ${{ env.WORKLOAD_IDENTITY_PROVIDER }}
       - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@v3.0.1
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
         with:
           version: 593.0.0 # pinned Cloud SDK; the action defaults to latest
       - name: Docker Auth
-        uses: docker/login-action@v4.8.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.AR_HOSTNAME }}
           username: oauth2accesstoken
           password: ${{ steps.auth.outputs.access_token }}
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4.4.1
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           cache-binary: false # this job holds id-token; never read shared caches
           driver-opts: image=moby/buildkit:v0.34.2@sha256:c5f8862f52499773af85bc07695b2379ef08e8002352b0df2c4864c91d78dabe
       - name: Build and Push Image
         id: build
-        uses: docker/build-push-action@v7.4.0
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64

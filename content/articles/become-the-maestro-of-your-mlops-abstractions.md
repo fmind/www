@@ -29,11 +29,11 @@ Direct integration of each component in a project poses several risks. On one ha
 
 **Abstractions** offer a solution to these challenges. By utilizing flexible abstractions, you can facilitate the addition of new components over time, avoiding direct implementation dependencies. This architectural approach is so prevalent in our industry that it’s encapsulated in a gold principle known as [**SOLID**](https://en.wikipedia.org/wiki/SOLID):
 
-- __*S*ingle Responsibility Principle__ — A class should have one, and only one, reason to change.
-- __*O*pen/Closed Principle__ — Software entities should be open for extension, but closed for modification.
-- __*L*iskov Substitution Principle__ — Objects in a program should be replaceable with instances of their subtypes without altering the correctness of that program.
-- __*I*nterface Segregation Principle__ — No client should be forced to depend on methods it does not use.
-- __*D*ependency Inversion Principle__ — High-level modules should not depend on low-level modules. Both should depend on abstractions.
+- ***S*ingle Responsibility Principle** — A class should have one, and only one, reason to change.
+- ***O*pen/Closed Principle** — Software entities should be open for extension, but closed for modification.
+- ***L*iskov Substitution Principle** — Objects in a program should be replaceable with instances of their subtypes without altering the correctness of that program.
+- ***I*nterface Segregation Principle** — No client should be forced to depend on methods it does not use.
+- ***D*ependency Inversion Principle** — High-level modules should not depend on low-level modules. Both should depend on abstractions.
 
 ### Why should I own my MLOps abstractions?
 

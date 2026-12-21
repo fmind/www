@@ -53,7 +53,7 @@ def test_image_build_tool_pins_match_mise() -> None:
     build_system = _load_toml(repository / "pyproject.toml")["build-system"]
 
     # The image builds CSS and the locked Python environment with its own copies of these tools.
-    uv_version = tools["aqua:astral-sh/uv"]
+    uv_version = tools["uv"]
     assert re.findall(r"ghcr\.io/astral-sh/uv:([^@]+)@sha256:", dockerfile) == [uv_version]
     assert build_system["requires"] == [f"uv_build=={uv_version}"]
     tailwind_version = tools["github:dobicinaitis/tailwind-cli-extra"]

@@ -1,0 +1,14 @@
+# Docs: https://github.com/betterleaks/betterleaks/blob/main/docs/config.md
+# Guarded prefilter skips working-tree caches and binary AVIF/WebP files during `betterleaks fs` while never skipping Git history.
+
+minVersion = "2.0.0"
+
+prefilter = '''
+(attributes["git.sha"] ?? "") == "" && matchesAny(attributes["path"] ?? "", [
+  `^(?:\./)?(?:\.git|\.venv|tmp)(?:/|$)`,
+  `\.(?:avif|webp)$`,
+])
+'''
+
+[extend]
+useDefault = true
