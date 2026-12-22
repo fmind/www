@@ -258,7 +258,8 @@ vale --no-global --config "$config" --output=line -- "$@"
 [tasks."check:vuln"]
 description = "Scan Python and mise npm tool dependencies for known vulnerabilities (uv + trivy)"
 run = [
-  "uv audit --preview-features audit-command --locked",
+  # GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940): unfixed pillow ImageMath advisory; dev-only dep, ImageMath unused.
+  "uv audit --preview-features audit-command --locked --ignore-until-fixed GHSA-rr9w-vmjp-9cg9",
   "uv audit --preview-features audit-command --locked --script scripts/build_fonts.py",
   "trivy fs --severity HIGH,CRITICAL --scanners vuln .mise/locks",
 ]
