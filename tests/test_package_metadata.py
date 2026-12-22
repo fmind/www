@@ -106,8 +106,9 @@ def test_lighthouse_and_gcloud_pins_stay_synchronized() -> None:
     for workflow in workflows:
         text = workflow.read_text(encoding="utf-8")
         mise_steps = re.findall(r"uses: fmind/\.github/actions/setup-mise@", text)
-        mise_versions = re.findall(
-            r"uses: fmind/\.github/actions/setup-mise@[^\n]+\n\s+with:\n\s+version:\s*([0-9.]+)",
+        assert mise_steps or workflow.name not in {"deploy.yml", "quality.yml", "security.yml"}, workflow.name
+        assert not re.search(
+            r"uses: fmind/\.github/actions/setup-mise@[^\n]+\n\s+with:\n\s+version:",
             text,
-        )
-        assert mise_versions == [min_mise] * len(mise_steps), workflow.name
+        ), workflow.name
+    assert min_mise

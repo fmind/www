@@ -27,9 +27,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false # scanners only read the checkout
       - name: Set up security scanners
-        uses: fmind/.github/actions/setup-mise@9f3f8893a61fb3529ec60508639f95f360c7badd # v2.1.0
+        uses: fmind/.github/actions/setup-mise@7f13ef18ebeff1e3c8213218a8a1851fce11a2f5 # v2.2.0
         with:
-          version: 2026.12.3
           tools: arbitre betterleaks lychee python shellcheck trivy uv
       - name: Scan complete Git history
         run: mise run check:leaks:full
@@ -67,9 +66,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up scanner and runtime
-        uses: fmind/.github/actions/setup-mise@9f3f8893a61fb3529ec60508639f95f360c7badd # v2.1.0
+        uses: fmind/.github/actions/setup-mise@7f13ef18ebeff1e3c8213218a8a1851fce11a2f5 # v2.2.0
         with:
-          version: 2026.12.3
           tools: python trivy
           cache: false # this job holds id-token; never read shared caches
       - name: Authenticate read-only scanner
