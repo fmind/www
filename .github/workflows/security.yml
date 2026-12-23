@@ -12,6 +12,7 @@ concurrency:
   group: security-${{ github.ref }}
   cancel-in-progress: true
 env:
+  MISE_LOCKED: "1"
   UV_LOCKED: "1"
 jobs:
   scan:
@@ -27,9 +28,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false # scanners only read the checkout
       - name: Set up security scanners
-        uses: fmind/.github/actions/setup-mise@7f13ef18ebeff1e3c8213218a8a1851fce11a2f5 # v2.2.0
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          tools: arbitre betterleaks lychee python shellcheck trivy uv
+          min_version: "2026.12.3"
+          minimum_release_age: 2d
+          install_args: --locked -- arbitre betterleaks lychee python shellcheck trivy uv
+          cache: false
       - name: Scan complete Git history
         run: mise run check:leaks:full
       - name: Scan Dockerfile and infrastructure configuration
@@ -66,9 +70,11 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up scanner and runtime
-        uses: fmind/.github/actions/setup-mise@7f13ef18ebeff1e3c8213218a8a1851fce11a2f5 # v2.2.0
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          tools: python trivy
+          min_version: "2026.12.3"
+          minimum_release_age: 2d
+          install_args: --locked -- python trivy
           cache: false # this job holds id-token; never read shared caches
       - name: Authenticate read-only scanner
         id: auth

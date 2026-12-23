@@ -103,12 +103,19 @@ def test_lighthouse_and_gcloud_pins_stay_synchronized() -> None:
     assert len(set(gcloud_versions)) == 1
 
     min_mise = _load_toml(repository / "mise.toml")["min_version"]
+    mise_shas: set[str] = set()
     for workflow in workflows:
         text = workflow.read_text(encoding="utf-8")
-        mise_steps = re.findall(r"uses: fmind/\.github/actions/setup-mise@", text)
+        mise_steps = re.findall(r"uses: jdx/mise-action@([0-9a-f]{40})\b", text)
         assert mise_steps or workflow.name not in {"deploy.yml", "quality.yml", "security.yml"}, workflow.name
+        mise_shas.update(mise_steps)
         assert not re.search(
-            r"uses: fmind/\.github/actions/setup-mise@[^\n]+\n\s+with:\n\s+version:",
+            r"uses: jdx/mise-action@[^\n]+\n\s+with:\n(?:\s+\w+:[^\n]*\n)*\s+version:",
             text,
         ), workflow.name
-    assert min_mise
+        min_versions = re.findall(
+            r"uses: jdx/mise-action@[^\n]+\n\s+with:\n\s+min_version:\s*\"([^\"]+)\"",
+            text,
+        )
+        assert min_versions == [min_mise] * len(mise_steps), workflow.name
+    assert len(mise_shas) == 1, mise_shas
