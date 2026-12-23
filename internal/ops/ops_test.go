@@ -2,13 +2,12 @@ package ops
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -176,7 +175,7 @@ func TestProbeAndSmokeContracts(t *testing.T) {
 			var req struct {
 				ID int `json:"id"`
 			}
-			_ = json.NewDecoder(r.Body).Decode(&req)
+			_ = json.UnmarshalRead(r.Body, &req)
 			w.Header().Set("Content-Type", "application/json")
 			if req.ID == 1 {
 				_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"serverInfo":{"name":"www"}}}`))
@@ -300,14 +299,18 @@ func TestLighthouseAnalyticsDiffAuditAndImages(t *testing.T) {
 		t.Fatalf("unexpected audit plan size: %d", len(plan))
 	}
 
-	// Verify LighthouseVersion matches mise.toml pin.
+	// PinnedLighthouseVersion reads npm:lighthouse directly from mise.toml.
 	root, _ := filepath.Abs(filepath.Join("..", ".."))
-	miseRaw, err := os.ReadFile(filepath.Join(root, "mise.toml"))
-	if err != nil {
-		t.Fatalf("read mise.toml: %v", err)
+	lhVersion, err := PinnedLighthouseVersion(filepath.Join(root, DefaultMiseConfigPath))
+	if err != nil || lhVersion == "" {
+		t.Fatalf("PinnedLighthouseVersion(mise.toml) = %q, err=%v", lhVersion, err)
 	}
-	if m := regexp.MustCompile(`"npm:lighthouse"\s*=\s*"([^"]+)"`).FindSubmatch(miseRaw); len(m) != 2 || string(m[1]) != LighthouseVersion {
-		t.Fatalf("LighthouseVersion %s does not match mise.toml", LighthouseVersion)
+	badMise := filepath.Join(t.TempDir(), "mise.toml")
+	if err := os.WriteFile(badMise, []byte("[tools]\ngo = \"1.27.5\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PinnedLighthouseVersion(badMise); err == nil {
+		t.Fatal("expected error when npm:lighthouse is missing from mise.toml")
 	}
 
 	// InspectReport passes when all categories are 1.0 and fails on < 1.0.
@@ -316,16 +319,16 @@ func TestLighthouseAnalyticsDiffAuditAndImages(t *testing.T) {
 		cats[c] = map[string]any{"score": 1.0}
 	}
 	report := map[string]any{
-		"lighthouseVersion": LighthouseVersion,
+		"lighthouseVersion": lhVersion,
 		"requestedUrl":      plan[0].URL,
 		"finalDisplayedUrl": plan[0].URL,
 		"categories":        cats,
 	}
-	if errs, _ := InspectReport(report, plan[0], origin); len(errs) != 0 {
+	if errs, _ := InspectReport(report, plan[0], origin, lhVersion); len(errs) != 0 {
 		t.Fatalf("InspectReport valid failed: %v", errs)
 	}
 	cats["performance"] = map[string]any{"score": 0.99}
-	if errs, _ := InspectReport(report, plan[0], origin); len(errs) == 0 {
+	if errs, _ := InspectReport(report, plan[0], origin, lhVersion); len(errs) == 0 {
 		t.Fatal("expected InspectReport failure for performance < 1.0")
 	}
 
@@ -353,5 +356,50 @@ func TestLighthouseAnalyticsDiffAuditAndImages(t *testing.T) {
 
 	if err := CheckImageDerivatives(filepath.Join(root, ArticleImageRoot), filepath.Join(root, DerivativeLockPath)); err != nil {
 		t.Fatalf("CheckImageDerivatives failed on live repo: %v", err)
+	}
+	if err := CheckTempl(t.Context(), root, DefaultTemplatesDir); err != nil {
+		t.Fatalf("CheckTempl failed on live repo: %v", err)
+	}
+
+	// CheckTempl rejects drifted, missing, and orphan *_templ.go files without mutating them.
+	fakeRoot := t.TempDir()
+	fakeTplDir := filepath.Join(fakeRoot, DefaultTemplatesDir)
+	if err := os.MkdirAll(fakeTplDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	sampleSrc, err := os.ReadFile(filepath.Join(root, DefaultTemplatesDir, "common.templ"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sampleGen, err := os.ReadFile(filepath.Join(root, DefaultTemplatesDir, "common_templ.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fakeTplDir, "common.templ"), sampleSrc, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckTempl(t.Context(), fakeRoot, DefaultTemplatesDir); err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("CheckTempl missing generated file = %v, want missing error", err)
+	}
+	if err := os.WriteFile(filepath.Join(fakeTplDir, "common_templ.go"), append(slices.Clone(sampleGen), []byte("\n// drift\n")...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckTempl(t.Context(), fakeRoot, DefaultTemplatesDir); err == nil || !strings.Contains(err.Error(), "out of date") {
+		t.Fatalf("CheckTempl drifted generated file = %v, want out-of-date error", err)
+	}
+	if err := os.WriteFile(filepath.Join(fakeTplDir, "common_templ.go"), sampleGen, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fakeTplDir, "orphan_templ.go"), []byte("package templates\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckTempl(t.Context(), fakeRoot, DefaultTemplatesDir); err == nil || !strings.Contains(err.Error(), "orphan") {
+		t.Fatalf("CheckTempl orphan generated file = %v, want orphan error", err)
+	}
+	if err := os.Remove(filepath.Join(fakeTplDir, "orphan_templ.go")); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckTempl(t.Context(), fakeRoot, DefaultTemplatesDir); err != nil {
+		t.Fatalf("CheckTempl synced directory failed: %v", err)
 	}
 }

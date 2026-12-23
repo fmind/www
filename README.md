@@ -13,7 +13,7 @@ Server-rendered decision tools (GET forms + MCP):
 
 ## Development
 
-Requires [mise](https://mise.jdx.dev/) for local development, plus Docker Engine with Buildx for OCI image tasks (`mise run all`, `check:image`, `test:image`). No cloud credentials are required (`mise.toml`, `mise.lock`, and `.mise/locks/` pin the toolchain and transitive npm packages).
+Requires [mise](https://mise.jdx.dev/) for local development, plus Docker Engine with Buildx for OCI image tasks (`mise run qualify`, `check:image`, `test:image`). No cloud credentials are required (`mise.toml`, `mise.lock`, and `.mise/locks/` pin the toolchain and transitive npm packages).
 
 ```bash
 mise install && mise run install && mise run watch
@@ -27,8 +27,9 @@ Open `http://localhost:8080` (`PORT=8081` overrides the port; `HOST=0.0.0.0` opt
 
 | Command                                        | Purpose                                                                                             |
 | ---------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `mise run all`                                 | Offline checks, network scans, CSS build, Go tests, OCI build/scan/smoke, and Chromium journeys     |
-| `mise run check`                               | Offline static checks (`check:local`: format, lint, leaks, images, links, tasks, typos, actions)    |
+| `mise run all`                                 | Offline checks, CSS build, Go tests, and local binary build                                         |
+| `mise run qualify`                             | Full pre-deploy gate: offline checks, network scans, CSS, tests, OCI image scan/smoke, and Chromium |
+| `mise run check`                               | Offline static checks (format, lint, leaks, images, links, tasks, typos, actions)                   |
 | `mise run vuln`                                | Online Go (`govulncheck`) and `.mise/locks/` (`trivy fs`) vulnerability scans                       |
 | `mise run upgrade`                             | Upgrade Go dependencies within compatible majors and tidy `go.mod`                                  |
 | `mise run test`                                | Offline Go tests via `gotestsum` (`-race -count=1 -shuffle=on`)                                     |
@@ -49,7 +50,7 @@ Targeting production:
 
 Cloud Run serves [www.fmind.dev](https://www.fmind.dev/) in `www-fmind-dev` (`europe-west1`) with scale-to-zero (`min_instance_count = 0` on service and revision, max `5`, request-based CPU, `1` CPU, `256 MiB`, concurrency `64`, `30s` timeout). [`infra/`](infra/) and [www-infra](.agents/skills/www-infra/SKILL.md) manage Cloud Run, Artifact Registry, keyless Workload Identity Federation, alerts, and remote state (`gs://www-fmind-dev-tfstate/infra/state`); OpenTofu ignores the image and CI-managed traffic.
 
-Pushing to `main` runs `mise run all`, verifies `main` HEAD before build and rollout, and pushes a non-root image with SBOM and provenance. It then runs `mise run deploy <digest-ref> <commit-sha>`, which gates Trivy, image smoke tests, no-traffic candidate health/digest/commit checks, 100% traffic cutover, tag cleanup, and `test:deployed`:
+Pushing to `main` runs `mise run qualify`, verifies `main` HEAD before build and rollout, and pushes a non-root image with SBOM and provenance. It then runs `mise run deploy <digest-ref> <commit-sha>`, which gates Trivy, image smoke tests, no-traffic candidate health/digest/commit checks, 100% traffic cutover, tag cleanup, and `test:deployed`:
 
 ```bash
 mise run deploy europe-west1-docker.pkg.dev/www-fmind-dev/app/www-fmind-dev@sha256:<64-lowercase-hex> <40-lowercase-hex-commit>

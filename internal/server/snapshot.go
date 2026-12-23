@@ -266,8 +266,15 @@ func serveSnapshot(w http.ResponseWriter, r *http.Request, snap Snapshot, conten
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
+	if !precompressed {
+		if cors {
+			h.Set("Access-Control-Allow-Origin", "*")
+		}
+		writeCompressed(w, r, snap.Body, contentType, cacheControl, http.StatusOK)
+		return
+	}
 	body := snap.Body
-	if precompressed && (len(snap.Brotli) > 0 || len(snap.Gzip) > 0) {
+	if len(snap.Brotli) > 0 || len(snap.Gzip) > 0 {
 		switch PreferredEncoding(r.Header.Get("Accept-Encoding")) {
 		case "br":
 			if len(snap.Brotli) > 0 {

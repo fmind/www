@@ -3,7 +3,8 @@ package server
 import (
 	"bytes"
 	"compress/gzip"
-	"encoding/json"
+	"encoding/json/v2"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -66,7 +67,7 @@ func getTestApp(t *testing.T, env site.Environment) (*App, *lockedBuffer) {
 		}
 		cfg := site.Config{Environment: site.EnvProduction, Host: "127.0.0.1", Port: 8080, GoogleCloudProject: "www-fmind-dev"}
 		app, err := New(cfg, Options{
-			Version:    "2.13.0",
+			Version:    "3.0.0",
 			StaticDir:  filepath.Join(root, "static"),
 			ContentDir: filepath.Join(root, "content/articles"),
 			NewsDir:    filepath.Join(root, "content/news"),
@@ -341,13 +342,29 @@ func TestContentRoutesDiscoveryAndDevMode(t *testing.T) {
 		t.Errorf("GET /static = %d, want 404", rec.Code)
 	}
 
-	// Panic recovery returns 500 without leaking panic value.
+	// Panic recovery returns 500 without leaking panic value, while http.ErrAbortHandler re-panics silently.
 	panicHandler := app.middleware(func(_ http.ResponseWriter, _ *http.Request, _ requestMeta) {
 		panic("boom")
 	})
 	rec = doReq(t, panicHandler, http.MethodGet, "/panic-test", "www.fmind.dev", nil)
 	if rec.Code != 500 || strings.Contains(rec.Body.String(), "boom") {
 		t.Errorf("panic recovery got %d body=%q", rec.Code, rec.Body.String())
+	}
+
+	abortApp, abortLog := getTestApp(t, site.EnvProduction)
+	abortHandler := abortApp.middleware(func(_ http.ResponseWriter, _ *http.Request, _ requestMeta) {
+		panic(http.ErrAbortHandler)
+	})
+	var abortRecovered any
+	func() {
+		defer func() { abortRecovered = recover() }()
+		_ = doReq(t, abortHandler, http.MethodGet, "/abort-test", "www.fmind.dev", nil)
+	}()
+	if err, ok := abortRecovered.(error); !ok || !errors.Is(err, http.ErrAbortHandler) {
+		t.Errorf("expected http.ErrAbortHandler to re-panic, got %v", abortRecovered)
+	}
+	if strings.Contains(abortLog.String(), "unhandled request failure") {
+		t.Errorf("http.ErrAbortHandler must not log unhandled request failure: %s", abortLog.String())
 	}
 
 	// Development environment omits HSTS and accepts IPv6 Host.
@@ -510,8 +527,56 @@ func TestNewsArticlesSitesStaticAndMiddlewareEdgeCases(t *testing.T) {
 		t.Fatal("expected at least one news edition")
 	}
 	rec := doReq(t, h, http.MethodGet, "/news/"+edSlug+"/", "www.fmind.dev", map[string]string{"Accept-Encoding": "br, gzip"})
-	if rec.Code != 200 || rec.Header().Get("Content-Encoding") != "gzip" || !strings.Contains(rec.Body.String(), "") {
+	if rec.Code != 200 || rec.Header().Get("Content-Encoding") != "gzip" {
 		t.Fatalf("news edition HTML got %d enc=%q", rec.Code, rec.Header().Get("Content-Encoding"))
+	}
+	gz, err := gzip.NewReader(bytes.NewReader(rec.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("news edition HTML gzip reader: %v", err)
+	}
+	htmlBody, err := io.ReadAll(gz)
+	_ = gz.Close()
+	if err != nil || !bytes.Contains(htmlBody, []byte("<html")) || !bytes.Contains(htmlBody, []byte(edSlug)) {
+		t.Fatalf("news edition HTML body mismatch: err=%v len=%d", err, len(htmlBody))
+	}
+
+	// Markdown snapshots compress when Accept-Encoding allows br/gzip.
+	art := app.pageArticles[0]
+	for _, tc := range []struct {
+		path   string
+		accept string
+		needle string
+	}{
+		{"/", "text/markdown", "Fmind"},
+		{art.MarkdownPath(), "", art.Title},
+		{"/news/", "text/markdown", "# News"},
+		{"/news/" + edSlug + ".md", "", "# News:"},
+	} {
+		hdrs := map[string]string{"Accept-Encoding": "br, gzip"}
+		if tc.accept != "" {
+			hdrs["Accept"] = tc.accept
+		}
+		mrec := doReq(t, h, http.MethodGet, tc.path, "www.fmind.dev", hdrs)
+		enc := mrec.Header().Get("Content-Encoding")
+		if mrec.Code != 200 || (enc != "gzip" && enc != "br") {
+			t.Errorf("GET %s (markdown compressed) got %d enc=%q, want gzip or br", tc.path, mrec.Code, enc)
+			continue
+		}
+		var raw []byte
+		if enc == "br" {
+			raw, err = io.ReadAll(brotli.NewReader(bytes.NewReader(mrec.Body.Bytes())))
+		} else {
+			r, rerr := gzip.NewReader(bytes.NewReader(mrec.Body.Bytes()))
+			if rerr != nil {
+				t.Errorf("GET %s gzip reader: %v", tc.path, rerr)
+				continue
+			}
+			raw, err = io.ReadAll(r)
+			_ = r.Close()
+		}
+		if err != nil || !bytes.Contains(raw, []byte(tc.needle)) {
+			t.Errorf("GET %s decoded markdown missing %q: err=%v", tc.path, tc.needle, err)
+		}
 	}
 	rec = doReq(t, h, http.MethodGet, "/news/"+edSlug, "www.fmind.dev", nil)
 	if rec.Code != 301 || rec.Header().Get("Location") != "/news/"+edSlug+"/" {
@@ -535,8 +600,7 @@ func TestNewsArticlesSitesStaticAndMiddlewareEdgeCases(t *testing.T) {
 		}
 	}
 
-	// Articles & Sites redirects keeping query strings + missing slugs.
-	art := app.pageArticles[0]
+	// Articles & Sites redirects keeping query strings + missing slugs (must return direct 404 without 301 hop).
 	rec = doReq(t, h, http.MethodGet, "/articles/"+art.Slug+"?ref=test", "www.fmind.dev", nil)
 	if rec.Code != 301 || rec.Header().Get("Location") != "/articles/"+art.Slug+"/?ref=test" {
 		t.Fatalf("article redirect got %d Location=%q", rec.Code, rec.Header().Get("Location"))
@@ -549,7 +613,11 @@ func TestNewsArticlesSitesStaticAndMiddlewareEdgeCases(t *testing.T) {
 	if rec.Code != 301 || rec.Header().Get("Location") != "/sites/llm-self-hosting/?mode=simple" {
 		t.Fatalf("site redirect got %d Location=%q", rec.Code, rec.Header().Get("Location"))
 	}
-	for _, missing := range []string{"/articles/missing/", "/articles/missing.md", "/articles/a/b", "/sites/missing/", "/sites/a/b"} {
+	for _, missing := range []string{
+		"/articles/missing", "/articles/missing/", "/articles/missing.md", "/articles/a/b",
+		"/news/missing", "/news/missing/", "/news/missing.md",
+		"/sites/missing", "/sites/missing/", "/sites/a/b",
+	} {
 		if r := doReq(t, h, http.MethodGet, missing, "www.fmind.dev", nil); r.Code != 404 {
 			t.Errorf("GET %s = %d, want 404", missing, r.Code)
 		}
@@ -566,11 +634,11 @@ func TestNewsArticlesSitesStaticAndMiddlewareEdgeCases(t *testing.T) {
 		t.Fatalf("bad stylesheet ?v= got %d cc=%q", rec.Code, rec.Header().Get("Cache-Control"))
 	}
 
-	// Static path traversal and directory handling return 404.
+	// Static path traversal and directory handling return strict 404.
 	for _, p := range []string{"/static/img/", "/static/does-not-exist.png", "/static/..%2Fgo.mod"} {
 		r := doReq(t, h, http.MethodGet, p, "www.fmind.dev", nil)
-		if r.Code != 404 && r.Code != 301 {
-			t.Errorf("GET %s = %d, want 404 or 301", p, r.Code)
+		if r.Code != 404 {
+			t.Errorf("GET %s = %d, want 404", p, r.Code)
 		}
 	}
 

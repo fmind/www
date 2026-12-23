@@ -1,15 +1,19 @@
 package ops
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -20,8 +24,11 @@ import (
 )
 
 const (
-	newsDraftsDir   = "tmp/news-drafts"
-	newsDraftMaxAge = 7 * 24 * time.Hour
+	newsDraftsDir    = "tmp/news-drafts"
+	newsDraftMaxAge  = 7 * 24 * time.Hour
+	maxTarEntries    = 4096
+	maxTarFileBytes  = 10 << 20
+	maxTarTotalBytes = 64 << 20
 )
 
 var (
@@ -104,14 +111,103 @@ func resolveDraftSlug(dayStr string) (string, error) {
 	return dayStr, nil
 }
 
+func cleanTarPath(raw string) (string, error) {
+	if raw == "" || strings.HasPrefix(raw, "/") || strings.Contains(raw, "\\") {
+		return "", fmt.Errorf("unsafe tar entry path %q", raw)
+	}
+	clean := path.Clean(raw)
+	if clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") {
+		return "", fmt.Errorf("unsafe tar entry path %q", raw)
+	}
+	return clean, nil
+}
+
+func extractTarFile(root *os.Root, tr *tar.Reader, clean string, size int64, total *int64) error {
+	if size < 0 || size > maxTarFileBytes {
+		return fmt.Errorf("tar entry %q exceeds size limit", clean)
+	}
+	if dir := path.Dir(clean); dir != "." {
+		if err := root.MkdirAll(filepath.FromSlash(dir), 0o750); err != nil {
+			return err
+		}
+	}
+	f, err := root.OpenFile(filepath.FromSlash(clean), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	n, copyErr := io.Copy(f, io.LimitReader(tr, maxTarFileBytes+1))
+	closeErr := f.Close()
+	if copyErr != nil {
+		return copyErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if n > maxTarFileBytes {
+		return fmt.Errorf("tar entry %q exceeds size limit", clean)
+	}
+	*total += n
+	if *total > maxTarTotalBytes {
+		return errors.New("tar archive exceeds total extraction limit")
+	}
+	return nil
+}
+
+func extractTarEntry(root *os.Root, tr *tar.Reader, hdr *tar.Header, total *int64) error {
+	if hdr.Typeflag == tar.TypeXGlobalHeader || hdr.Typeflag == tar.TypeXHeader {
+		return nil
+	}
+	clean, err := cleanTarPath(hdr.Name)
+	if err != nil {
+		return err
+	}
+	switch hdr.Typeflag {
+	case tar.TypeDir:
+		if clean == "." {
+			return nil
+		}
+		return root.MkdirAll(filepath.FromSlash(clean), 0o750)
+	case tar.TypeReg:
+		if clean == "." {
+			return fmt.Errorf("unsafe tar entry path %q", hdr.Name)
+		}
+		return extractTarFile(root, tr, clean, hdr.Size, total)
+	default:
+		return fmt.Errorf("unsupported tar entry %q (type %q)", hdr.Name, hdr.Typeflag)
+	}
+}
+
+func extractTarToDir(tarBytes []byte, dest string) error {
+	root, err := os.OpenRoot(dest)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	tr := tar.NewReader(bytes.NewReader(tarBytes))
+	var total int64
+	for entries := 0; ; entries++ {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("read tar archive: %w", err)
+		}
+		if entries >= maxTarEntries {
+			return errors.New("tar archive exceeds entry limit")
+		}
+		if err := extractTarEntry(root, tr, hdr, &total); err != nil {
+			return err
+		}
+	}
+}
+
 func extractOriginNewsSnapshot(ctx context.Context, commit, scratch string) (string, error) {
 	tarBytes, err := gitBytes(ctx, nil, nil, "archive", "--format=tar", commit, "content/news")
 	if err != nil {
 		return "", err
 	}
-	extractCmd := exec.CommandContext(ctx, "tar", "-xf", "-", "-C", scratch) //nolint:gosec // G204: extracting git archive into fresh tempdir
-	extractCmd.Stdin = bytes.NewReader(tarBytes)
-	if err := extractCmd.Run(); err != nil {
+	if err := extractTarToDir(tarBytes, scratch); err != nil {
 		return "", err
 	}
 	return filepath.Join(scratch, "content", "news"), nil
@@ -294,7 +390,7 @@ func draftNewsWithDeps(ctx context.Context, urls []string, feedback, dayStr stri
 		baseDigest = sha256Hex(base)
 	}
 	rec := map[string]string{"id": id, "slug": slug, "base": baseDigest, "markdown": markdown}
-	rawRec, err := json.MarshalIndent(rec, "", "  ")
+	rawRec, err := json.Marshal(rec, json.Deterministic(true), jsontext.WithIndent("  "))
 	if err != nil {
 		return "", err
 	}
@@ -473,7 +569,7 @@ func publishNewsWithDeps(ctx context.Context, draftID string, deps newsPublishDe
 }
 
 func mustJSON(v any) string {
-	b, err := json.MarshalIndent(v, "", " ")
+	b, err := json.Marshal(v, json.Deterministic(true), jsontext.WithIndent(" "))
 	if err != nil {
 		return "[]"
 	}

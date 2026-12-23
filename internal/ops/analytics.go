@@ -3,7 +3,8 @@ package ops
 import (
 	"cmp"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -624,9 +625,12 @@ func runAnalyticsWithDeps(ctx context.Context, reader *bqReader, days int, endDa
 		duplicates += dups
 	}
 	report := SummarizeAnalytics(events, end, days, loc, duplicates)
-	enc := json.NewEncoder(out)
-	enc.SetIndent("", "  ")
-	return enc.Encode(report)
+	raw, err := json.Marshal(report, json.Deterministic(true), jsontext.WithIndent("  "))
+	if err != nil {
+		return err
+	}
+	_, err = out.Write(append(raw, '\n'))
+	return err
 }
 
 func decodeAnalyticsRow(cells []bqCellDoc, fields, payloadFields []bqSchemaField) (AnalyticsEvent, string, error) {

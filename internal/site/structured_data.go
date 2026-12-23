@@ -1,8 +1,7 @@
 package site
 
 import (
-	"bytes"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"strings"
 )
@@ -104,16 +103,14 @@ func BuildIdentityGraph(
 
 // JSONLD serializes a Schema.org graph as compact JSON without HTML-escaping &, <, or >.
 func JSONLD(graph []map[string]any) string {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(map[string]any{
+	raw, err := json.Marshal(map[string]any{
 		"@context": "https://schema.org",
 		"@graph":   graph,
-	}); err != nil {
+	}, json.Deterministic(true))
+	if err != nil {
 		panic(fmt.Sprintf("marshal json-ld: %v", err))
 	}
-	return strings.TrimSuffix(buf.String(), "\n")
+	return string(raw)
 }
 
 // BuildHomeStructuredData returns the homepage Person/WebSite/ProfilePage JSON-LD graph.

@@ -1,8 +1,10 @@
 package ops
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -126,5 +128,72 @@ func TestRunNewsWriterWithFakeAgy(t *testing.T) {
 	writeFake(`exit 1`)
 	if _, err := runNewsWriter(t.Context(), "prompt"); err == nil {
 		t.Error("expected non-zero exit rejection")
+	}
+}
+
+func buildTestTar(t *testing.T, entries []struct {
+	hdr  tar.Header
+	body string
+},
+) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	for _, e := range entries {
+		hdr := e.hdr
+		if hdr.Typeflag == tar.TypeReg {
+			hdr.Size = int64(len(e.body))
+		}
+		if err := tw.WriteHeader(&hdr); err != nil {
+			t.Fatalf("write tar header %q: %v", hdr.Name, err)
+		}
+		if hdr.Typeflag == tar.TypeReg {
+			if _, err := tw.Write([]byte(e.body)); err != nil {
+				t.Fatalf("write tar body %q: %v", hdr.Name, err)
+			}
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatalf("close tar writer: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func TestExtractTarToDirSafetyAndHappyPath(t *testing.T) {
+	t.Parallel()
+	goodTar := buildTestTar(t, []struct {
+		hdr  tar.Header
+		body string
+	}{
+		{hdr: tar.Header{Name: "pax_global_header", Typeflag: tar.TypeXGlobalHeader, PAXRecords: map[string]string{"comment": "abc"}}},
+		{hdr: tar.Header{Name: "content/news/", Typeflag: tar.TypeDir, Mode: 0o755}},
+		{hdr: tar.Header{Name: "content/news/2026-12-23.md", Typeflag: tar.TypeReg, Mode: 0o644}, body: "- [Go](https://go.dev): Ships update.\n"},
+	})
+	dest := t.TempDir()
+	if err := extractTarToDir(goodTar, dest); err != nil {
+		t.Fatalf("extractTarToDir happy path failed: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(dest, "content", "news", "2026-12-23.md"))
+	if err != nil || !strings.Contains(string(got), "Ships update.") {
+		t.Fatalf("extracted file mismatch: %q err=%v", string(got), err)
+	}
+
+	unsafeCases := []struct {
+		name string
+		hdr  tar.Header
+	}{
+		{"traversal", tar.Header{Name: "../escape.md", Typeflag: tar.TypeReg, Mode: 0o644}},
+		{"absolute", tar.Header{Name: "/etc/passwd", Typeflag: tar.TypeReg, Mode: 0o644}},
+		{"symlink", tar.Header{Name: "content/news/link", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"}},
+		{"hardlink", tar.Header{Name: "content/news/hard", Typeflag: tar.TypeLink, Linkname: "content/news/2026-12-23.md"}},
+	}
+	for _, tc := range unsafeCases {
+		badTar := buildTestTar(t, []struct {
+			hdr  tar.Header
+			body string
+		}{{hdr: tc.hdr, body: "x"}})
+		if err := extractTarToDir(badTar, t.TempDir()); err == nil {
+			t.Errorf("extractTarToDir(%s) must reject unsafe archive", tc.name)
+		}
 	}
 }

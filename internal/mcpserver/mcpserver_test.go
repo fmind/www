@@ -2,7 +2,8 @@ package mcpserver
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,14 +19,13 @@ import (
 var (
 	mcpOnce       sync.Once
 	mcpSrv        *PortfolioServer
-	mcpProdH      http.Handler
-	mcpDevH       http.Handler
+	mcpH          http.Handler
 	mcpArtSlug    string
 	mcpNewsSl     string
 	errMCPFixture error
 )
 
-func getTestServer(t *testing.T, env site.Environment) (*PortfolioServer, http.Handler) {
+func getTestServer(t *testing.T) (*PortfolioServer, http.Handler) {
 	t.Helper()
 	mcpOnce.Do(func() {
 		root, err := filepath.Abs(filepath.Join("..", ".."))
@@ -58,9 +58,8 @@ func getTestServer(t *testing.T, env site.Environment) (*PortfolioServer, http.H
 		}
 		mdBySlug := site.ArticleMarkdownIndex(col.All)
 		idx := site.NewSearchIndex(publicArticles)
-		mcpSrv = NewPortfolioServer("2.13.0", summaries, idx, publicArticles, mdBySlug, editions, nil, profileJSON)
-		mcpProdH = mcpSrv.NewHTTPHandler(site.EnvProduction, nil)
-		mcpDevH = mcpSrv.NewHTTPHandler(site.EnvDevelopment, nil)
+		mcpSrv = NewPortfolioServer("3.0.0", summaries, idx, publicArticles, mdBySlug, editions, nil, profileJSON)
+		mcpH = mcpSrv.NewHTTPHandler(nil)
 		if len(publicArticles) > 0 {
 			mcpArtSlug = publicArticles[0].Slug
 		}
@@ -71,10 +70,7 @@ func getTestServer(t *testing.T, env site.Environment) (*PortfolioServer, http.H
 	if errMCPFixture != nil {
 		t.Fatalf("buildTestServer: %v", errMCPFixture)
 	}
-	if env == site.EnvProduction {
-		return mcpSrv, mcpProdH
-	}
-	return mcpSrv, mcpDevH
+	return mcpSrv, mcpH
 }
 
 func postMCP(t *testing.T, h http.Handler, host, origin string, headers map[string]string, payload map[string]any) (int, map[string]any) {
@@ -106,7 +102,7 @@ func postMCP(t *testing.T, h http.Handler, host, origin string, headers map[stri
 
 func TestMCPContractAndStrictValidation(t *testing.T) {
 	t.Parallel()
-	srv, handler := getTestServer(t, site.EnvProduction)
+	srv, handler := getTestServer(t)
 
 	cardBytes, err := srv.RenderServerCard()
 	if err != nil {
@@ -153,10 +149,9 @@ func TestMCPContractAndStrictValidation(t *testing.T) {
 		t.Fatalf("cross-site Sec-Fetch-Site got %d, want 403", code)
 	}
 
-	// Dev IPv6 loopback same-origin passes CrossOriginProtection.
-	_, devHandler := getTestServer(t, site.EnvDevelopment)
-	if code, _ := postMCP(t, devHandler, "[::1]:8080", "http://[::1]:8080", nil, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}); code != http.StatusOK {
-		t.Fatalf("dev IPv6 loopback Origin got %d, want 200", code)
+	// IPv6 loopback same-origin passes CrossOriginProtection.
+	if code, _ := postMCP(t, handler, "[::1]:8080", "http://[::1]:8080", nil, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}); code != http.StatusOK {
+		t.Fatalf("IPv6 loopback Origin got %d, want 200", code)
 	}
 
 	// tools/list carries additionalProperties: false and cache hints.
@@ -211,7 +206,7 @@ func TestMCPContractAndStrictValidation(t *testing.T) {
 	}
 
 	// Strict json/v2 type enforcement ("3", true, 2.0, null rejected).
-	for _, bad := range []any{"3", true, json.RawMessage("2.0"), nil} {
+	for _, bad := range []any{"3", true, jsontext.Value("2.0"), nil} {
 		_, resp := postMCP(t, handler, "www.fmind.dev", "", nil, map[string]any{
 			"jsonrpc": "2.0", "id": 4, "method": "tools/call",
 			"params": map[string]any{"name": "search_articles", "arguments": map[string]any{"query": "agents", "limit": bad}},
@@ -286,7 +281,7 @@ func TestMCPContractAndStrictValidation(t *testing.T) {
 
 func TestAllToolsAndPromptsHappyPath(t *testing.T) {
 	t.Parallel()
-	_, handler := getTestServer(t, site.EnvProduction)
+	_, handler := getTestServer(t)
 
 	cases := []struct {
 		name string
@@ -350,7 +345,7 @@ func TestAllToolsAndPromptsHappyPath(t *testing.T) {
 
 func TestMCPToolFiltersErrorsAndHostHelpers(t *testing.T) {
 	t.Parallel()
-	_, handler := getTestServer(t, site.EnvProduction)
+	_, handler := getTestServer(t)
 
 	// Filtering & pagination happy paths.
 	okCases := []struct {

@@ -5,7 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +15,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/fmind/www/internal/site"
 )
@@ -546,12 +548,17 @@ func Probe(ctx context.Context, origin string, timeout time.Duration) error {
 
 // ProbeMCP sends one finite MCP initialize request to origin/mcp.
 func ProbeMCP(ctx context.Context, origin string, timeout time.Duration) error {
+	versions := mcp.SupportedProtocolVersions()
+	protocolVersion := "2025-11-25"
+	if len(versions) > 0 {
+		protocolVersion = versions[0]
+	}
 	payload, err := json.Marshal(map[string]any{
 		"jsonrpc": "2.0",
 		"id":      1,
 		"method":  "initialize",
 		"params": map[string]any{
-			"protocolVersion": "2025-11-25",
+			"protocolVersion": protocolVersion,
 			"capabilities":    map[string]any{},
 			"clientInfo":      map[string]any{"name": "verify-deployment", "version": "1.0"},
 		},

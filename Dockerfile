@@ -23,17 +23,15 @@ COPY --from=tailwind /tailwindcss-extra /usr/local/bin/tailwindcss-extra
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod \
   go mod download
-RUN --mount=type=cache,target=/go/pkg/mod \
-  --mount=type=cache,target=/root/.cache/go-build \
-  GOBIN=/usr/local/bin go install github.com/a-h/templ/cmd/templ@v0.3.1118
 COPY . /src
 RUN --mount=type=cache,target=/go/pkg/mod \
   --mount=type=cache,target=/root/.cache/go-build \
-  templ generate \
-  && tailwindcss-extra -i assets/css/input.css -o static/dist/styles.css --minify \
-  && ver="$(go run ./cmd/www-ops version)" \
+  tailwindcss-extra -i assets/css/input.css -o static/dist/styles.css --minify \
+  && go build -o /tmp/www-ops ./cmd/www-ops \
+  && ver="$(/tmp/www-ops version)" \
   && CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" go build -trimpath -ldflags="-s -w -X main.version=${ver}" -o /out/www ./cmd/www \
-  && go run ./cmd/www-ops assets-manifest static /out/static-hashes.json \
+  && /tmp/www-ops assets-manifest static /out/static-hashes.json \
+  && rm -f /tmp/www-ops \
   && find /src/content /src/static /out/static-hashes.json \
     ! -type l \( ! -perm -0444 -o -perm /0022 -o \( -type d ! -perm -0111 \) \) \
     -exec chmod u=rwX,go=rX {} +

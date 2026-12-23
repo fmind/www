@@ -4,7 +4,8 @@ import (
 	"cmp"
 	"context"
 	_ "embed"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -271,7 +272,7 @@ func ValidateJSONLD(value string) (string, error) {
 	if value == "" {
 		return "", nil
 	}
-	if !json.Valid([]byte(value)) {
+	if !jsontext.Value(value).IsValid() {
 		return "", errors.New("structured_data must be valid JSON")
 	}
 	return strings.ReplaceAll(value, "<", `\u003c`), nil
@@ -316,7 +317,7 @@ func RenderComponent(ctx context.Context, w io.Writer, c templ.Component) error 
 }
 
 func consentScript(gaID string) string {
-	encoded, err := json.Marshal(gaID)
+	encoded, err := json.Marshal(gaID, jsontext.EscapeForHTML(true))
 	if err != nil {
 		panic(fmt.Errorf("marshal GA ID: %w", err))
 	}

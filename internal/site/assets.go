@@ -4,7 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"image"
@@ -342,7 +342,7 @@ func WriteStaticManifest(staticDir, targetPath string) error {
 	if err != nil {
 		return err
 	}
-	data, err := json.Marshal(entries)
+	data, err := json.Marshal(entries, json.Deterministic(true))
 	if err != nil {
 		return fmt.Errorf("marshal static manifest: %w", err)
 	}

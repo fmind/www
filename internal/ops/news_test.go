@@ -2,7 +2,6 @@ package ops
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -393,6 +392,4 @@ func TestNewsDraftAndPublishFlows(t *testing.T) {
 	}); err == nil || !strings.Contains(err.Error(), "validation") {
 		t.Errorf("expected invalid markdown rejection, got %v", err)
 	}
-
-	_ = json.Valid([]byte("{}"))
 }

@@ -2,7 +2,7 @@ package ops
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -285,7 +285,7 @@ func TestOpsEdgeCasesForCriticalContracts(t *testing.T) {
 				return
 			}
 			var reqDoc map[string]any
-			_ = json.NewDecoder(r.Body).Decode(&reqDoc)
+			_ = json.UnmarshalRead(r.Body, &reqDoc)
 			if reqDoc["method"] == "tools/call" {
 				if smokeMode == "bad-search" {
 					w.Header().Set("Content-Type", "application/json")

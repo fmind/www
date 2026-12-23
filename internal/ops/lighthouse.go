@@ -3,7 +3,8 @@ package ops
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -18,11 +19,13 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	toml "github.com/pelletier/go-toml/v2"
 )
 
 const (
-	// LighthouseVersion pins the required Lighthouse CLI version.
-	LighthouseVersion = "13.5.0"
+	// DefaultMiseConfigPath is the canonical mise config pinning npm:lighthouse.
+	DefaultMiseConfigPath = "mise.toml"
 	// LighthouseLocalPort is the loopback port used by --local.
 	LighthouseLocalPort = 8098
 	// LighthouseAuditTimeout caps each Lighthouse invocation.
@@ -43,9 +46,50 @@ var (
 		"/", "/connect", "/privacy", "/agents", "/articles/", "/news/", "/sites/",
 		"/sites/llm-self-hosting/", "/sites/mcp-context-cost/",
 	}
-	locTagPat  = regexp.MustCompile(`<loc>\s*([^<\s]+)\s*</loc>`)
-	pathKeyPat = regexp.MustCompile(`[^a-zA-Z0-9]+`)
+	locTagPat           = regexp.MustCompile(`<loc>\s*([^<\s]+)\s*</loc>`)
+	pathKeyPat          = regexp.MustCompile(`[^a-zA-Z0-9]+`)
+	lighthouseSemverPat = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 )
+
+func extractToolVersion(raw any) string {
+	switch v := raw.(type) {
+	case string:
+		return strings.TrimSpace(v)
+	case map[string]any:
+		s, _ := v["version"].(string)
+		return strings.TrimSpace(s)
+	default:
+		return ""
+	}
+}
+
+// PinnedLighthouseVersion reads the pinned npm:lighthouse version from mise.toml.
+func PinnedLighthouseVersion(misePath string) (string, error) {
+	if misePath == "" {
+		misePath = DefaultMiseConfigPath
+	}
+	clean := filepath.Clean(misePath)
+	root, err := os.OpenRoot(filepath.Dir(clean))
+	if err != nil {
+		return "", fmt.Errorf("open mise config directory for %q: %w", misePath, err)
+	}
+	defer func() { _ = root.Close() }()
+	raw, err := root.ReadFile(filepath.Base(clean))
+	if err != nil {
+		return "", fmt.Errorf("read %q: %w", misePath, err)
+	}
+	var cfg struct {
+		Tools map[string]any `toml:"tools"`
+	}
+	if err := toml.Unmarshal(raw, &cfg); err != nil {
+		return "", fmt.Errorf("parse %q: %w", misePath, err)
+	}
+	ver := extractToolVersion(cfg.Tools["npm:lighthouse"])
+	if !lighthouseSemverPat.MatchString(ver) {
+		return "", fmt.Errorf("invalid or missing npm:lighthouse version %q in %q", ver, misePath)
+	}
+	return ver, nil
+}
 
 // AuditSpec defines one Lighthouse audit run.
 type AuditSpec struct {
@@ -107,14 +151,14 @@ func BuildAuditPlan(baseURL string) []AuditSpec {
 }
 
 // InspectReport validates a Lighthouse JSON report requires score 1.0 in every category.
-func InspectReport(report map[string]any, audit AuditSpec, baseURL string) ([]string, map[string]float64) {
+func InspectReport(report map[string]any, audit AuditSpec, baseURL, expectedVersion string) ([]string, map[string]float64) {
 	var errs []string
 	scores := map[string]float64{}
-	if ver, _ := report["lighthouseVersion"].(string); ver != LighthouseVersion {
-		errs = append(errs, fmt.Sprintf("report Lighthouse version is %q, want %q", ver, LighthouseVersion))
+	if ver, _ := report["lighthouseVersion"].(string); ver != expectedVersion {
+		errs = append(errs, fmt.Sprintf("report Lighthouse version is %q, want %q", ver, expectedVersion))
 	}
 	if re, ok := report["runtimeError"]; ok && re != nil {
-		raw, err := json.Marshal(re)
+		raw, err := json.Marshal(re, json.Deterministic(true))
 		if err != nil {
 			errs = append(errs, "Lighthouse runtime error")
 		} else {
@@ -166,13 +210,13 @@ func InspectReport(report map[string]any, audit AuditSpec, baseURL string) ([]st
 	return errs, scores
 }
 
-func discoverLighthouseToolchain(ctx context.Context) (pwVersion, chromePath string, err error) {
+func discoverLighthouseToolchain(ctx context.Context, expectedVersion string) (pwVersion, chromePath string, err error) {
 	lhOut, err := exec.CommandContext(ctx, "lighthouse", "--version").Output()
 	if err != nil {
 		return "", "", fmt.Errorf("lighthouse --version failed: %w", err)
 	}
-	if ver := strings.TrimSpace(string(lhOut)); ver != LighthouseVersion {
-		return "", "", fmt.Errorf("lighthouse %s is required, got %q", LighthouseVersion, ver)
+	if ver := strings.TrimSpace(string(lhOut)); ver != expectedVersion {
+		return "", "", fmt.Errorf("lighthouse %s is required, got %q", expectedVersion, ver)
 	}
 	pwRootOut, err := exec.CommandContext(ctx, "mise", "where", "npm:playwright").Output()
 	if err != nil {
@@ -237,8 +281,15 @@ func requireSitemapPaths(ctx context.Context, baseURL string) error {
 	return nil
 }
 
-func runSingleLighthouse(ctx context.Context, audit AuditSpec, artifact, baseURL, outputDir, chromePath string) AuditResult {
-	reportPath := filepath.Join(outputDir, artifact)
+type lighthouseRunEnv struct {
+	baseURL         string
+	outputDir       string
+	chromePath      string
+	expectedVersion string
+}
+
+func runSingleLighthouse(ctx context.Context, audit AuditSpec, artifact string, env lighthouseRunEnv) AuditResult {
+	reportPath := filepath.Join(env.outputDir, artifact)
 	tempPath := reportPath + ".tmp"
 	args := []string{
 		audit.URL,
@@ -260,7 +311,7 @@ func runSingleLighthouse(ctx context.Context, audit AuditSpec, artifact, baseURL
 		_ = os.Remove(tempPath)
 		cctx, cancel := context.WithTimeout(ctx, LighthouseAuditTimeout)
 		cmd := exec.CommandContext(cctx, "lighthouse", args...) //nolint:gosec // fixed argv
-		cmd.Env = append(os.Environ(), "CHROME_PATH="+chromePath, "FORCE_COLOR=0", "NO_COLOR=1")
+		cmd.Env = append(os.Environ(), "CHROME_PATH="+env.chromePath, "FORCE_COLOR=0", "NO_COLOR=1")
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		cmd.Cancel = func() error {
 			if cmd.Process != nil {
@@ -287,7 +338,7 @@ func runSingleLighthouse(ctx context.Context, audit AuditSpec, artifact, baseURL
 			res.Errors = []string{fmt.Sprintf("save Lighthouse report: %v", err)}
 			return res
 		}
-		errs, scores := InspectReport(report, audit, baseURL)
+		errs, scores := InspectReport(report, audit, env.baseURL, env.expectedVersion)
 		if runErr != nil {
 			errs = append([]string{fmt.Sprintf("lighthouse exited: %v", runErr)}, errs...)
 		}
@@ -378,10 +429,10 @@ func startLocalLighthouseServer(ctx context.Context) (baseURL string, cleanup fu
 func runAuditWithMedianFn(
 	ctx context.Context,
 	audit AuditSpec,
-	origin, outDir, chromePath string,
-	runOne func(context.Context, AuditSpec, string, string, string, string) AuditResult,
+	env lighthouseRunEnv,
+	runOne func(context.Context, AuditSpec, string, lighthouseRunEnv) AuditResult,
 ) AuditResult {
-	res := runOne(ctx, audit, audit.Artifact, origin, outDir, chromePath)
+	res := runOne(ctx, audit, audit.Artifact, env)
 	if res.Passed || !isPerfOnlyMiss(res) {
 		return res
 	}
@@ -389,7 +440,7 @@ func runAuditWithMedianFn(
 	valid := true
 	for i := 2; i <= LighthousePerfRuns; i++ {
 		art := strings.TrimSuffix(audit.Artifact, ".json") + fmt.Sprintf("-performance-run-%d.json", i)
-		rerun := runOne(ctx, audit, art, origin, outDir, chromePath)
+		rerun := runOne(ctx, audit, art, env)
 		if !rerun.Passed && !isPerfOnlyMiss(rerun) {
 			valid = false
 			res.Errors = append(res.Errors, rerun.Errors...)
@@ -413,16 +464,18 @@ func runAuditWithMedianFn(
 
 type lighthouseDeps struct {
 	outDir        string
+	misePath      string
 	startLocalFn  func(context.Context) (string, func(), error)
-	discoverFn    func(context.Context) (string, string, error)
+	discoverFn    func(context.Context, string) (string, string, error)
 	sitemapFn     func(context.Context, string) error
-	runSingleFunc func(context.Context, AuditSpec, string, string, string, string) AuditResult
+	runSingleFunc func(context.Context, AuditSpec, string, lighthouseRunEnv) AuditResult
 }
 
 // RunLighthouse executes the Lighthouse matrix against baseURL (or a local Go server when local=true).
 func RunLighthouse(ctx context.Context, baseURL string, local bool) error {
 	return runLighthouseWithDeps(ctx, baseURL, local, lighthouseDeps{
 		outDir:        filepath.Join("tmp", "lighthouse"),
+		misePath:      DefaultMiseConfigPath,
 		startLocalFn:  startLocalLighthouseServer,
 		discoverFn:    discoverLighthouseToolchain,
 		sitemapFn:     requireSitemapPaths,
@@ -443,7 +496,11 @@ func runLighthouseWithDeps(ctx context.Context, baseURL string, local bool, deps
 	if err != nil {
 		return err
 	}
-	pwVersion, chromePath, err := deps.discoverFn(ctx)
+	lhVersion, err := PinnedLighthouseVersion(deps.misePath)
+	if err != nil {
+		return err
+	}
+	pwVersion, chromePath, err := deps.discoverFn(ctx, lhVersion)
 	if err != nil {
 		return err
 	}
@@ -457,11 +514,17 @@ func runLighthouseWithDeps(ctx context.Context, baseURL string, local bool, deps
 		return err
 	}
 	audits := BuildAuditPlan(origin)
+	runEnv := lighthouseRunEnv{
+		baseURL:         origin,
+		outputDir:       outDir,
+		chromePath:      chromePath,
+		expectedVersion: lhVersion,
+	}
 	results := make([]AuditResult, 0, len(audits))
 	failed := 0
 	for _, audit := range audits {
 		fmt.Printf("[%d/%d] %s: %s\n", audit.Index, len(audits), audit.FormFactor, audit.Path)
-		res := runAuditWithMedianFn(ctx, audit, origin, outDir, chromePath, deps.runSingleFunc)
+		res := runAuditWithMedianFn(ctx, audit, runEnv, deps.runSingleFunc)
 		if !res.Passed {
 			failed++
 		}
@@ -475,7 +538,7 @@ func runLighthouseWithDeps(ctx context.Context, baseURL string, local bool, deps
 		"schemaVersion":     1,
 		"status":            status,
 		"baseUrl":           origin,
-		"lighthouseVersion": LighthouseVersion,
+		"lighthouseVersion": lhVersion,
 		"playwrightVersion": pwVersion,
 		"chromiumPath":      chromePath,
 		"plannedAudits":     len(audits),
@@ -484,7 +547,7 @@ func runLighthouseWithDeps(ctx context.Context, baseURL string, local bool, deps
 		"failedAudits":      failed,
 		"results":           results,
 	}
-	summaryBytes, err := json.MarshalIndent(summary, "", "  ")
+	summaryBytes, err := json.Marshal(summary, json.Deterministic(true), jsontext.WithIndent("  "))
 	if err != nil {
 		return fmt.Errorf("marshal lighthouse summary: %w", err)
 	}

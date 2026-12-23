@@ -67,7 +67,8 @@ func TestLighthouseHelpersAndRunWithDeps(t *testing.T) {
 	// runAuditWithMedianFn retry passes on median 1.0.
 	call := 0
 	audit := AuditSpec{Index: 1, Path: "/", URL: srv.URL + "/", FormFactor: "mobile", Artifact: "a.json"}
-	res := runAuditWithMedianFn(t.Context(), audit, srv.URL, t.TempDir(), "/bin/true", func(context.Context, AuditSpec, string, string, string, string) AuditResult {
+	runEnv := lighthouseRunEnv{baseURL: srv.URL, outputDir: t.TempDir(), chromePath: "/bin/true", expectedVersion: "13.5.0"}
+	res := runAuditWithMedianFn(t.Context(), audit, runEnv, func(context.Context, AuditSpec, string, lighthouseRunEnv) AuditResult {
 		call++
 		if call == 1 {
 			return AuditResult{Scores: map[string]float64{"performance": 0.9, "accessibility": 1, "best-practices": 1, "seo": 1, "agentic-browsing": 1}, Errors: []string{"perf"}}
@@ -79,19 +80,24 @@ func TestLighthouseHelpersAndRunWithDeps(t *testing.T) {
 	}
 
 	// runLighthouseWithDeps happy path and failure path.
+	misePath := filepath.Join(t.TempDir(), "mise.toml")
+	if err := os.WriteFile(misePath, []byte("[tools]\n\"npm:lighthouse\" = \"13.5.0\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	deps := lighthouseDeps{
 		outDir:       filepath.Join(t.TempDir(), "lh"),
+		misePath:     misePath,
 		startLocalFn: func(context.Context) (string, func(), error) { return srv.URL, func() {}, nil },
-		discoverFn:   func(context.Context) (string, string, error) { return "1.65.1", "/bin/true", nil },
+		discoverFn:   func(context.Context, string) (string, string, error) { return "1.65.1", "/bin/true", nil },
 		sitemapFn:    func(context.Context, string) error { return nil },
-		runSingleFunc: func(_ context.Context, a AuditSpec, _, _, _, _ string) AuditResult {
+		runSingleFunc: func(_ context.Context, a AuditSpec, _ string, _ lighthouseRunEnv) AuditResult {
 			return AuditResult{Index: a.Index, Path: a.Path, Passed: true, Scores: map[string]float64{"performance": 1, "accessibility": 1, "best-practices": 1, "seo": 1}}
 		},
 	}
 	if err := runLighthouseWithDeps(t.Context(), "", true, deps); err != nil {
 		t.Fatalf("runLighthouseWithDeps happy path failed: %v", err)
 	}
-	deps.runSingleFunc = func(_ context.Context, a AuditSpec, _, _, _, _ string) AuditResult {
+	deps.runSingleFunc = func(_ context.Context, a AuditSpec, _ string, _ lighthouseRunEnv) AuditResult {
 		return AuditResult{Index: a.Index, Path: a.Path, Passed: false, Errors: []string{"bad"}}
 	}
 	if err := runLighthouseWithDeps(t.Context(), srv.URL, false, deps); err == nil {
@@ -104,7 +110,7 @@ func TestLighthouseHelpersAndRunWithDeps(t *testing.T) {
 		t.Fatal(err)
 	}
 	deps.outDir = badSummaryDir
-	deps.runSingleFunc = func(_ context.Context, a AuditSpec, _, _, _, _ string) AuditResult {
+	deps.runSingleFunc = func(_ context.Context, a AuditSpec, _ string, _ lighthouseRunEnv) AuditResult {
 		return AuditResult{Index: a.Index, Path: a.Path, Passed: true, Scores: map[string]float64{"performance": 1, "accessibility": 1, "best-practices": 1, "seo": 1, "agentic-browsing": 1}}
 	}
 	if err := runLighthouseWithDeps(t.Context(), srv.URL, false, deps); err == nil {

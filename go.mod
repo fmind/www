@@ -3,6 +3,7 @@ module github.com/fmind/www
 go 1.27
 
 ignore (
+	assets
 	content
 	infra
 	scripts

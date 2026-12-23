@@ -2,7 +2,8 @@ package mcpserver
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"log/slog"
 	"net"
@@ -245,7 +246,7 @@ func (p *PortfolioServer) RenderServerCard() ([]byte, error) {
 		Tools:        p.tools,
 		Prompts:      p.prompts,
 	}
-	raw, err := json.MarshalIndent(card, "", "  ")
+	raw, err := json.Marshal(card, json.Deterministic(true), jsontext.WithIndent("  "))
 	if err != nil {
 		return nil, fmt.Errorf("marshal MCP server card: %w", err)
 	}
@@ -253,7 +254,7 @@ func (p *PortfolioServer) RenderServerCard() ([]byte, error) {
 }
 
 // NewHTTPHandler serves stateless JSON Streamable HTTP MCP requests restricted to POST and allowed hosts/origins.
-func (p *PortfolioServer) NewHTTPHandler(_ site.Environment, logger *slog.Logger) http.Handler {
+func (p *PortfolioServer) NewHTTPHandler(logger *slog.Logger) http.Handler {
 	publicURL, _ := url.Parse(site.SiteMetadata.SiteURL)
 	publicHost := "www.fmind.dev"
 	if publicURL != nil && publicURL.Hostname() != "" {

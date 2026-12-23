@@ -29,7 +29,8 @@ Personal website and portfolio for [Médéric Hurier (Fmind)](https://www.fmind.
 - **Fast loop**: `mise run build:css` once, then `go test -race ./internal/<pkg>`.
 - **Format and offline checks**: `mise run format` and `mise run check` (online scans run via `mise run vuln` and `mise run check:network`).
 - **Targeted suites**: `mise run check:links`, `mise run test:browser:cross`, or `mise run test:lighthouse:local` when affected.
-- **Full gate**: `mise run all` in the foreground with zero warnings (copy `mise.local.toml` with `IMAGE_PLATFORM = "linux/arm64"` into ARM64 worktrees so `build:image` avoids QEMU crashes).
+- **Offline gate**: `mise run all` (offline checks, CSS build, Go tests, and local binary build).
+- **Full pre-deploy gate**: `mise run qualify` in the foreground with zero warnings (copy `mise.local.toml` with `IMAGE_PLATFORM = "linux/arm64"` into ARM64 worktrees so `build:image` avoids QEMU crashes).
 - **Deploy**: Pushing `main` deploys production ([README](README.md#deployment)).
 
 ## Layout

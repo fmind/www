@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/v2"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -209,8 +209,8 @@ func TestVersionAlignment(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read Dockerfile: %v", err)
 	}
-	if !strings.Contains(string(dfRaw), "./cmd/www-ops version") {
-		t.Fatalf("Dockerfile must derive version via ./cmd/www-ops version")
+	if !strings.Contains(string(dfRaw), "./cmd/www-ops") || !strings.Contains(string(dfRaw), "www-ops version") {
+		t.Fatalf("Dockerfile must derive version via cmd/www-ops version")
 	}
 	if regexp.MustCompile(`APP_VERSION=[0-9]+\.[0-9]+\.[0-9]+`).Match(dfRaw) {
 		t.Fatalf("Dockerfile must not hardcode a duplicate APP_VERSION")

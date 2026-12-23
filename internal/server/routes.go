@@ -276,6 +276,10 @@ func (a *App) handleArticle(w http.ResponseWriter, r *http.Request, meta request
 		serveMarkdownSnapshot(w, r, a.pub.markdownSnapshots[article.Slug], article.URL, false, false)
 		return
 	}
+	if _, ok := a.routableArticles[slug]; !ok {
+		a.renderNotFound(w, r, meta)
+		return
+	}
 	redirectKeepingQuery(w, r, "/articles/"+url.PathEscape(slug)+"/", meta.rawQuery)
 }
 
@@ -319,6 +323,10 @@ func (a *App) handleNewsEdition(w http.ResponseWriter, r *http.Request, meta req
 		serveMarkdownSnapshot(w, r, a.pub.newsMarkdown[ed.Slug], ed.URL(), false, true)
 		return
 	}
+	if _, ok := a.pages.editions[slug]; !ok {
+		a.renderNotFound(w, r, meta)
+		return
+	}
 	redirect301(w, r, "/news/"+url.PathEscape(slug)+"/")
 }
 
@@ -328,13 +336,13 @@ func (a *App) handleSitePage(w http.ResponseWriter, r *http.Request, meta reques
 		a.renderNotFound(w, r, meta)
 		return
 	}
-	if !strings.HasSuffix(rest, "/") || meta.encodedSlash {
-		redirectKeepingQuery(w, r, "/sites/"+url.PathEscape(slug)+"/", meta.rawQuery)
-		return
-	}
 	pageMeta, ok := a.pages.siteMeta[slug]
 	if !ok {
 		a.renderNotFound(w, r, meta)
+		return
+	}
+	if !strings.HasSuffix(rest, "/") || meta.encodedSlash {
+		redirectKeepingQuery(w, r, "/sites/"+url.PathEscape(slug)+"/", meta.rawQuery)
 		return
 	}
 	q := sites.Query(r.URL.Query())

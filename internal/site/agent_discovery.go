@@ -1,11 +1,11 @@
 package site
 
 import (
-	"bytes"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"regexp"
 	"strconv"
@@ -24,14 +24,11 @@ const AgentLinks = `</.well-known/api-catalog>; rel="api-catalog"; type="applica
 var acceptQualityPattern = regexp.MustCompile(`^(?:0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?)$`)
 
 func marshalPrettyJSON(v any) ([]byte, error) {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(v); err != nil {
+	raw, err := json.Marshal(v, json.Deterministic(true), jsontext.WithIndent("  "))
+	if err != nil {
 		return nil, err
 	}
-	return buf.Bytes(), nil
+	return append(raw, '\n'), nil
 }
 
 // RenderAPICatalog renders the RFC 9727 Linkset discovery document.

@@ -1,6 +1,6 @@
 # Security
 
-Report vulnerabilities privately through GitHub's Security tab ("Report a vulnerability") or [contact@fmind.dev](mailto:contact@fmind.dev) with the affected URL or commit, reproduction, and impact. Never include credentials or visitor data in public issues.
+Report vulnerabilities privately through GitHub's Security tab ("Report a vulnerability") or [github@fmind.dev](mailto:github@fmind.dev) with the affected URL or commit, reproduction, and impact. Never include credentials or visitor data in public issues.
 
 ## Release policy
 

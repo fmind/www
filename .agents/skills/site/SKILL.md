@@ -12,6 +12,6 @@ Build inside the existing Go/`templ` app with Go as the sole formula owner. Keep
 1. **Keep formulas in `internal/sites/`**: reject non-finite or out-of-range inputs (HTML shows validation notices on fallback defaults; MCP fails closed) and round up whole billable resources.
 1. **Isolate tool packages**: keep LLM hosting modules at root and independent tools in subpackages or dedicated files (`mcp_context_cost`), framing reference token counts as estimates rather than provider billing.
 1. **Reuse templates and GET forms**: use `internal/templates/` components and native GET forms (JS is progressive enhancement only); surface assumptions, units, snapshot dates, capacity limits, and pilot gates.
-1. **Verify**: test math, invalid inputs, routes, 404s, metadata, discovery, keyboard/no-JS use, mobile/desktop reflow, and forced light mode; pass `mise run all`.
+1. **Verify**: test math, invalid inputs, routes, 404s, metadata, discovery, keyboard/no-JS use, mobile/desktop reflow, and forced light mode; pass `mise run qualify`.
 
 Keep assets self-hosted inside the trusted-markup boundary; add no client formula copies, runtime CDNs, tracking, or microsites.

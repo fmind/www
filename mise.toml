@@ -28,13 +28,11 @@ lockfile = true
 lockfile_platforms = ["linux-arm64", "linux-x64", "macos-arm64"]
 locked_require_checksum = true
 minimum_release_age = "2d"
+task.quiet = true
+task.run_auto_install = false
 
 [tool_config]
 locked = true
-
-[settings.task]
-quiet = true
-run_auto_install = false
 
 [task_config]
 dir = "{{config_root}}"
@@ -66,6 +64,15 @@ typos = "1.53.0"
 uv = "0.14.0"
 
 [tasks.all]
+description = "Run offline checks, build CSS, test, and build the local binary"
+run = [
+  "mise run check",
+  "mise run build:css",
+  "mise run --skip-deps test",
+  "mise run build:binary",
+]
+
+[tasks.qualify]
 description = "Check, scan, build CSS, test, build/scan/smoke the image, and exercise browser contracts"
 run = [
   "mise run check",
@@ -124,10 +131,6 @@ run = "templ generate"
 
 [tasks.check]
 description = "Run all offline static checks in parallel"
-depends = ["check:local"]
-
-[tasks."check:local"]
-description = "Run offline static checks"
 depends = [
   "check:actions",
   "check:format",
@@ -147,25 +150,11 @@ depends = ["check:scan", "check:tofu", "vuln"]
 description = "Lint GitHub Actions workflows and Dependabot config (arbitre)"
 run = ["arbitre --strict-exit"]
 
-[tasks."check:actions:online"]
-description = "Verify GitHub Actions provenance and advisories online (arbitre)"
-run = ["arbitre --online=strict --strict-exit"]
-
 [tasks."check:format"]
 description = "Check formatting, generated templ output, Go module integrity, and generated OpenTofu docs"
 run = [
   "templ fmt -fail internal/templates",
-  '''bash -euo pipefail -c '
-    tmp="$(mktemp -d)"
-    trap "rm -rf \"$tmp\"" EXIT
-    mkdir -p "$tmp/internal/templates"
-    cp internal/templates/*.templ "$tmp/internal/templates/"
-    (cd "$tmp" && templ generate >/dev/null 2>&1)
-    for f in internal/templates/*.templ; do
-      base="${f%.templ}_templ.go"
-      diff -u "$base" "$tmp/$base"
-    done
-  ' ''',
+  "go run ./cmd/www-ops check-templ",
   "golangci-lint fmt --diff",
   "go mod tidy -diff",
   "go mod verify",
@@ -200,14 +189,6 @@ run = [
   "betterleaks git --config .betterleaks.toml --redact=100 --max-commits=100 --no-banner",
   "betterleaks fs . --config .betterleaks.toml --redact=100 --no-banner",
 ]
-
-[tasks."check:leaks:staged"]
-description = "Scan staged Git changes for leaked secrets (pre-commit)"
-run = "bash -euo pipefail -c 'git diff --cached --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ | betterleaks stdin --git-diff --config .betterleaks.toml --redact=100 --no-banner'"
-
-[tasks."check:leaks:full"]
-description = "Audit the complete Git history for leaked secrets (weekly security workflow)"
-run = "betterleaks git --config .betterleaks.toml --redact=100 --no-banner"
 
 [tasks."check:links"]
 description = "Check publication, portfolio, and documentation links"

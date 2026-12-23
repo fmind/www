@@ -3,9 +3,8 @@ package mcpserver
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"encoding/json/jsontext"
-	jsonv2 "encoding/json/v2"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"html"
@@ -47,7 +46,7 @@ func (r *requiredField[T]) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	if dec.PeekKind() == 'n' {
 		return errors.New("must not be null")
 	}
-	return jsonv2.UnmarshalDecode(dec, &r.val)
+	return json.UnmarshalDecode(dec, &r.val)
 }
 
 // strictString decodes a non-null JSON string via encoding/json/v2.
@@ -58,7 +57,7 @@ func (s *strictString) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 		return errors.New("must be a string")
 	}
 	var v string
-	if err := jsonv2.UnmarshalDecode(dec, &v); err != nil {
+	if err := json.UnmarshalDecode(dec, &v); err != nil {
 		return fmt.Errorf("must be a string: %w", err)
 	}
 	*s = strictString(v)
@@ -73,7 +72,7 @@ func (n *strictInt) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 		return errors.New("must be an integer")
 	}
 	var v int
-	if err := jsonv2.UnmarshalDecode(dec, &v); err != nil {
+	if err := json.UnmarshalDecode(dec, &v); err != nil {
 		return fmt.Errorf("must be an integer: %w", err)
 	}
 	*n = strictInt(v)
@@ -88,7 +87,7 @@ func (m *strictStringMap) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 		return errors.New("must be an object mapping strings to strings")
 	}
 	var raw map[string]strictString
-	if err := jsonv2.UnmarshalDecode(dec, &raw); err != nil {
+	if err := json.UnmarshalDecode(dec, &raw); err != nil {
 		return fmt.Errorf("must be an object mapping strings to strings: %w", err)
 	}
 	out := make(map[string]string, len(raw))
@@ -107,7 +106,7 @@ func (s *strictStringSlice) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 		return errors.New("must be an array of strings")
 	}
 	var raw []strictString
-	if err := jsonv2.UnmarshalDecode(dec, &raw); err != nil {
+	if err := json.UnmarshalDecode(dec, &raw); err != nil {
 		return fmt.Errorf("must be an array of strings: %w", err)
 	}
 	out := make([]string, len(raw))
@@ -118,7 +117,7 @@ func (s *strictStringSlice) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	return nil
 }
 
-func decodeToolArgs[T any](toolName string, raw json.RawMessage, out *T) error {
+func decodeToolArgs[T any](toolName string, raw []byte, out *T) error {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		trimmed = []byte("{}")
@@ -126,7 +125,7 @@ func decodeToolArgs[T any](toolName string, raw json.RawMessage, out *T) error {
 	if trimmed[0] != '{' {
 		return fmt.Errorf("arguments for %s must be a JSON object", toolName)
 	}
-	if err := jsonv2.Unmarshal(trimmed, out, jsonv2.RejectUnknownMembers(true)); err != nil {
+	if err := json.Unmarshal(trimmed, out, json.RejectUnknownMembers(true)); err != nil {
 		return sites.InputError{Msg: fmt.Sprintf("Invalid argument(s) for %s: %v", toolName, err)}
 	}
 	return nil
@@ -160,7 +159,7 @@ func (p *PortfolioServer) addTool(
 	known map[string]struct{},
 	name, title, description string,
 	schema map[string]any,
-	handler func(raw json.RawMessage) (any, error),
+	handler func(raw []byte) (any, error),
 ) {
 	known[name] = struct{}{}
 	p.tools = append(p.tools, toolCard{Name: name, Title: title, Description: description})
@@ -176,7 +175,7 @@ func (p *PortfolioServer) addTool(
 		Annotations: readOnlyHints,
 		InputSchema: schema,
 	}, func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		var raw json.RawMessage
+		var raw []byte
 		if req != nil && req.Params != nil {
 			raw = req.Params.Arguments
 		}
@@ -195,7 +194,7 @@ func addTypedTool[T any](
 	schema map[string]any,
 	handler func(args T) (any, error),
 ) {
-	ps.addTool(known, name, title, description, schema, func(raw json.RawMessage) (any, error) {
+	ps.addTool(known, name, title, description, schema, func(raw []byte) (any, error) {
 		var in T
 		if err := decodeToolArgs(name, raw, &in); err != nil {
 			return nil, err
@@ -212,13 +211,13 @@ func toolErrorResult(msg string) *mcp.CallToolResult {
 }
 
 func structuredToolResult(out any) (*mcp.CallToolResult, error) {
-	encoded, err := jsonv2.Marshal(out)
+	encoded, err := json.Marshal(out, json.Deterministic(true))
 	if err != nil {
 		return nil, fmt.Errorf("marshal tool result: %w", err)
 	}
 	return &mcp.CallToolResult{
 		Content:           []mcp.Content{&mcp.TextContent{Text: string(encoded)}},
-		StructuredContent: json.RawMessage(encoded),
+		StructuredContent: jsontext.Value(encoded),
 	}, nil
 }
 

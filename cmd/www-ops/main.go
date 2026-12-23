@@ -3,7 +3,8 @@ package main
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"os"
@@ -123,6 +124,17 @@ func newCommand() *cli.Command {
 				},
 			},
 			{
+				Name:      "check-templ",
+				Usage:     "Verify generated *_templ.go files match internal/templates/*.templ without modifying files",
+				ArgsUsage: "[templates-dir]",
+				Action: func(ctx context.Context, c *cli.Command) error {
+					if c.NArg() > 1 {
+						return errors.New("usage: www-ops check-templ [templates-dir]")
+					}
+					return ops.CheckTempl(ctx, "", c.Args().First())
+				},
+			},
+			{
 				Name:      "version",
 				Usage:     "Print the canonical application version from server.json",
 				ArgsUsage: "[server-json-path]",
@@ -170,10 +182,12 @@ func newsCommand() *cli.Command {
 					if err != nil {
 						return err
 					}
-					enc := json.NewEncoder(os.Stdout)
-					enc.SetIndent("", "  ")
-					enc.SetEscapeHTML(false)
-					return enc.Encode(res)
+					raw, err := json.Marshal(res, json.Deterministic(true), jsontext.WithIndent("  "))
+					if err != nil {
+						return err
+					}
+					_, err = os.Stdout.Write(append(raw, '\n'))
+					return err
 				},
 			},
 			{

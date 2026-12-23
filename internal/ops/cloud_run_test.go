@@ -2,6 +2,7 @@ package ops
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestCloudRunTargetAndValidationEdgeCases(t *testing.T) {
@@ -205,6 +208,7 @@ func TestDeployAndVerifyDeploymentFlows(t *testing.T) {
 
 func TestProbeAndProbeMCP(t *testing.T) {
 	t.Parallel()
+	var gotProtocolVersion string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/health":
@@ -220,6 +224,14 @@ func TestProbeAndProbeMCP(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"editions":[]}`))
 		case "/mcp":
+			var req struct {
+				Params struct {
+					ProtocolVersion string `json:"protocolVersion"`
+				} `json:"params"`
+			}
+			if err := json.UnmarshalRead(r.Body, &req); err == nil {
+				gotProtocolVersion = req.Params.ProtocolVersion
+			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"serverInfo":{"name":"www"}}}`))
 		default:
@@ -233,6 +245,9 @@ func TestProbeAndProbeMCP(t *testing.T) {
 	}
 	if err := ProbeMCP(t.Context(), srv.URL, 5*time.Second); err != nil {
 		t.Fatalf("ProbeMCP failed: %v", err)
+	}
+	if versions := mcp.SupportedProtocolVersions(); len(versions) > 0 && gotProtocolVersion != versions[0] {
+		t.Fatalf("ProbeMCP protocolVersion = %q, want latest SDK version %q", gotProtocolVersion, versions[0])
 	}
 
 	badSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -429,6 +430,9 @@ func (a *App) middleware(next func(http.ResponseWriter, *http.Request, requestMe
 		startedAt := time.Now()
 		defer func() {
 			if pv := recover(); pv != nil {
+				if err, ok := pv.(error); ok && errors.Is(err, http.ErrAbortHandler) {
+					panic(pv)
+				}
 				a.logPanic(r, rec, meta.path, pv)
 			}
 			a.emitRequestLogs(r, meta, rec, startedAt)

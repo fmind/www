@@ -219,7 +219,7 @@ func New(cfg site.Config, opts Options) (*App, error) {
 			return err
 		}
 		pub.serverCard = NewSnapshot(cardBytes, "", true)
-		mcpHandler = withDynamicCompression(mcpSrv.NewHTTPHandler(cfg.Environment, logger))
+		mcpHandler = withDynamicCompression(mcpSrv.NewHTTPHandler(logger))
 		return nil
 	}); err != nil {
 		_ = staticRoot.Close()
