@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -95,5 +96,18 @@ func TestLighthouseHelpersAndRunWithDeps(t *testing.T) {
 	}
 	if err := runLighthouseWithDeps(t.Context(), srv.URL, false, deps); err == nil {
 		t.Fatal("expected failure when audits fail")
+	}
+
+	// Failing to write summary.json must return an error instead of being silently ignored.
+	badSummaryDir := filepath.Join(t.TempDir(), "lh-blocked")
+	if err := os.MkdirAll(filepath.Join(badSummaryDir, "summary.json"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	deps.outDir = badSummaryDir
+	deps.runSingleFunc = func(_ context.Context, a AuditSpec, _, _, _, _ string) AuditResult {
+		return AuditResult{Index: a.Index, Path: a.Path, Passed: true, Scores: map[string]float64{"performance": 1, "accessibility": 1, "best-practices": 1, "seo": 1, "agentic-browsing": 1}}
+	}
+	if err := runLighthouseWithDeps(t.Context(), srv.URL, false, deps); err == nil {
+		t.Fatal("expected error when writing summary.json fails")
 	}
 }

@@ -192,6 +192,25 @@ func TestStaticAssetsCompressionAndAnalytics(t *testing.T) {
 	if rec.Code != 304 {
 		t.Fatalf("If-None-Match match got %d, want 304", rec.Code)
 	}
+	// Multiple If-Match and If-None-Match header lines must all be evaluated per RFC 9110.
+	multiMatchReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/static/img/avatar.webp", nil)
+	multiMatchReq.Host = "www.fmind.dev"
+	multiMatchReq.Header.Add("If-Match", `"other"`)
+	multiMatchReq.Header.Add("If-Match", `"`+digest+`"`)
+	multiMatchRec := httptest.NewRecorder()
+	h.ServeHTTP(multiMatchRec, multiMatchReq)
+	if multiMatchRec.Code != http.StatusOK {
+		t.Fatalf("multi-header If-Match got %d, want 200", multiMatchRec.Code)
+	}
+	multiNoneReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/static/img/avatar.webp", nil)
+	multiNoneReq.Host = "www.fmind.dev"
+	multiNoneReq.Header.Add("If-None-Match", `"other"`)
+	multiNoneReq.Header.Add("If-None-Match", `"`+digest+`"`)
+	multiNoneRec := httptest.NewRecorder()
+	h.ServeHTTP(multiNoneRec, multiNoneReq)
+	if multiNoneRec.Code != http.StatusNotModified {
+		t.Fatalf("multi-header If-None-Match got %d, want 304", multiNoneRec.Code)
+	}
 	rec = doReq(t, h, http.MethodGet, "/static/img/avatar.webp", "www.fmind.dev", map[string]string{"Range": "bytes=0-15"})
 	if rec.Code != 206 || rec.Body.Len() != 16 {
 		t.Fatalf("Range got %d len=%d, want 206 len=16", rec.Code, rec.Body.Len())

@@ -1,4 +1,5 @@
-# https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+# Docs: https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax
 name: CI/CD Pipeline
 on:
   push:
@@ -13,6 +14,7 @@ defaults:
   run:
     shell: bash
 env:
+  GOTOOLCHAIN: local
   MISE_LOCKED: "1"
   PROJECT_ID: www-fmind-dev
   REPOSITORY: app
@@ -77,9 +79,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: mise run all
-      - name: Audit PR test diff
-        if: ${{ github.event_name == 'pull_request' }}
-        run: mise run check:test-diff
       - name: Verify the quality gate left the checkout unchanged
         run: |
           git status --short

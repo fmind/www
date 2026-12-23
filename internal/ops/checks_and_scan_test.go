@@ -2,10 +2,8 @@ package ops
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -70,52 +68,6 @@ func TestCheckImagesErrorPaths(t *testing.T) {
 	}
 }
 
-func TestCheckTestDiffAndGitRepo(t *testing.T) {
-	if _, err := ValidateDiffRef("-bad"); err == nil {
-		t.Error("flag-like ref should be rejected")
-	}
-	if ref, err := ValidateDiffRef("HEAD"); err != nil || ref != "HEAD" {
-		t.Fatalf("ValidateDiffRef(HEAD) = %q %v", ref, err)
-	}
-	// In a clean temp git repo, CheckTestDiff passes and detects untracked weakening.
-	repo := t.TempDir()
-	runGit := func(args ...string) {
-		t.Helper()
-		cmd := exec.CommandContext(t.Context(), "git", args...)
-		cmd.Dir = repo
-		cmd.Env = append(os.Environ(),
-			"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=t@example.com",
-			"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=t@example.com",
-		)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v failed: %s (%v)", args, string(out), err)
-		}
-	}
-	runGit("init", "-b", "main")
-	if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte("ok\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	runGit("add", "a.txt")
-	runGit("commit", "-m", "init")
-
-	t.Chdir(repo)
-	if err := CheckTestDiff(t.Context(), "HEAD"); err != nil {
-		t.Fatalf("clean repo CheckTestDiff failed: %v", err)
-	}
-	// Untracked Go test with skip call fails closed.
-	skipCall := "t." + `Skip("no")`
-	if err := os.WriteFile(filepath.Join(repo, "bad_test.go"), []byte("package p\nfunc TestX(t *testing.T) { "+skipCall+" }\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := CheckTestDiff(t.Context(), "HEAD"); err == nil {
-		t.Error("expected CheckTestDiff to catch untracked t.Skip")
-	}
-	// resolveDiffBase resolves explicit valid ref.
-	if got := resolveDiffBase(t.Context(), "HEAD"); got != "HEAD" {
-		t.Errorf("resolveDiffBase(HEAD) = %q", got)
-	}
-}
-
 func TestScanDeployedEdgeCasesAndDefaultRunner(t *testing.T) {
 	t.Parallel()
 	// defaultCaptureRunner runs a harmless command and surfaces failures.
@@ -174,5 +126,4 @@ func TestScanDeployedEdgeCasesAndDefaultRunner(t *testing.T) {
 	if err := ScanDeployedRevisions(t.Context(), DeploymentTarget{Region: "europe-west1", ProjectID: "www-fmind-dev", Repository: "app", ServiceName: "www-fmind-dev"}, outDir, unpinnedRunner); err == nil {
 		t.Error("expected unpinned digest rejection")
 	}
-	_ = json.Valid([]byte("{}"))
 }

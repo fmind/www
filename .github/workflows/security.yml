@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
 # Docs: https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax
 name: Security
 on:
@@ -9,9 +10,10 @@ defaults:
   run:
     shell: bash
 concurrency:
-  group: security-${{ github.ref }}
+  group: security
   cancel-in-progress: true
 env:
+  GOTOOLCHAIN: local
   MISE_LOCKED: "1"
 jobs:
   scan:
@@ -22,11 +24,13 @@ jobs:
       contents: read
     steps:
       - name: Checkout complete history
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Set up security scanners
+        id: setup
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           min_version: "2026.12.12"
@@ -36,19 +40,18 @@ jobs:
       - name: Scan complete Git history
         run: mise run check:leaks:full
       - name: Scan Dockerfile and infrastructure configuration
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.setup.outcome == 'success' }}
         run: mise run check:scan
       - name: Audit locked dependencies
-        if: ${{ !cancelled() }}
-        run: mise run check:vuln
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.setup.outcome == 'success' }}
+        run: mise run vuln
       - name: Verify workflow action pins online
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.setup.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
-          GITHUB_TOKEN: ${{ github.token }}
         run: mise run check:actions:online
       - name: Check external content links
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.setup.outcome == 'success' }}
         run: mise run check:links
   deployed-image:
     name: Scan images receiving production traffic

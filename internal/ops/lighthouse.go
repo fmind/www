@@ -283,7 +283,10 @@ func runSingleLighthouse(ctx context.Context, audit AuditSpec, artifact, baseURL
 			res.Errors = []string{fmt.Sprintf("invalid Lighthouse JSON: %v", err)}
 			return res
 		}
-		_ = os.Rename(tempPath, reportPath)
+		if err := os.Rename(tempPath, reportPath); err != nil {
+			res.Errors = []string{fmt.Sprintf("save Lighthouse report: %v", err)}
+			return res
+		}
 		errs, scores := InspectReport(report, audit, baseURL)
 		if runErr != nil {
 			errs = append([]string{fmt.Sprintf("lighthouse exited: %v", runErr)}, errs...)
@@ -485,7 +488,9 @@ func runLighthouseWithDeps(ctx context.Context, baseURL string, local bool, deps
 	if err != nil {
 		return fmt.Errorf("marshal lighthouse summary: %w", err)
 	}
-	_ = os.WriteFile(filepath.Join(outDir, "summary.json"), append(summaryBytes, '\n'), 0o600)
+	if err := os.WriteFile(filepath.Join(outDir, "summary.json"), append(summaryBytes, '\n'), 0o600); err != nil {
+		return fmt.Errorf("write lighthouse summary: %w", err)
+	}
 	if failed > 0 {
 		for _, r := range results {
 			if !r.Passed {

@@ -1,12 +1,16 @@
 # Docs: https://git-scm.com/docs/gitignore
+*.prof
+*.test
 *.tfplan
 *.tfstate
 *.tfstate.*
 *.tfvars
 .env*
 !.env.example
+bin/
 coverage.out
 coverage.html
+dist/
 static-hashes.json
 gha-creds-*.json
 infra/.terraform/

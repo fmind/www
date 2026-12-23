@@ -1,9 +1,11 @@
 package site
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 )
@@ -18,7 +20,37 @@ const (
 	EnvProduction Environment = "production"
 )
 
-var projectIDPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
+var (
+	projectIDPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
+	semverPattern    = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+)
+
+// ReadServerVersion reads and validates the canonical X.Y.Z version from server.json.
+func ReadServerVersion(path string) (string, error) {
+	if path == "" {
+		path = "server.json"
+	}
+	clean := filepath.Clean(path)
+	root, err := os.OpenRoot(filepath.Dir(clean))
+	if err != nil {
+		return "", fmt.Errorf("open version directory for %q: %w", path, err)
+	}
+	defer func() { _ = root.Close() }()
+	raw, err := root.ReadFile(filepath.Base(clean))
+	if err != nil {
+		return "", fmt.Errorf("read %q: %w", path, err)
+	}
+	var doc struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return "", fmt.Errorf("parse %q: %w", path, err)
+	}
+	if !semverPattern.MatchString(doc.Version) {
+		return "", fmt.Errorf("invalid version %q in %q (want X.Y.Z)", doc.Version, path)
+	}
+	return doc.Version, nil
+}
 
 // Config holds validated process-startup settings.
 type Config struct {

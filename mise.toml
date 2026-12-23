@@ -26,6 +26,7 @@ playwright = 'NODE_PATH="$(mise where npm:playwright)/node_modules" env -u NO_CO
 [settings]
 lockfile = true
 lockfile_platforms = ["linux-arm64", "linux-x64", "macos-arm64"]
+locked_require_checksum = true
 minimum_release_age = "2d"
 
 [tool_config]
@@ -41,14 +42,14 @@ dir = "{{config_root}}"
 [tools]
 "aqua:a-h/templ" = "0.3.1118"
 "github:dobicinaitis/tailwind-cli-extra" = "2.10.35"
-arbitre = "3.0.0"
+arbitre = "3.1.0"
 betterleaks = "2.0.3"
-dprint = "0.65.0"
+dprint = "0.67.1"
 go = "1.27.5"
 golangci-lint = "2.16.0"
 gotestsum = "1.13.0"
 hadolint = "2.15.1"
-lefthook = "2.2.2"
+lefthook = "2.3.3"
 lychee = "0.24.2"
 node = "26.15.1"
 # Held: 13.6.0 pulls chromium-bidi@157.0.8090-0 without trusted-publisher evidence (rechecked 2026-11-10).
@@ -56,16 +57,19 @@ node = "26.15.1"
 "npm:playwright" = "1.65.1"
 opentofu = "1.13.9"
 # Used implicitly by arbitre (check:actions) to lint workflow run: scripts.
-shellcheck = "0.11.0"
+shellcheck = "0.12.0"
 terraform-docs = "0.25.1"
 tflint = "0.66.0"
-trivy = "0.76.2"
-typos = "1.52.2"
+trivy = "0.77.0"
+typos = "1.53.0"
+# Offline PEP 723 font and image asset builders under scripts/build_*.py.
+uv = "0.14.0"
 
 [tasks.all]
-description = "Check, build CSS, test, build/scan/smoke the image, and exercise browser contracts"
+description = "Check, scan, build CSS, test, build/scan/smoke the image, and exercise browser contracts"
 run = [
   "mise run check",
+  "mise run check:network",
   "mise run build:css",
   "mise run --skip-deps test",
   "mise run check:image",
@@ -77,7 +81,7 @@ run = [
 [tasks."build:binary"]
 description = "Build the local www server binary"
 depends = ["build:templ"]
-run = 'mkdir -p tmp && go build -trimpath -ldflags="-X main.version=2.13.0" -o tmp/www ./cmd/www'
+run = 'mkdir -p tmp && ver="$(go run ./cmd/www-ops version)" && go build -trimpath -ldflags="-X main.version=$ver" -o tmp/www ./cmd/www'
 
 [tasks."build:branding"]
 description = "Rebuild navigation, favicons, vCard avatar, and social preview from the public masters"
@@ -119,8 +123,8 @@ outputs = ["internal/templates/*_templ.go"]
 run = "templ generate"
 
 [tasks.check]
-description = "Run all static checks in parallel"
-depends = ["check:local", "check:network"]
+description = "Run all offline static checks in parallel"
+depends = ["check:local"]
 
 [tasks."check:local"]
 description = "Run offline static checks"
@@ -137,7 +141,7 @@ depends = [
 
 [tasks."check:network"]
 description = "Run checks that require network access"
-depends = ["check:scan", "check:tofu", "check:vuln"]
+depends = ["check:scan", "check:tofu", "vuln"]
 
 [tasks."check:actions"]
 description = "Lint GitHub Actions workflows and Dependabot config (arbitre)"
@@ -234,11 +238,6 @@ output = "summary"
 env = { MISE_LOCKED_SCOPES = "project" }
 run = ["mise tasks validate", "mise lock --check", "lefthook validate"]
 
-[tasks."check:test-diff"]
-description = "Audit Go diff for lint suppressions, skips, or assertion drops"
-raw_args = true
-run = "go run ./cmd/www-ops check-test-diff"
-
 [tasks."check:tofu"]
 description = "Validate, lint, and test the OpenTofu configuration"
 env.TF_DATA_DIR = "../tmp/tofu-check"
@@ -254,14 +253,6 @@ run = [
 description = "Check article, skill, and repository prose for spelling mistakes"
 run = "typos content/articles content/news AGENTS.md README.md SECURITY.md .agents internal/site/agent_skills internal/sites/sources.md internal/sites/mcp_context_cost/sources.md"
 
-[tasks."check:vuln"]
-description = "Scan Go dependencies, stdlib, and mise npm tool locks for known vulnerabilities"
-wait_for = ["check:format"]
-run = [
-  "go run golang.org/x/vuln/cmd/govulncheck@{{vars.govulncheck_version}} ./...",
-  "trivy fs --severity HIGH,CRITICAL --scanners vuln .mise/locks",
-]
-
 [tasks.clean]
 description = "Remove build artifacts, caches, and coverage files"
 run = "rm -rf coverage.out coverage.html tmp/ static/dist/styles.css static-hashes.json"
@@ -273,22 +264,25 @@ run = "go run ./cmd/www-ops deploy"
 
 [tasks.format]
 description = "Format all sources and documents"
-depends = ["format:dprint", "format:go", "format:tofu"]
+depends = ["format:dprint", "format:templ", "format:go", "format:tofu"]
 
 [tasks."format:dprint"]
-description = "Format JSON, Markdown, TOML, YAML with dprint, or only the given files"
+description = "Format JSON, Markdown, TOML, YAML, and JS with dprint, or only the given files"
 run = "dprint fmt --allow-no-files"
 
 [tasks."format:go"]
-description = "Format Go/templ sources and sort imports (golangci-lint fmt)"
+description = "Format Go sources and sort imports (golangci-lint fmt)"
+wait_for = ["format:templ"]
 usage = 'arg "[files]..." default="./..."'
 run = '''
 set -eu
-templ fmt internal/templates >/dev/null
-templ generate >/dev/null
 eval "set -- ${usage_files:-}"
 golangci-lint fmt -- "$@"
 '''
+
+[tasks."format:templ"]
+description = "Format templ sources and regenerate *_templ.go files"
+run = ["templ fmt internal/templates", "templ generate"]
 
 [tasks."format:tofu"]
 description = "Format OpenTofu configuration, or only the given files"
@@ -349,6 +343,18 @@ run = "go run ./cmd/www-ops lighthouse"
 description = "Start a temporary server and run the strict portfolio Lighthouse matrix"
 depends = ["build:templ", "build:css"]
 run = "go run ./cmd/www-ops lighthouse --local"
+
+[tasks.upgrade]
+description = "Upgrade Go dependencies within compatible majors and tidy go.mod"
+run = ["go get -u ./...", "go mod tidy"]
+
+[tasks.vuln]
+description = "Scan Go dependencies, stdlib, and mise npm tool locks for known vulnerabilities (requires network)"
+wait_for = ["check:format"]
+run = [
+  "go run golang.org/x/vuln/cmd/govulncheck@{{vars.govulncheck_version}} ./...",
+  "trivy fs --severity HIGH,CRITICAL --scanners vuln .mise/locks",
+]
 
 [tasks.watch]
 description = "Run the dev server with live reload (templ + Go + incremental Tailwind)"

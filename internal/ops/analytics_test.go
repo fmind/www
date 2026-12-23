@@ -21,11 +21,8 @@ func TestAnalyticsAccessToken(t *testing.T) {
 	t.Setenv("CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE", "")
 	t.Setenv("CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT", "")
 
-	orig := gcloudOutputFn
-	t.Cleanup(func() { gcloudOutputFn = orig })
-
 	// Happy path.
-	gcloudOutputFn = func(_ context.Context, args ...string) (string, error) {
+	happy := func(_ context.Context, args ...string) (string, error) {
 		switch {
 		case slices.Contains(args, "configurations"):
 			return "default", nil
@@ -37,13 +34,13 @@ func TestAnalyticsAccessToken(t *testing.T) {
 			return "(unset)", nil
 		}
 	}
-	tok, err := analyticsAccessToken(t.Context())
+	tok, err := analyticsAccessTokenWithRunner(t.Context(), happy)
 	if err != nil || tok != "tok-123" {
 		t.Fatalf("happy path got tok=%q err=%v", tok, err)
 	}
 
 	// Empty token rejected.
-	gcloudOutputFn = func(_ context.Context, args ...string) (string, error) {
+	emptyTok := func(_ context.Context, args ...string) (string, error) {
 		if slices.Contains(args, "configurations") {
 			return "default", nil
 		}
@@ -55,23 +52,23 @@ func TestAnalyticsAccessToken(t *testing.T) {
 		}
 		return "", nil
 	}
-	if _, err := analyticsAccessToken(t.Context()); err == nil {
+	if _, err := analyticsAccessTokenWithRunner(t.Context(), emptyTok); err == nil {
 		t.Fatal("expected empty token error")
 	}
 
 	// Unset account rejected.
-	gcloudOutputFn = func(_ context.Context, args ...string) (string, error) {
+	unsetAcct := func(_ context.Context, args ...string) (string, error) {
 		if slices.Contains(args, "configurations") {
 			return "default", nil
 		}
 		return "(unset)", nil
 	}
-	if _, err := analyticsAccessToken(t.Context()); err == nil {
+	if _, err := analyticsAccessTokenWithRunner(t.Context(), unsetAcct); err == nil {
 		t.Fatal("expected unset account error")
 	}
 
 	// Credential override configured in gcloud rejected.
-	gcloudOutputFn = func(_ context.Context, args ...string) (string, error) {
+	impersonate := func(_ context.Context, args ...string) (string, error) {
 		if slices.Contains(args, "configurations") {
 			return "default", nil
 		}
@@ -80,21 +77,21 @@ func TestAnalyticsAccessToken(t *testing.T) {
 		}
 		return "(unset)", nil
 	}
-	if _, err := analyticsAccessToken(t.Context()); err == nil {
+	if _, err := analyticsAccessTokenWithRunner(t.Context(), impersonate); err == nil {
 		t.Fatal("expected gcloud override error")
 	}
 
 	// Multiple configs rejected.
-	gcloudOutputFn = func(_ context.Context, _ ...string) (string, error) {
+	multiCfg := func(_ context.Context, _ ...string) (string, error) {
 		return "a\nb", nil
 	}
-	if _, err := analyticsAccessToken(t.Context()); err == nil {
+	if _, err := analyticsAccessTokenWithRunner(t.Context(), multiCfg); err == nil {
 		t.Fatal("expected multi-config error")
 	}
 
 	// Env override rejected.
 	t.Setenv("CLOUDSDK_AUTH_ACCESS_TOKEN", "bad")
-	if _, err := analyticsAccessToken(t.Context()); err == nil {
+	if _, err := analyticsAccessTokenWithRunner(t.Context(), happy); err == nil {
 		t.Fatal("expected env override error")
 	}
 }

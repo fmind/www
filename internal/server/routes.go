@@ -366,13 +366,13 @@ func (a *App) renderPage(
 ) {
 	props, err := a.renderer.BuildPageProps(page, meta.nonce, inlineScript)
 	if err != nil {
-		a.logger.ErrorContext(r.Context(), "build page props failed", "path", meta.path, "error", err)
+		a.logger.ErrorContext(r.Context(), "build page props failed", "path", logPath(meta.path), "error", err)
 		writeStaticBytes(w, r, []byte("Internal Server Error\n"), "text/plain; charset=utf-8", noCache, http.StatusInternalServerError, false)
 		return
 	}
 	var buf bytes.Buffer
 	if err := templates.RenderComponent(r.Context(), &buf, build(props)); err != nil {
-		a.logger.ErrorContext(r.Context(), "render template failed", "path", meta.path, "error", err)
+		a.logger.ErrorContext(r.Context(), "render template failed", "path", logPath(meta.path), "error", err)
 		writeStaticBytes(w, r, []byte("Internal Server Error\n"), "text/plain; charset=utf-8", noCache, http.StatusInternalServerError, false)
 		return
 	}

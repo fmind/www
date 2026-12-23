@@ -1,1 +1,9 @@
+* text=auto eol=lf
+*.templ text eol=lf
 *_templ.go linguist-generated=true
+*.ico binary
+*.jpg binary
+*.mp4 binary
+*.png binary
+*.webp binary
+*.woff2 binary

@@ -1,11 +1,57 @@
 package ops
 
 import (
+	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestPublishNewsShortCommitDoesNotPanic(t *testing.T) {
+	t.Parallel()
+	draftsDir := t.TempDir()
+	slug := "2026-12-23"
+	md := "- [Go Release](https://go.dev/blog/release): Announces a new Go release.\n"
+	id := computeDraftID(slug, "", md)
+	raw, err := json.Marshal(map[string]string{"id": id, "slug": slug, "base": "", "markdown": md})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(draftsDir, id+".json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := publishNewsWithDeps(t.Context(), id, newsPublishDeps{
+		draftsDir: draftsDir,
+		gitFn: func(_ context.Context, _ []byte, _ []string, args ...string) ([]byte, error) {
+			switch args[0] {
+			case "rev-parse":
+				return []byte(strings.Repeat("a", 40) + "\n"), nil
+			case "commit-tree":
+				return []byte("abc\n"), nil
+			case "diff-tree":
+				return []byte("content/news/" + slug + ".md\n"), nil
+			default:
+				return []byte("deadbeef\n"), nil
+			}
+		},
+		snapshotFn: func(_ context.Context, _, scratch string) (string, error) {
+			dir := filepath.Join(scratch, "content", "news")
+			if err := os.MkdirAll(dir, 0o750); err != nil {
+				return "", err
+			}
+			return dir, nil
+		},
+		webURLFn: func(context.Context) string { return "https://github.com/fmind/www" },
+	})
+	if err != nil {
+		t.Fatalf("publishNewsWithDeps failed on short commit: %v", err)
+	}
+	if !strings.Contains(out, "as abc.") {
+		t.Fatalf("unexpected publish output: %q", out)
+	}
+}
 
 func TestNewsGitSnapshotFromRepoRoot(t *testing.T) {
 	t.Chdir(filepath.Join("..", ".."))

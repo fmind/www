@@ -198,29 +198,44 @@ func TestListStaticFilesSymlinkedRootAndAtomicManifest(t *testing.T) {
 func TestVersionAlignment(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
-	srvRaw, err := os.ReadFile(filepath.Join(root, "server.json"))
+	ver, err := ReadServerVersion(filepath.Join(root, "server.json"))
 	if err != nil {
-		t.Fatalf("read server.json: %v", err)
+		t.Fatalf("ReadServerVersion(server.json): %v", err)
 	}
-	var srv struct {
-		Version string `json:"version"`
-	}
-	if err := json.Unmarshal(srvRaw, &srv); err != nil || srv.Version == "" {
-		t.Fatalf("parse server.json version: %v", err)
+	if !regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`).MatchString(ver) {
+		t.Fatalf("server.json version %q is not semver X.Y.Z", ver)
 	}
 	dfRaw, err := os.ReadFile(filepath.Join(root, "Dockerfile"))
 	if err != nil {
 		t.Fatalf("read Dockerfile: %v", err)
 	}
-	if m := regexp.MustCompile(`APP_VERSION=([0-9]+\.[0-9]+\.[0-9]+)`).FindSubmatch(dfRaw); len(m) != 2 || string(m[1]) != srv.Version {
-		t.Fatalf("Dockerfile APP_VERSION does not match server.json %s", srv.Version)
+	if !strings.Contains(string(dfRaw), "./cmd/www-ops version") {
+		t.Fatalf("Dockerfile must derive version via ./cmd/www-ops version")
+	}
+	if regexp.MustCompile(`APP_VERSION=[0-9]+\.[0-9]+\.[0-9]+`).Match(dfRaw) {
+		t.Fatalf("Dockerfile must not hardcode a duplicate APP_VERSION")
 	}
 	miseRaw, err := os.ReadFile(filepath.Join(root, "mise.toml"))
 	if err != nil {
 		t.Fatalf("read mise.toml: %v", err)
 	}
-	if m := regexp.MustCompile(`main\.version=([0-9]+\.[0-9]+\.[0-9]+)`).FindSubmatch(miseRaw); len(m) != 2 || string(m[1]) != srv.Version {
-		t.Fatalf("mise.toml build:binary version does not match server.json %s", srv.Version)
+	if !strings.Contains(string(miseRaw), "./cmd/www-ops version") {
+		t.Fatalf("mise.toml build:binary must derive version via ./cmd/www-ops version")
+	}
+	if regexp.MustCompile(`main\.version=[0-9]+\.[0-9]+\.[0-9]+`).Match(miseRaw) {
+		t.Fatalf("mise.toml must not hardcode a duplicate main.version")
+	}
+
+	tmp := t.TempDir()
+	badJSON := filepath.Join(tmp, "bad.json")
+	if err := os.WriteFile(badJSON, []byte(`{"version":"not-semver"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadServerVersion(badJSON); err == nil {
+		t.Fatal("expected invalid semver error from ReadServerVersion")
+	}
+	if _, err := ReadServerVersion(filepath.Join(tmp, "missing.json")); err == nil {
+		t.Fatal("expected missing file error from ReadServerVersion")
 	}
 }
 

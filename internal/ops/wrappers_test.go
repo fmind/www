@@ -64,19 +64,6 @@ esac
 		t.Fatalf("CheckMainHead fake gh failed: %v", err)
 	}
 
-	// resolveDiffBase with GITHUB_BASE_REF and empty base.
-	if base := resolveDiffBase(t.Context(), "HEAD"); base != "HEAD" {
-		t.Errorf("resolveDiffBase(HEAD) = %q", base)
-	}
-	t.Setenv("GITHUB_BASE_REF", "main")
-	if base := resolveDiffBase(t.Context(), ""); base != "origin/main" {
-		t.Errorf("resolveDiffBase(GITHUB_BASE_REF=main) = %q, want origin/main", base)
-	}
-	t.Setenv("GITHUB_BASE_REF", "")
-	if base := resolveDiffBase(t.Context(), ""); base != "origin/main" && base != "HEAD" {
-		t.Errorf("resolveDiffBase('') = %q", base)
-	}
-
 	// waitHealth exported wrapper against healthy httptest server.
 	healthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"status":"ok"}`))

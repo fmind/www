@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # check=error=true
 # Docs: https://docs.docker.com/reference/dockerfile/
 FROM scratch AS tailwind-amd64
@@ -16,7 +17,7 @@ FROM tailwind-${BUILDARCH} AS tailwind
 FROM --platform=$BUILDPLATFORM golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS build
 ARG TARGETOS
 ARG TARGETARCH
-ARG APP_VERSION=2.13.0
+ENV GOTOOLCHAIN=local
 WORKDIR /src
 COPY --from=tailwind /tailwindcss-extra /usr/local/bin/tailwindcss-extra
 COPY go.mod go.sum ./
@@ -30,7 +31,8 @@ RUN --mount=type=cache,target=/go/pkg/mod \
   --mount=type=cache,target=/root/.cache/go-build \
   templ generate \
   && tailwindcss-extra -i assets/css/input.css -o static/dist/styles.css --minify \
-  && CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" go build -trimpath -ldflags="-s -w -X main.version=${APP_VERSION}" -o /out/www ./cmd/www \
+  && ver="$(go run ./cmd/www-ops version)" \
+  && CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" go build -trimpath -ldflags="-s -w -X main.version=${ver}" -o /out/www ./cmd/www \
   && go run ./cmd/www-ops assets-manifest static /out/static-hashes.json \
   && find /src/content /src/static /out/static-hashes.json \
     ! -type l \( ! -perm -0444 -o -perm /0022 -o \( -type d ! -perm -0111 \) \) \

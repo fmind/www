@@ -1,5 +1,7 @@
 # www
 
+[![CI](https://github.com/fmind/www/actions/workflows/deploy.yml/badge.svg?branch=main)](https://github.com/fmind/www/actions/workflows/deploy.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-174EA6)](LICENSE)
+
 Personal website and portfolio of [Médéric Hurier (Fmind)](https://www.fmind.dev/), freelance AI Architect (AI agents, MLOps, security), publishing technical articles, [daily tech news](https://www.fmind.dev/news/), server-rendered decision tools, and read-only [agent and MCP endpoints](https://www.fmind.dev/agents) (`/mcp`, `/api/profile`, `/api/news`, `/llms.txt`, `/llms-full.txt`).
 
 Built with Go, `net/http`, `templ`, Tailwind CSS, DaisyUI, and `urfave/cli/v3` on Cloud Run (managed with `mise`, `gotestsum`, Playwright, and OpenTofu), with no client framework, database, or runtime CDN.
@@ -25,8 +27,10 @@ Open `http://localhost:8080` (`PORT=8081` overrides the port; `HOST=0.0.0.0` opt
 
 | Command                                        | Purpose                                                                                             |
 | ---------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `mise run all`                                 | Static checks, CSS build, Go tests, OCI build/scan/smoke, and Chromium journeys                     |
-| `mise run check`                               | Offline `check:local` + network `check:network` (Go/npm/Trivy + OpenTofu)                           |
+| `mise run all`                                 | Offline checks, network scans, CSS build, Go tests, OCI build/scan/smoke, and Chromium journeys     |
+| `mise run check`                               | Offline static checks (`check:local`: format, lint, leaks, images, links, tasks, typos, actions)    |
+| `mise run vuln`                                | Online Go (`govulncheck`) and `.mise/locks/` (`trivy fs`) vulnerability scans                       |
+| `mise run upgrade`                             | Upgrade Go dependencies within compatible majors and tidy `go.mod`                                  |
 | `mise run test`                                | Offline Go tests via `gotestsum` (`-race -count=1 -shuffle=on`)                                     |
 | `mise run test:browser` / `test:browser:cross` | Chromium journeys (`:8096`), or Firefox/WebKit smoke (`:8097`, after `install:browser:cross`)       |
 | `mise run test:lighthouse:local`               | 18-audit desktop/mobile Lighthouse matrix (`:8098`, `tmp/lighthouse/`; score `1` in every category) |

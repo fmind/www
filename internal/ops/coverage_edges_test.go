@@ -386,5 +386,4 @@ func TestOpsEdgeCasesForCriticalContracts(t *testing.T) {
 	if err := SmokeImage(t.Context(), t.TempDir()+"/missing.tar"); err == nil {
 		t.Error("SmokeImage missing archive should fail")
 	}
-	_ = json.Valid([]byte("{}"))
 }

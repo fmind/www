@@ -7,12 +7,16 @@ output: [summary, failure, execution_out]
 pre-commit:
   jobs:
     - name: format docs and config
-      glob: "**/*.{cjs,json,md,mjs,toml,yaml,yml}"
-      run: mise run format:dprint -- {staged_files}
+      glob: "**/*.{cjs,js,json,jsonc,md,mjs,toml,yaml,yml}"
+      run: dprint fmt --allow-no-files -- {staged_files}
+      stage_fixed: true
+    - name: format templ
+      glob: "**/*.templ"
+      run: templ fmt {staged_files}
       stage_fixed: true
     - name: format Go
       glob: "**/*.go"
-      run: mise run format:go -- {staged_files}
+      run: golangci-lint fmt -- {staged_files}
       stage_fixed: true
     - name: format OpenTofu
       glob: "infra/**/*.{tf,tofu,tfvars,tftest.hcl,tofutest.hcl}"

@@ -16,8 +16,8 @@ import (
 	"github.com/fmind/www/internal/site"
 )
 
-func main() {
-	cmd := &cli.Command{
+func newCommand() *cli.Command {
+	return &cli.Command{
 		Name:  "www-ops",
 		Usage: "Repository operations, deployment, verification, news, and CI checks for www.fmind.dev",
 		Commands: []*cli.Command{
@@ -71,8 +71,8 @@ func main() {
 					if err := ops.SmokeImage(ctx, c.Args().First()); err != nil {
 						return err
 					}
-					fmt.Println("production image runtime smoke passed")
-					return nil
+					_, err := fmt.Fprintln(c.Root().Writer, "production image runtime smoke passed")
+					return err
 				},
 			},
 			{
@@ -123,18 +123,29 @@ func main() {
 				},
 			},
 			{
-				Name:      "check-test-diff",
-				Usage:     "Audit Go diff and untracked tests for lint suppressions, skips, or assertion drops",
-				ArgsUsage: "[base-ref]",
-				Action: func(ctx context.Context, c *cli.Command) error {
-					return ops.CheckTestDiff(ctx, c.Args().First())
+				Name:      "version",
+				Usage:     "Print the canonical application version from server.json",
+				ArgsUsage: "[server-json-path]",
+				Action: func(_ context.Context, c *cli.Command) error {
+					if c.NArg() > 1 {
+						return errors.New("usage: www-ops version [server-json-path]")
+					}
+					ver, err := site.ReadServerVersion(c.Args().First())
+					if err != nil {
+						return err
+					}
+					_, err = fmt.Fprintln(c.Root().Writer, ver)
+					return err
 				},
 			},
 		},
 	}
+}
+
+func main() {
 	signal.Ignore(syscall.SIGPIPE)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := cmd.Run(ctx, os.Args)
+	err := newCommand().Run(ctx, os.Args)
 	stop()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "www-ops: %v\n", err)

@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -294,23 +297,44 @@ func (p *PortfolioServer) NewHTTPHandler(_ site.Environment, logger *slog.Logger
 }
 
 func isAllowedHost(hostHeader string, allowed []string) bool {
-	if hostHeader == "" {
+	host := extractHost(hostHeader)
+	if host == "" {
 		return false
 	}
-	host := extractHost(hostHeader)
 	return slices.Contains(allowed, host)
+}
+
+func parseHostIPv6(raw string) string {
+	addr, err := netip.ParseAddr(raw)
+	if err != nil || addr.Zone() != "" {
+		return ""
+	}
+	return strings.ToLower(addr.String())
 }
 
 func extractHost(hostPort string) string {
 	h := strings.TrimSpace(hostPort)
-	if strings.HasPrefix(h, "[") {
-		if end := strings.IndexByte(h, ']'); end >= 0 {
-			return strings.ToLower(h[1:end])
-		}
-		return strings.ToLower(h)
+	if h == "" {
+		return ""
 	}
-	if idx := strings.IndexByte(h, ':'); idx >= 0 {
-		h = h[:idx]
+	if host, port, err := net.SplitHostPort(h); err == nil {
+		p, perr := strconv.Atoi(port)
+		if perr != nil || p < 1 || p > 65535 || host == "" {
+			return ""
+		}
+		if strings.Contains(host, ":") {
+			return parseHostIPv6(host)
+		}
+		if strings.ContainsAny(host, "[]") {
+			return ""
+		}
+		return strings.ToLower(strings.TrimRight(host, "."))
+	}
+	if strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
+		return parseHostIPv6(h[1 : len(h)-1])
+	}
+	if strings.ContainsAny(h, ":[]") {
+		return ""
 	}
 	return strings.ToLower(strings.TrimRight(h, "."))
 }

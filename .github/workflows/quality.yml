@@ -1,4 +1,5 @@
-# https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+# Docs: https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax
 name: Browser and Lighthouse qualification
 run-name: Browser and Lighthouse (${{ inputs.target || 'local' }})
 on:
@@ -17,6 +18,7 @@ concurrency:
   group: quality-${{ github.ref }}-${{ inputs.target || 'local' }}
   cancel-in-progress: true
 env:
+  GOTOOLCHAIN: local
   MISE_LOCKED: "1"
   BROWSER_BASE_URL: ${{ inputs.target == 'production' && 'https://www.fmind.dev' || '' }}
   QUALITY_TARGET: ${{ inputs.target || 'local' }}

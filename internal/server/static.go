@@ -28,8 +28,9 @@ func (a *App) serveStaticAsset(w http.ResponseWriter, r *http.Request, rawAssetP
 	}
 	etag := `"` + digest + `"`
 
-	if ifMatch, exists := r.Header["If-Match"]; exists && len(ifMatch) > 0 {
-		if !StrongETagMatches(ifMatch[0], etag) {
+	ifMatch := r.Header.Values("If-Match")
+	if len(ifMatch) > 0 {
+		if !StrongETagMatches(strings.Join(ifMatch, ","), etag) {
 			h := w.Header()
 			h.Set("Cache-Control", cacheControl)
 			h.Set("ETag", etag)
@@ -37,7 +38,8 @@ func (a *App) serveStaticAsset(w http.ResponseWriter, r *http.Request, rawAssetP
 			return
 		}
 	}
-	if ETagMatches(r.Header.Get("If-None-Match"), etag) {
+	ifNoneMatch := r.Header.Values("If-None-Match")
+	if ETagMatches(strings.Join(ifNoneMatch, ","), etag) {
 		h := w.Header()
 		h.Set("Cache-Control", cacheControl)
 		h.Set("ETag", etag)
@@ -68,8 +70,20 @@ func (a *App) serveStaticAsset(w http.ResponseWriter, r *http.Request, rawAssetP
 	h.Set("Cache-Control", cacheControl)
 	h.Set("ETag", etag)
 	h.Set("Content-Type", contentType)
+	serveReq := r
+	if len(ifMatch) > 1 || len(ifNoneMatch) > 1 {
+		cloned := *r
+		cloned.Header = r.Header.Clone()
+		if len(ifMatch) > 1 {
+			cloned.Header.Set("If-Match", strings.Join(ifMatch, ", "))
+		}
+		if len(ifNoneMatch) > 1 {
+			cloned.Header.Set("If-None-Match", strings.Join(ifNoneMatch, ", "))
+		}
+		serveReq = &cloned
+	}
 	// http.ServeContent handles Range (206), unsatisfiable Range (416), If-Range, Accept-Ranges, and HEAD.
-	http.ServeContent(w, r, filepath.Base(rel), time.Time{}, f)
+	http.ServeContent(w, serveReq, filepath.Base(rel), time.Time{}, f)
 }
 
 func openStaticRoot(staticDir string) (*os.Root, error) {

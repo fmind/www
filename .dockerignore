@@ -8,6 +8,7 @@
 !go.mod
 !go.sum
 !internal
+!server.json
 !static
 # Generated files inside the allowed directories; the image builds its own stylesheet.
 static/dist

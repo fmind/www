@@ -60,8 +60,11 @@ func configFromCLI(c *cli.Command, fallback func(string) (string, bool)) (site.C
 	return site.LoadConfig(lookup)
 }
 
-func main() {
-	cmd := &cli.Command{
+func newCommand(action cli.ActionFunc) *cli.Command {
+	if action == nil {
+		action = runServer
+	}
+	return &cli.Command{
 		Name:    "www",
 		Usage:   "Serve www.fmind.dev portfolio, articles, news, decision tools, and MCP server",
 		Version: resolveVersion(),
@@ -87,9 +90,12 @@ func main() {
 				Sources: cli.EnvVars("GOOGLE_CLOUD_PROJECT"),
 			},
 		},
-		Action: runServer,
+		Action: action,
 	}
-	if err := cmd.Run(context.Background(), os.Args); err != nil {
+}
+
+func main() {
+	if err := newCommand(runServer).Run(context.Background(), os.Args); err != nil {
 		fmt.Fprintf(os.Stderr, "www: %v\n", err)
 		os.Exit(1)
 	}

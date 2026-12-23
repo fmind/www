@@ -423,13 +423,21 @@ func TestMCPToolFiltersErrorsAndHostHelpers(t *testing.T) {
 	if !isAllowedHost("www.fmind.dev:443", []string{"www.fmind.dev"}) {
 		t.Error("host with port should match")
 	}
+	if !isAllowedHost("[::1]:8080", []string{"::1"}) || !isAllowedHost("[::1]", []string{"::1"}) {
+		t.Error("IPv6 loopback host should match")
+	}
 	if got := extractHost("[::1]:8080"); got != "::1" {
 		t.Errorf("extractHost([::1]:8080) = %q, want ::1", got)
 	}
-	if got := extractHost("[bad"); got != "[bad" {
-		t.Errorf("extractHost([bad) = %q, want [bad", got)
-	}
 	if got := extractHost("LOCALHOST:8080"); got != "localhost" {
 		t.Errorf("extractHost(LOCALHOST:8080) = %q, want localhost", got)
+	}
+	for _, badHost := range []string{"[bad", "[::1]evil", "www.fmind.dev:garbage", "www.fmind.dev:1:2", "www.fmind.dev:99999"} {
+		if got := extractHost(badHost); got != "" {
+			t.Errorf("extractHost(%q) = %q, want empty (fail closed)", badHost, got)
+		}
+		if isAllowedHost(badHost, []string{"www.fmind.dev", "::1"}) {
+			t.Errorf("malformed host %q must be rejected", badHost)
+		}
 	}
 }

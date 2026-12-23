@@ -369,7 +369,9 @@ func SummarizeAnalytics(events []AnalyticsEvent, end time.Time, days int, loc *t
 	}
 }
 
-var gcloudOutputFn = func(ctx context.Context, args ...string) (string, error) {
+type gcloudRunner func(ctx context.Context, args ...string) (string, error)
+
+func defaultGcloudOutput(ctx context.Context, args ...string) (string, error) {
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	full := append(slices.Clone(args), "--quiet")
@@ -380,32 +382,32 @@ var gcloudOutputFn = func(ctx context.Context, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-func gcloudValue(ctx context.Context, args ...string) (string, error) {
-	return gcloudOutputFn(ctx, args...)
+func analyticsAccessToken(ctx context.Context) (string, error) {
+	return analyticsAccessTokenWithRunner(ctx, defaultGcloudOutput)
 }
 
-func analyticsAccessToken(ctx context.Context) (string, error) {
+func analyticsAccessTokenWithRunner(ctx context.Context, run gcloudRunner) (string, error) {
 	for _, k := range []string{"CLOUDSDK_AUTH_ACCESS_TOKEN", "CLOUDSDK_AUTH_ACCESS_TOKEN_FILE", "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE", "CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT"} {
 		if os.Getenv(k) != "" {
 			return "", errors.New("credential override present; review effective gcloud identity")
 		}
 	}
-	cfg, err := gcloudValue(ctx, "config", "configurations", "list", "--filter=is_active:true", "--format=value(name)")
+	cfg, err := run(ctx, "config", "configurations", "list", "--filter=is_active:true", "--format=value(name)")
 	if err != nil || cfg == "" || strings.Contains(cfg, "\n") {
 		return "", errors.New("expected one active gcloud configuration")
 	}
 	base := []string{"--configuration=" + cfg, "--project=" + AnalyticsProject, "--billing-project=" + AnalyticsProject}
 	for _, name := range []string{"auth/impersonate_service_account", "auth/access_token_file", "auth/credential_file_override"} {
-		v, err := gcloudValue(ctx, append(slices.Clone(base), "config", "get", name)...)
+		v, err := run(ctx, append(slices.Clone(base), "config", "get", name)...)
 		if err != nil || (v != "" && v != "(unset)") {
 			return "", errors.New("credential override configured; review effective gcloud identity")
 		}
 	}
-	acct, err := gcloudValue(ctx, append(slices.Clone(base), "config", "get", "account")...)
+	acct, err := run(ctx, append(slices.Clone(base), "config", "get", "account")...)
 	if err != nil || acct == "" || acct == "(unset)" {
 		return "", errors.New("no gcloud account selected")
 	}
-	tok, err := gcloudValue(ctx, append(slices.Clone(base), "--account="+acct, "auth", "print-access-token")...)
+	tok, err := run(ctx, append(slices.Clone(base), "--account="+acct, "auth", "print-access-token")...)
 	if err != nil || tok == "" {
 		return "", errors.New("gcloud returned no access token")
 	}

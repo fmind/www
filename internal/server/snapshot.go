@@ -258,7 +258,7 @@ func serveSnapshot(w http.ResponseWriter, r *http.Request, snap Snapshot, conten
 		h.Set(k, v)
 	}
 	h.Set("ETag", snap.ETag)
-	if ETagMatches(r.Header.Get("If-None-Match"), snap.ETag) {
+	if ETagMatches(strings.Join(r.Header.Values("If-None-Match"), ","), snap.ETag) {
 		h.Set("Cache-Control", cacheControl)
 		if cors {
 			h.Set("Access-Control-Allow-Origin", "*")

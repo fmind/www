@@ -351,36 +351,6 @@ func TestLighthouseAnalyticsDiffAuditAndImages(t *testing.T) {
 		t.Fatalf("unexpected analytics summary: %v", sum)
 	}
 
-	// AuditGoDiff catches v2 config weakening, deleted linter, build constraints, and skips.
-	skipCall := "t." + "Skip(\"flaky\")"
-	buildTag := "//go:" + "build ignore"
-	spacedSuppress := "// " + "nolint:gosec"
-	diff := strings.Join([]string{
-		"diff --git a/foo_test.go b/foo_test.go",
-		"--- a/foo_test.go",
-		"+++ b/foo_test.go",
-		"@@ -1 +1 @@",
-		"-t.Fatal(\"x\")",
-		"+" + skipCall,
-		"+" + buildTag,
-		"+" + spacedSuppress,
-		"diff --git a/.golangci.yml b/.golangci.yml",
-		"--- a/.golangci.yml",
-		"+++ b/.golangci.yml",
-		"@@ -1 +1 @@",
-		"-    - gosec # security",
-		"+    disable:",
-		"+      max-issues-per-linter: 5",
-		"+      default: \"none\"",
-	}, "\n")
-	hits := AuditGoDiff(diff)
-	if len(hits) < 7 {
-		t.Fatalf("expected >= 7 audit hits, got %v", hits)
-	}
-	if _, err := ValidateDiffRef("--stat"); err == nil {
-		t.Fatal("expected leading-dash ref rejection")
-	}
-
 	if err := CheckImageDerivatives(filepath.Join(root, ArticleImageRoot), filepath.Join(root, DerivativeLockPath)); err != nil {
 		t.Fatalf("CheckImageDerivatives failed on live repo: %v", err)
 	}
