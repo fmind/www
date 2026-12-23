@@ -12,12 +12,12 @@ metadata:
 
 # Website Analytics
 
-Query the cookieless BigQuery export (all HTML GET responses regardless of consent) from the repo root via [scripts/website_analytics.py](../../../scripts/website_analytics.py):
+Query the cookieless BigQuery export (all HTML GET responses regardless of consent) from the repo root via [internal/ops/analytics.go](../../../internal/ops/analytics.go):
 
 ```bash
-uv run --locked python -m scripts.website_analytics
-uv run --locked python -m scripts.website_analytics --days 28
-uv run --locked python -m scripts.website_analytics --days 7 --end-date YYYY-MM-DD --timezone Europe/Paris
+go run ./cmd/www-ops analytics
+go run ./cmd/www-ops analytics --days 28
+go run ./cmd/www-ops analytics --days 7 --end-date YYYY-MM-DD --timezone Europe/Paris
 ```
 
 - **Pin identity and partitions**: defaults compare the last 7 complete days vs. the prior 7 in `Europe/Paris` (`--end-date` is exclusive). The script pins active `gcloud` identity/project/quota, rejects credential overrides, and reads only covered UTC partitions at zero query cost; never switch accounts, widen IAM, enable APIs, or change collection.

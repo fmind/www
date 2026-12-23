@@ -1,0 +1,398 @@
+package ops
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/fmind/www/internal/site"
+)
+
+type stubRoundTripper struct {
+	fn func(*http.Request) (*http.Response, error)
+}
+
+func (s stubRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
+	return s.fn(r)
+}
+
+func TestNewsURLAndFetchHelpers(t *testing.T) {
+	t.Parallel()
+	for _, raw := range []string{"http://example.com/a", "https://example.com:8443/a", "https://user:pass@example.com/a"} {
+		u, _ := url.Parse(raw)
+		if err := validateHTTPSURL(u); err == nil {
+			t.Errorf("validateHTTPSURL(%q) should fail", raw)
+		}
+	}
+	u, _ := url.Parse("https://example.com/a")
+	if err := validateHTTPSURL(u); err != nil {
+		t.Errorf("validateHTTPSURL valid failed: %v", err)
+	}
+	if !isSharedHost("https://foo.notion.site/bar") || isSharedHost("https://example.com/a") {
+		t.Error("isSharedHost mismatch")
+	}
+	if !isShortenerHost("https://t.co/abc") || isShortenerHost("https://example.com/a") {
+		t.Error("isShortenerHost mismatch")
+	}
+
+	client := &http.Client{
+		Transport: stubRoundTripper{fn: func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			switch r.URL.Host {
+			case "t.co":
+				rec.Header().Set("Location", "https://example.org/resolved")
+				rec.WriteHeader(http.StatusFound)
+			case "missing.example":
+				rec.WriteHeader(http.StatusNotFound)
+			default:
+				_, _ = rec.WriteString(`<html><head><title>Example</title><meta name="description" content="Desc"></head><body>Hello world</body></html>`)
+			}
+			resp := rec.Result()
+			resp.Request = r
+			return resp, nil
+		}},
+	}
+
+	finalURL, body, err := fetchNewsText(t.Context(), client, "https://example.org/post")
+	if err != nil || !strings.Contains(body, "Example") || finalURL != "https://example.org/post" {
+		t.Fatalf("fetchNewsText failed: url=%q err=%v", finalURL, err)
+	}
+	if _, _, err := fetchNewsText(t.Context(), client, "https://missing.example/404"); err == nil {
+		t.Error("fetchNewsText 404 should fail")
+	}
+	if _, _, err := fetchNewsText(t.Context(), client, "http://insecure.example/"); err == nil {
+		t.Error("fetchNewsText http should fail")
+	}
+
+	// prepareNewsWithClient against temp news dir.
+	newsDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(newsDir, "2026-12-20.md"), []byte("- [Existing](https://existing.example/post): Summarizes an existing published link.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	results, err := prepareNewsWithClient(t.Context(), client, []string{
+		"://invalid",
+		"https://existing.example/post",
+		"https://example.org/post",
+		"https://example.org/post",
+		"https://missing.example/404",
+		"https://t.co/abc",
+		"https://docs.google.com/document/d/123",
+	}, newsDir)
+	if err != nil || len(results) != 7 {
+		t.Fatalf("prepareNewsWithClient len=%d err=%v", len(results), err)
+	}
+	if results[0]["status"] != "invalid" || results[1]["status"] != "duplicate" || results[3]["status"] != "duplicate" || results[4]["status"] != "fetch_error" || results[6]["shared_host"] != "true" {
+		t.Errorf("unexpected prepare results: %+v", results)
+	}
+	if newsSkipReason(results[0]) == "" || newsSkipReason(results[2]) != "" || newsSkipReason(results[6]) == "" {
+		t.Errorf("unexpected newsSkipReason: %q %q %q", newsSkipReason(results[0]), newsSkipReason(results[2]), newsSkipReason(results[6]))
+	}
+}
+
+func TestNewsDraftAndPublishFlows(t *testing.T) {
+	t.Parallel()
+	if _, err := resolveDraftSlug("bad-date"); err == nil {
+		t.Error("invalid slug should fail")
+	}
+	if slug, err := resolveDraftSlug("2026-12-22"); err != nil || slug != "2026-12-22" {
+		t.Fatalf("resolveDraftSlug = %q %v", slug, err)
+	}
+	if slug, err := resolveDraftSlug(""); err != nil || slug == "" {
+		t.Fatalf("resolveDraftSlug default = %q %v", slug, err)
+	}
+	if got := (writerInfraError{msg: "down"}).Error(); got != "down" {
+		t.Errorf("writerInfraError = %q", got)
+	}
+	if got := mustJSON(make(chan int)); got != "[]" {
+		t.Errorf("mustJSON unmarshalable = %q, want []", got)
+	}
+
+	// Skill rules extraction matching real SKILL.md format.
+	skill := "## Format\nUse one line per link.\n## Procedure\n1. **Write each line from facts**: Keep them concise.\n1. **Order by developer impact**: Put best first.\n"
+	rules, err := extractNewsWriterRules(skill)
+	if err != nil || !strings.Contains(rules, "Use one line") {
+		t.Fatalf("extractNewsWriterRules failed: %q %v", rules, err)
+	}
+	if _, err := extractNewsWriterRules("missing sections"); err == nil {
+		t.Error("expected missing skill section error")
+	}
+
+	// Prune old drafts.
+	draftsDir := t.TempDir()
+	oldFile := filepath.Join(draftsDir, "old.json")
+	if err := os.WriteFile(oldFile, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oldTime := time.Now().Add(-30 * 24 * time.Hour)
+	_ = os.Chtimes(oldFile, oldTime, oldTime)
+	pruneOldDrafts(draftsDir, time.Now())
+	if _, err := os.Stat(oldFile); !errors.Is(err, os.ErrNotExist) {
+		t.Error("old draft should be pruned")
+	}
+
+	// DraftNews with fake deps.
+	skillPath := filepath.Join(t.TempDir(), "SKILL.md")
+	if err := os.WriteFile(skillPath, []byte(skill), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	snapNews := filepath.Join(t.TempDir(), "news")
+	if err := os.MkdirAll(snapNews, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	targetURL := "https://example.org/release"
+	var draftID string
+	preview, err := draftNewsWithDeps(t.Context(), []string{targetURL}, "prefer crisp title", "2026-12-22", newsDraftDeps{
+		draftsDir: draftsDir,
+		skillPath: skillPath,
+		gitFn: func(_ context.Context, _ []byte, _ []string, args ...string) ([]byte, error) {
+			if args[0] == "rev-parse" {
+				return []byte(strings.Repeat("a", 40) + "\n"), nil
+			}
+			return nil, nil
+		},
+		snapshotFn: func(context.Context, string, string) (string, error) { return snapNews, nil },
+		prepareFn: func(context.Context, []string, string) ([]map[string]string, error) {
+			return []map[string]string{{"status": "ok", "url": targetURL, "title": "Example Release", "description": "Releases something new."}}, nil
+		},
+		writerFn: func(_ context.Context, prompt string) (map[string]any, error) {
+			if !strings.Contains(prompt, "prefer crisp title") {
+				return nil, errors.New("feedback missing from prompt")
+			}
+			return map[string]any{
+				"items": []any{
+					map[string]any{"url": targetURL, "title": "Example Release", "description": "Releases a clean example update."},
+				},
+				"unverified": []any{},
+			}, nil
+		},
+	})
+	if err != nil || !strings.Contains(preview, "Draft ") {
+		t.Fatalf("draftNewsWithDeps failed: err=%v preview=%q", err, preview)
+	}
+	// Extract draft ID from preview.
+	fields := strings.Fields(preview)
+	draftID = fields[1]
+
+	// PublishNews with fake deps.
+	pubSnap := filepath.Join(t.TempDir(), "pubnews")
+	if err := os.MkdirAll(pubSnap, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	newCommit := strings.Repeat("c", 40)
+	pubMsg, err := publishNewsWithDeps(t.Context(), draftID, newsPublishDeps{
+		draftsDir: draftsDir,
+		snapshotFn: func(context.Context, string, string) (string, error) {
+			return pubSnap, nil
+		},
+		webURLFn: func(context.Context) string { return "https://github.com/fmind/www" },
+		gitFn: func(_ context.Context, _ []byte, _ []string, args ...string) ([]byte, error) {
+			switch args[0] {
+			case "rev-parse":
+				return []byte(strings.Repeat("a", 40) + "\n"), nil
+			case "hash-object":
+				return []byte(strings.Repeat("d", 40) + "\n"), nil
+			case "write-tree":
+				return []byte(strings.Repeat("e", 40) + "\n"), nil
+			case "commit-tree":
+				return []byte(newCommit + "\n"), nil
+			case "diff-tree":
+				return []byte("content/news/2026-12-22.md\n"), nil
+			default:
+				return nil, nil
+			}
+		},
+	})
+	if err != nil || !strings.Contains(pubMsg, "Published the 2026-12-22 edition") {
+		t.Fatalf("publishNewsWithDeps failed: err=%v msg=%q", err, pubMsg)
+	}
+
+	// Integrity mismatch rejected.
+	badID := strings.Repeat("0", 12)
+	if err := os.WriteFile(filepath.Join(draftsDir, badID+".json"), []byte(mustJSON(map[string]string{"slug": "2026-12-22", "base": "", "markdown": "x"})), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := loadAndVerifyDraftRecordFrom(draftsDir, badID); err == nil {
+		t.Error("expected draft integrity check failure")
+	}
+	if _, _, err := loadAndVerifyDraftRecordFrom(draftsDir, "not-hex"); err == nil {
+		t.Error("expected invalid draft ID error")
+	}
+	// Ensure newsItemsEqual detects diffs.
+	a := []site.NewsItem{{Title: "A", URL: "https://a.example", Description: "Desc."}}
+	b := []site.NewsItem{{Title: "B", URL: "https://a.example", Description: "Desc."}}
+	if newsItemsEqual(a, b) || !newsItemsEqual(a, a) {
+		t.Error("newsItemsEqual mismatch")
+	}
+	// Ensure draft preview renders skipped section cleanly.
+	ed := site.NewsEdition{Slug: "2026-12-22", Items: a}
+	if !strings.Contains(formatDraftPreview(draftID, ed, 0, [][2]string{{"https://x.example", "dup"}}), "Skipped:") {
+		t.Error("formatDraftPreview missing Skipped section")
+	}
+
+	// No new links error formatting.
+	if err := formatNoNewLinksError("2026-12-22", [][2]string{{"https://x.example", "duplicate"}}); err == nil || !strings.Contains(err.Error(), "no new link") {
+		t.Errorf("unexpected formatNoNewLinksError: %v", err)
+	}
+
+	// loadExistingEditionState on an existing edition preserves items and emits updated frontmatter.
+	existDir := t.TempDir()
+	existContent := "- [Existing](https://existing.example/post): Summarizes an existing published link.\n"
+	if err := os.WriteFile(filepath.Join(existDir, "2026-12-22.md"), []byte(existContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	existRoot, err := os.OpenRoot(existDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = existRoot.Close() }()
+	base, items, fm, err := loadExistingEditionState(existRoot, "2026-12-22")
+	if err != nil || base == "" || len(items) != 1 || !strings.Contains(fm, "updated = ") {
+		t.Fatalf("loadExistingEditionState failed: base=%d items=%d fm=%q err=%v", len(base), len(items), fm, err)
+	}
+
+	// Retry once on validation error then succeed, and fail after two bad outputs.
+	attempt := 0
+	retryDir := t.TempDir()
+	retryRoot, err := os.OpenRoot(retryDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = retryRoot.Close() }()
+	facts := []map[string]string{{"status": "ok", "url": targetURL, "title": "T"}}
+	mdOut, _, _, noNewOut, err := draftNewsWithRetriesFn(t.Context(), retryRoot, retryDir, "2026-12-22", rules, "", "", nil, facts, []string{targetURL}, func(context.Context, string) (map[string]any, error) {
+		attempt++
+		if attempt == 1 {
+			return map[string]any{"items": []any{}, "unverified": []any{}}, nil
+		}
+		return map[string]any{
+			"items":      []any{map[string]any{"url": targetURL, "title": "Example Release", "description": "Releases a clean example update."}},
+			"unverified": []any{},
+		}, nil
+	})
+	if err != nil {
+		t.Fatalf("draftNewsWithRetriesFn should succeed or return noNew: %v (md=%d noNew=%t)", err, len(mdOut), noNewOut)
+	}
+	mdOut, _, _, noNewOut, err = draftNewsWithRetriesFn(t.Context(), retryRoot, retryDir, "2026-12-22", rules, "", "", nil, facts, []string{targetURL}, func(context.Context, string) (map[string]any, error) {
+		return map[string]any{"bad": "schema"}, nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "failed validation twice") || mdOut != "" || noNewOut {
+		t.Fatalf("expected double-validation failure, got %v", err)
+	}
+
+	// newPublicHTTPClient refuses loopback SSRF without contacting any server.
+	pubClient, closeIdle := newPublicHTTPClient()
+	defer closeIdle()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://127.0.0.1/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := pubClient.Do(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "non-global") {
+		t.Fatalf("expected SSRF non-global block, got %v", err)
+	}
+
+	// Check gitBytes/githubWebURL in a dedicated repo-root test (TestNewsGitSnapshotFromRepoRoot).
+
+	// Draft no-new-links path.
+	if _, err := draftNewsWithDeps(t.Context(), []string{targetURL}, "", "2026-12-22", newsDraftDeps{
+		draftsDir: draftsDir,
+		skillPath: skillPath,
+		gitFn: func(_ context.Context, _ []byte, _ []string, args ...string) ([]byte, error) {
+			if args[0] == "rev-parse" {
+				return []byte(strings.Repeat("a", 40) + "\n"), nil
+			}
+			return nil, nil
+		},
+		snapshotFn: func(context.Context, string, string) (string, error) { return snapNews, nil },
+		prepareFn: func(context.Context, []string, string) ([]map[string]string, error) {
+			return []map[string]string{{"status": "duplicate", "url": targetURL, "edition": "2026-12-20"}}, nil
+		},
+		writerFn: nil,
+	}); err == nil || !strings.Contains(err.Error(), "no new link") {
+		t.Fatalf("expected no-new-link error, got %v", err)
+	}
+	// PublishNews changed-on-main conflict.
+	conflictMD := "- [Example Release](https://example.org/release): Releases a clean example update.\n"
+	conflictID := computeDraftID("2026-12-22", "", conflictMD)
+	conflictRec := mustJSON(map[string]string{"id": conflictID, "slug": "2026-12-22", "base": "", "markdown": conflictMD})
+	if err := os.WriteFile(filepath.Join(draftsDir, conflictID+".json"), []byte(conflictRec), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	conflictSnap := t.TempDir()
+	if err := os.WriteFile(filepath.Join(conflictSnap, "2026-12-22.md"), []byte(existContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := publishNewsWithDeps(t.Context(), conflictID, newsPublishDeps{
+		draftsDir:  draftsDir,
+		snapshotFn: func(context.Context, string, string) (string, error) { return conflictSnap, nil },
+		webURLFn:   func(context.Context) string { return "" },
+		gitFn: func(_ context.Context, _ []byte, _ []string, args ...string) ([]byte, error) {
+			if args[0] == "rev-parse" {
+				return []byte(strings.Repeat("a", 40) + "\n"), nil
+			}
+			return nil, nil
+		},
+	}); err == nil || !strings.Contains(err.Error(), "changed on main") {
+		t.Fatalf("expected changed-on-main conflict, got %v", err)
+	}
+
+	// Draft where all new links are held back as unverified (fresh empty snapshot).
+	unvSnap := t.TempDir()
+	if _, err := draftNewsWithDeps(t.Context(), []string{targetURL}, "", "2026-12-22", newsDraftDeps{
+		draftsDir: draftsDir,
+		skillPath: skillPath,
+		gitFn: func(_ context.Context, _ []byte, _ []string, args ...string) ([]byte, error) {
+			if args[0] == "rev-parse" {
+				return []byte(strings.Repeat("a", 40) + "\n"), nil
+			}
+			return nil, nil
+		},
+		snapshotFn: func(context.Context, string, string) (string, error) { return unvSnap, nil },
+		prepareFn: func(context.Context, []string, string) ([]map[string]string, error) {
+			return []map[string]string{{"status": "ok", "url": targetURL, "title": "T", "excerpt": "E"}}, nil
+		},
+		writerFn: func(context.Context, string) (map[string]any, error) {
+			return map[string]any{
+				"items":      []any{},
+				"unverified": []any{map[string]any{"url": targetURL, "reason": "insufficient detail"}},
+			}, nil
+		},
+	}); err == nil || !strings.Contains(err.Error(), "no new link") {
+		t.Errorf("expected no-new-link error when all held unverified, got %v", err)
+	}
+
+	// PublishNews rejecting invalid markdown.
+	badMD := "not a valid news line\n"
+	badDraftID := computeDraftID("2026-12-22", "", badMD)
+	badDraftRec := mustJSON(map[string]string{"id": badDraftID, "slug": "2026-12-22", "base": "", "markdown": badMD})
+	if err := os.WriteFile(filepath.Join(draftsDir, badDraftID+".json"), []byte(badDraftRec), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	emptySnap := t.TempDir()
+	if _, err := publishNewsWithDeps(t.Context(), badDraftID, newsPublishDeps{
+		draftsDir:  draftsDir,
+		snapshotFn: func(context.Context, string, string) (string, error) { return emptySnap, nil },
+		webURLFn:   func(context.Context) string { return "" },
+		gitFn: func(_ context.Context, _ []byte, _ []string, args ...string) ([]byte, error) {
+			if args[0] == "rev-parse" {
+				return []byte(strings.Repeat("a", 40) + "\n"), nil
+			}
+			return nil, nil
+		},
+	}); err == nil || !strings.Contains(err.Error(), "validation") {
+		t.Errorf("expected invalid markdown rejection, got %v", err)
+	}
+
+	_ = json.Valid([]byte("{}"))
+}

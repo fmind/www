@@ -1,0 +1,399 @@
+package sites
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestCompareHostingDefaultsAndValidation(t *testing.T) {
+	t.Parallel()
+	res, err := CompareHosting(map[string]string{})
+	if err != nil {
+		t.Fatalf("CompareHosting({}): %v", err)
+	}
+	if res.ScenarioURL == "" || !strings.HasPrefix(res.ScenarioURL, "https://www.fmind.dev/sites/llm-self-hosting/") {
+		t.Fatalf("unexpected scenario_url: %q", res.ScenarioURL)
+	}
+	if len(res.Models) == 0 || len(res.NodePools) == 0 || len(res.APIs) == 0 || len(res.Presets) == 0 {
+		t.Fatalf("empty catalogs: models=%d nodes=%d apis=%d presets=%d", len(res.Models), len(res.NodePools), len(res.APIs), len(res.Presets))
+	}
+
+	if _, err := CompareHosting(map[string]string{"bogus": "1"}); err == nil {
+		t.Fatal("expected unknown parameter error")
+	}
+	if _, err := CompareHosting(map[string]string{"model": " "}); err == nil {
+		t.Fatal("expected whitespace-only value error")
+	}
+	if _, err := CompareHosting(map[string]string{"preset": "document-pipeline", "requests": "500"}); err == nil {
+		t.Fatal("expected advanced preset+demand conflict error")
+	}
+
+	batch, err := CompareHosting(map[string]string{"preset": "document-pipeline", "mode": "simple", "requests": "2000"})
+	if err != nil {
+		t.Fatalf("simple batch preset failed: %v", err)
+	}
+	if batch.Inputs.Mode != "simple" || batch.Estimate.TotalMonthlyUSD <= 0 {
+		t.Fatalf("unexpected batch result: mode=%q total=%f", batch.Inputs.Mode, batch.Estimate.TotalMonthlyUSD)
+	}
+}
+
+func TestBuildLLMSelfHostingView(t *testing.T) {
+	t.Parallel()
+	view := BuildLLMSelfHostingView(Query{"mode": {"simple"}, "preset": {"document-pipeline"}}, time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC))
+	if view.SelectedModel.ID == "" || view.SelectedNode.ID == "" || len(view.APIs) == 0 {
+		t.Fatalf("incomplete view: model=%q node=%q apis=%d", view.SelectedModel.ID, view.SelectedNode.ID, len(view.APIs))
+	}
+}
+
+func TestCompareMCPContextCost(t *testing.T) {
+	t.Parallel()
+	all, err := CompareContext(nil, 1000)
+	if err != nil {
+		t.Fatalf("CompareContext(nil, 1000): %v", err)
+	}
+	if len(all.Servers) != len(MCPServerIDs) || all.TokensPerRequest <= 0 || all.TokensPerMonth != all.TokensPerRequest*1000*MCPDaysPerMonth {
+		t.Fatalf("unexpected all-servers result: %+v", all)
+	}
+
+	subset, err := CompareContext([]string{"github", "playwright"}, 500)
+	if err != nil {
+		t.Fatalf("CompareContext subset: %v", err)
+	}
+	if len(subset.Servers) != 2 || !slices.Equal([]string{subset.Servers[0].ID, subset.Servers[1].ID}, []string{"github", "playwright"}) {
+		t.Fatalf("unexpected subset servers: %+v", subset.Servers)
+	}
+
+	if _, err := CompareContext([]string{"github", "github"}, 100); err == nil {
+		t.Fatal("expected duplicate server error")
+	}
+	if _, err := CompareContext([]string{"unknown"}, 100); err == nil {
+		t.Fatal("expected unknown server error")
+	}
+	if _, err := CompareContext(nil, 0); err == nil {
+		t.Fatal("expected requests_per_day=0 error")
+	}
+	if _, err := CompareContext(nil, MCPMaxRequests+1); err == nil {
+		t.Fatal("expected requests_per_day overflow error")
+	}
+}
+
+func TestAdvancedPilotLegacyAndValidationPaths(t *testing.T) {
+	t.Parallel()
+
+	// Legacy model & node query normalization.
+	norm := normalizeLegacyQuery(Query{"model": {"kimi-k3"}, "node": {"a4-flex"}})
+	if norm["model"][0] != "kimi-k3-1-pro" || norm["node"][0] != "a4" || norm["billing"][0] != "flex" {
+		t.Fatalf("unexpected legacy normalization: %v", norm)
+	}
+	// Unchanged query returns without cloning modifications.
+	plain := Query{"model": {"llama-4-scout"}}
+	if got := normalizeLegacyQuery(plain); got["model"][0] != "llama-4-scout" {
+		t.Fatalf("unexpected non-legacy normalization: %v", got)
+	}
+
+	// Advanced mode with full fields + bad measurements cleared.
+	advQuery := Query{
+		"mode":                 {"advanced"},
+		"model":                {FrontierModels[0].ID},
+		"node":                 {"auto"},
+		"quant":                {"auto"},
+		"billing":              {"on-demand"},
+		"window":               {"12"},
+		"replicas":             {"2"},
+		"duty":                 {"50"},
+		"overhead":             {"20"},
+		"throughput":           {"45.5"},
+		"utilization":          {"70"},
+		"tokens":               {"512"},
+		"input-tokens":         {"2048"},
+		"requests":             {"5000"},
+		"days":                 {"22"},
+		"api-mode":             {"cached"},
+		"cache-requests":       {"10"},
+		"cache-prefix":         {"1024"},
+		"concurrency":          {"8"},
+		"measured-concurrency": {"8"},
+		"target-first":         {"2"},
+		"target-complete":      {"10"},
+		"measured-first":       {"9"},
+		"measured-complete":    {"5"},
+	}
+	parsed, errs := ParseInputs(advQuery)
+	if parsed.Mode != "advanced" || parsed.Replicas != 2 || parsed.MeasuredFirstToken != 0 || parsed.MeasuredCompletion != 0 {
+		t.Fatalf("unexpected advanced parsed inputs: mode=%q rep=%d mft=%v mc=%v", parsed.Mode, parsed.Replicas, parsed.MeasuredFirstToken, parsed.MeasuredCompletion)
+	}
+	if len(errs) == 0 || !strings.Contains(strings.Join(errs, " "), "first-token") {
+		t.Fatalf("expected measured latency clearing error, got %v", errs)
+	}
+
+	// Legacy platform parameter notice, invalid preset, invalid int/float/choice.
+	_, badErrs := ParseInputs(Query{
+		"mode":     {"advanced"},
+		"platform": {"1"},
+		"preset":   {"no-such-preset"},
+		"replicas": {"abc"},
+		"duty":     {"999"},
+		"quant":    {"bogus-quant"},
+		"billing":  {"bogus-billing"},
+	})
+	if len(badErrs) < 5 {
+		t.Fatalf("expected >=5 validation messages, got %v", badErrs)
+	}
+
+	// Pilot binding: matching, confirm without saved, mismatched saved.
+	base := DefaultHostingInputs
+	base.Mode = "advanced"
+	base.MeasuredConcurrency = 4
+	base.MeasuredFirstToken = 0.5
+	base.MeasuredCompletion = 2.0
+	pid := PilotConfigurationID(base)
+
+	var v []string
+	bound := bindPilotMeasurements(Query{"pilot": {pid}}, base, &v)
+	if bound.PilotConfig != pid || len(v) != 0 {
+		t.Fatalf("expected matching pilot bound: cfg=%q v=%v", bound.PilotConfig, v)
+	}
+	v = nil
+	unconfirmed := bindPilotMeasurements(Query{"confirm-pilot": {"wrong-id"}}, base, &v)
+	if unconfirmed.PilotConfig != "" || len(v) != 1 {
+		t.Fatalf("expected confirm mismatch warning: cfg=%q v=%v", unconfirmed.PilotConfig, v)
+	}
+	v = nil
+	cleared := bindPilotMeasurements(Query{"pilot": {"stale-id"}}, base, &v)
+	if cleared.MeasuredFirstToken != 0 || len(v) != 1 {
+		t.Fatalf("expected stale pilot cleared: mft=%v v=%v", cleared.MeasuredFirstToken, v)
+	}
+
+	// MCP validation errors: legacy model, legacy node, missing pilot measurements, mismatched pilot.
+	if _, err := CompareHosting(map[string]string{"model": "kimi-k3"}); err == nil {
+		t.Fatal("expected legacy model rejection in MCP")
+	}
+	if _, err := CompareHosting(map[string]string{"node": "a4-flex"}); err == nil {
+		t.Fatal("expected legacy node rejection in MCP")
+	}
+	if _, err := CompareHosting(map[string]string{"pilot": "v1-abc"}); err == nil {
+		t.Fatal("expected pilot without measurements rejection")
+	}
+	if _, err := CompareHosting(map[string]string{
+		"mode":                 "advanced",
+		"measured-concurrency": "4",
+		"measured-first":       "0.5",
+		"measured-complete":    "2",
+		"pilot":                "v1-mismatch",
+	}); err == nil {
+		t.Fatal("expected mismatched pilot rejection")
+	}
+	// Unknown billing plan must not echo raw value in error message.
+	_, err := CompareHosting(map[string]string{"billing": "secret-invalid-plan"})
+	if err == nil || strings.Contains(err.Error(), "secret-invalid-plan") {
+		t.Fatalf("unexpected billing error (must reject without echoing): %v", err)
+	}
+	// InputError.Error().
+	if got := (InputError{Msg: "boom"}).Error(); got != "boom" {
+		t.Fatalf("InputError.Error() = %q, want boom", got)
+	}
+	// ScenarioParameters in advanced mode.
+	params := ScenarioParameters(base)
+	if params["mode"] != "advanced" || params["replicas"] == "" {
+		t.Fatalf("unexpected advanced ScenarioParameters: %v", params)
+	}
+	// MatchDemandPreset fallback for custom demand.
+	custom := base
+	custom.ActiveDays = 17
+	if MatchDemandPreset(custom).ID != DefaultPreset.ID {
+		t.Fatalf("expected DefaultPreset fallback for custom days")
+	}
+	// formatBound with decimals and thousands.
+	if got := formatBound(1000.5); got != "1,000.5" {
+		t.Fatalf("formatBound(1000.5) = %q, want 1,000.5", got)
+	}
+	if got := addThousands("-12"); got != "-12" {
+		t.Fatalf("addThousands(-12) = %q, want -12", got)
+	}
+	if got := fieldLabel("unmapped"); got != "unmapped" {
+		t.Fatalf("fieldLabel(unmapped) = %q, want unmapped", got)
+	}
+}
+
+func TestEconomicsComparisonsCapacityAndAPIs(t *testing.T) {
+	t.Parallel()
+
+	// FindModel / FindNodePool / FindQuantization fallback + WeightMemoryGB fallback.
+	if FindModel("missing").ID != FrontierModels[0].ID {
+		t.Fatal("FindModel fallback failed")
+	}
+	if FindNodePool("missing").ID != GKENodePools[0].ID {
+		t.Fatal("FindNodePool fallback failed")
+	}
+	synth := FrontierModel{ParametersB: 10}
+	if got := WeightMemoryGB(synth, Quantization{ID: "fp16", BytesPerParam: 2}); got != 20 {
+		t.Fatalf("WeightMemoryGB fallback = %v, want 20", got)
+	}
+
+	// EvalHostingVerdict branches.
+	cheaper := 10.0
+	pricier := 9999.0
+	if v := EvalHostingVerdict(HostingEstimate{CompatibilityIssue: "no"}, &cheaper); v != VerdictUnsupported {
+		t.Errorf("got %q, want unsupported", v)
+	}
+	if v := EvalHostingVerdict(HostingEstimate{ContextIssue: "no"}, &cheaper); v != VerdictContext {
+		t.Errorf("got %q, want context", v)
+	}
+	if v := EvalHostingVerdict(HostingEstimate{TopologyConfirmed: false}, &cheaper); v != VerdictTopology {
+		t.Errorf("got %q, want topology", v)
+	}
+	if v := EvalHostingVerdict(HostingEstimate{TopologyConfirmed: true, DemandFits: false, DailyDemandFits: true}, &cheaper); v != VerdictCapacity {
+		t.Errorf("got %q, want capacity", v)
+	}
+	if v := EvalHostingVerdict(HostingEstimate{TopologyConfirmed: true, DemandFits: true, DailyDemandFits: true}, nil); v != VerdictNoAPI {
+		t.Errorf("got %q, want no-api", v)
+	}
+	if v := EvalHostingVerdict(HostingEstimate{TopologyConfirmed: true, DemandFits: true, DailyDemandFits: true, TotalMonthlyUSD: 100}, &cheaper); v != VerdictAPICheaper {
+		t.Errorf("got %q, want api-cheaper", v)
+	}
+	if v := EvalHostingVerdict(HostingEstimate{TopologyConfirmed: true, DemandFits: true, DailyDemandFits: true, TotalMonthlyUSD: 100}, &pricier); v != VerdictFleetCase {
+		t.Errorf("got %q, want fleet-case", v)
+	}
+
+	// APIRequestIssue: input, output, context.
+	b := APIBaseline{InputTokenLimit: 100, OutputTokenLimit: 50, ContextTokenLimit: 120}
+	if issue := APIRequestIssue(HostingInputs{InputTokensRequest: 101}, b); !strings.Contains(issue, "Input exceeds") {
+		t.Errorf("unexpected input issue: %q", issue)
+	}
+	if issue := APIRequestIssue(HostingInputs{InputTokensRequest: 10, OutputTokensRequest: 51}, b); !strings.Contains(issue, "Output exceeds") {
+		t.Errorf("unexpected output issue: %q", issue)
+	}
+	if issue := APIRequestIssue(HostingInputs{InputTokensRequest: 90, OutputTokensRequest: 40}, b); !strings.Contains(issue, "context limit") {
+		t.Errorf("unexpected context issue: %q", issue)
+	}
+
+	// APIMonthlyCost & APIModeNote for standard, batch, implicit cache, explicit storage cache, and too-small prefix.
+	stdIn := HostingInputs{APIMode: APIModeStandard, InputTokensRequest: 1000, OutputTokensRequest: 200}
+	baseAPI := APIBaseline{
+		InputPerMillion: 2, OutputPerMillion: 10, BatchMultiplier: 0.5,
+		CacheMinimum: 100, CacheReadPerMillion: 0.2, CacheWritePerMillion: 2.5, CacheRetention: "5m",
+	}
+	if cost, oh := APIMonthlyCost(stdIn, baseAPI, 1000); cost <= 0 || oh != 0 {
+		t.Errorf("standard APIMonthlyCost = (%v, %v)", cost, oh)
+	}
+	if !strings.Contains(APIModeNote(stdIn, baseAPI), "Standard uncached") {
+		t.Error("unexpected standard APIModeNote")
+	}
+
+	batchIn := stdIn
+	batchIn.APIMode = APIModeBatch
+	if cost, _ := APIMonthlyCost(batchIn, baseAPI, 1000); cost <= 0 {
+		t.Errorf("batch APIMonthlyCost = %v", cost)
+	}
+	if !strings.Contains(APIModeNote(batchIn, baseAPI), "50% off") {
+		t.Error("unexpected batch APIModeNote")
+	}
+	noDiscAPI := baseAPI
+	noDiscAPI.BatchMultiplier = 1.0
+	if !strings.Contains(APIModeNote(batchIn, noDiscAPI), "no batch discount") {
+		t.Error("unexpected no-discount batch APIModeNote")
+	}
+
+	cachedIn := stdIn
+	cachedIn.APIMode = APIModeCached
+	cachedIn.CachePrefixTokens = 500
+	cachedIn.CacheRequests = 5
+	if cost, oh := APIMonthlyCost(cachedIn, baseAPI, 1000); cost <= 0 || oh <= 0 {
+		t.Errorf("cached APIMonthlyCost = (%v, %v)", cost, oh)
+	}
+	if !strings.Contains(APIModeNote(cachedIn, baseAPI), "prefix tokens on the first call") {
+		t.Error("unexpected explicit write APIModeNote")
+	}
+	impAPI := baseAPI
+	impAPI.CacheWritePerMillion = impAPI.InputPerMillion
+	if !strings.Contains(APIModeNote(cachedIn, impAPI), "Implicit cache") {
+		t.Error("unexpected implicit APIModeNote")
+	}
+	storAPI := baseAPI
+	storAPI.CacheStoragePerMillionHour = 1.0
+	if cost, oh := APIMonthlyCost(cachedIn, storAPI, 1000); cost <= 0 || oh <= 0 {
+		t.Errorf("storage cached APIMonthlyCost = (%v, %v)", cost, oh)
+	}
+	if !strings.Contains(APIModeNote(cachedIn, storAPI), "Explicit cache") {
+		t.Error("unexpected storage APIModeNote")
+	}
+	tooSmall := cachedIn
+	tooSmall.CachePrefixTokens = 10
+	if !strings.Contains(APIModeNote(tooSmall, baseAPI), "Standard rates applied") {
+		t.Error("unexpected below-minimum cache APIModeNote")
+	}
+
+	// CurrentAPIBaselines applies post-validity and long-prompt rates.
+	longRows := CurrentAPIBaselines(time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC), 500_000)
+	if len(longRows) != len(APIBaselines) {
+		t.Fatalf("CurrentAPIBaselines len = %d", len(longRows))
+	}
+
+	// HostingDecisionLabel, ComputeDemandLabel, HostingLatency.
+	if got := HostingDecisionLabel(FrontierModel{}, GKENodePool{}, HostingEstimate{CompatibilityIssue: "x"}); got != "Unsupported configuration" {
+		t.Errorf("got %q", got)
+	}
+	if got := HostingDecisionLabel(FrontierModel{}, GKENodePool{}, HostingEstimate{NodesPerReplica: 2}); got != "Validate multi-node serving" {
+		t.Errorf("got %q", got)
+	}
+	if got := HostingDecisionLabel(FrontierModel{LicenseClass: "Custom"}, GKENodePool{}, HostingEstimate{NodesPerReplica: 1}); got != "Review commercial terms" {
+		t.Errorf("got %q", got)
+	}
+	if got := HostingDecisionLabel(FrontierModel{LicenseClass: "Permissive"}, GKENodePool{VRAMGB: 1000}, HostingEstimate{NodesPerReplica: 1, RequiredMemoryGB: 100}); got != "Right-size the node pool" {
+		t.Errorf("got %q", got)
+	}
+	if got := HostingDecisionLabel(FrontierModel{LicenseClass: "Permissive"}, GKENodePool{VRAMGB: 100}, HostingEstimate{NodesPerReplica: 1, RequiredMemoryGB: 80}); got != "Pilot on this topology" {
+		t.Errorf("got %q", got)
+	}
+
+	customDemand := stdIn
+	customDemand.Mode = "advanced"
+	customDemand.ActiveDays = 19
+	if got := ComputeDemandLabel(customDemand); got != "Custom demand" {
+		t.Errorf("got %q, want Custom demand", got)
+	}
+	simpleCustom := DefaultHostingInputs
+	simpleCustom.Mode = "simple"
+	simpleCustom.RequestsPerDay = DefaultPreset.RequestsPerDay + 123
+	if got := ComputeDemandLabel(simpleCustom); !strings.Contains(got, "custom volume") {
+		t.Errorf("got %q, want custom volume", got)
+	}
+
+	// HostingLatency states.
+	latBase := HostingInputs{Concurrency: 4, MeasuredConcurrency: 4, MeasuredFirstToken: 0.5, MeasuredCompletion: 2.0, TargetFirstToken: 1.0, TargetCompletion: 5.0}
+	if title, _ := HostingLatency(latBase); !strings.Contains(title, "Confirm which configuration") {
+		t.Errorf("unexpected unbound latency title: %q", title)
+	}
+	latBound := latBase
+	latBound.PilotConfig = PilotConfigurationID(latBound)
+	if title, _ := HostingLatency(latBound); !strings.Contains(title, "meets your latency targets") {
+		t.Errorf("unexpected passing latency title: %q", title)
+	}
+	latSlow := latBound
+	latSlow.MeasuredCompletion = 99
+	if title, _ := HostingLatency(latSlow); !strings.Contains(title, "misses a latency target") {
+		t.Errorf("unexpected failing latency title: %q", title)
+	}
+
+	// Flex-start on interactive mode rejected by topologyAndWorkloadIssue.
+	flexIn := DefaultHostingInputs
+	flexIn.BillingPlan = BillingFlex
+	flexIn.APIMode = APIModeStandard
+	if msg := topologyAndWorkloadIssue(flexIn, FrontierModels[0], FindNodePool("a4"), FindQuantization("fp16"), false); !strings.Contains(msg, "Flex-start") {
+		t.Errorf("expected Flex-start issue, got %q", msg)
+	}
+
+	// Sparse ticks edge cases in charts.
+	if ticks := sparseTicks([]float64{0, 25, 50, 75, 100, 125}); len(ticks) != 5 {
+		t.Errorf("expected 5 sparseTicks, got %d", len(ticks))
+	}
+
+	// Unmatched accelerator reason with incompatible billing plan.
+	noMatch := DefaultHostingInputs
+	noMatch.BillingPlan = BillingFlex
+	if reason := unmatchedAcceleratorReason(noMatch, FrontierModels[0], "Cloud TPU", BillingFlex, GKENodePools); reason == "" {
+		t.Error("expected non-empty unmatchedAcceleratorReason")
+	}
+}

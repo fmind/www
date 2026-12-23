@@ -2,7 +2,7 @@
 # Exclude tracked lockfiles, generated files, and binary assets from interactive search and file pickers (rg, fd).
 
 # Lockfiles and generated files
-uv.lock
+go.sum
 mise.lock
 .mise/locks/
 infra/.terraform.lock.hcl
@@ -10,7 +10,7 @@ infra/README.md
 scripts/build_fonts.py.lock
 assets/image-derivatives.json
 scripts/mcp_context_cost/measurement-package-lock.json
-src/www/sites/mcp_context_cost/measurements.json
+*_templ.go
 
 # Binary images, video, icons, and fonts (keep static/humans.txt and static/robots.txt visible)
 static/fonts/

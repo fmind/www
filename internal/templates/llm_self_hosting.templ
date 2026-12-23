@@ -1,0 +1,822 @@
+package templates
+
+import (
+	"slices"
+
+	"github.com/fmind/www/internal/sites"
+)
+
+templ LLMSelfHostingPage(props PageProps, view sites.LLMSelfHostingView) {
+	@BaseLayout(props) {
+		<p data-update-status class="sr-only" role="status"></p>
+		<section data-hosting-calculator class="bg-base-200 min-h-screen px-4 py-8 md:py-10">
+			<div class="container mx-auto max-w-7xl space-y-6 md:space-y-8">
+				@SiteBreadcrumb("LLM self-hosting")
+				<header class="max-w-5xl">
+					<p class="text-sm uppercase tracking-[0.18em] text-primary font-semibold mb-4">Google Cloud · GKE Standard</p>
+					<h1 class="text-3xl md:text-5xl font-heading font-bold text-balance">What would self-hosting cost?</h1>
+					<p class="text-base md:text-lg text-base-content/80 leading-relaxed mt-3 max-w-4xl">Compare selected open-weight models on Google Cloud with managed APIs. Start with a typical workload, then adjust your volume.</p>
+					<p class="text-sm text-base-content/70 mt-4">USD budget estimates · Prices checked { view.SnapshotDate } · Quality and speed need a pilot.</p>
+					if view.Inputs.Mode == "advanced" {
+						<nav aria-label="On this page" class="flex flex-wrap gap-x-6 gap-y-3 mt-6 text-sm font-semibold">
+							if view.Estimate.CompatibilityIssue == "" {
+								<a class="link link-primary inline-flex min-h-6 items-center" href="#cost-explorer">Explore the figures</a>
+							}
+							<a class="link link-primary inline-flex min-h-6 items-center" href="#precision-guide">Understand 4, 8, and 16-bit</a>
+						</nav>
+					}
+				</header>
+				@ValidationAlert(view.Validation)
+				<form id="calculator" method="get" action="/sites/llm-self-hosting/" class="space-y-6 scroll-mt-24" aria-label="GKE self-hosting scenario">
+					<button type="submit" hidden tabindex="-1" aria-hidden="true">Update comparison</button>
+					@hostingBasicForm(view)
+					if view.Inputs.Mode == "advanced" {
+						@hostingDemandForm(view)
+						<div id="hosting-options" class="space-y-6">
+							@hostingFleetForm(view)
+							@hostingAPIOptions(view)
+						</div>
+					}
+					<div class="flex flex-wrap items-center gap-4">
+						<button id="update-comparison" class="btn btn-primary rounded-xl font-bold min-h-12" type="submit">Update comparison</button>
+						<a class="btn btn-ghost border border-base-300 rounded-xl min-h-12" id="reset-scenario" data-scenario-link href="/sites/llm-self-hosting/">Reset</a>
+						<p class="text-sm text-base-content/70">Share the URL to save this scenario.</p>
+					</div>
+				</form>
+				<div data-update-error-slot></div>
+				@hostingResults(view)
+				if view.Inputs.Mode == "advanced" {
+					if view.Estimate.CompatibilityIssue == "" {
+						@hostingCostExplorer(view)
+						@hostingSensitivity(view)
+					}
+					@hostingLatency(view)
+					@hostingPrecisionGuide(view)
+					<section aria-labelledby="frontier-table" class="space-y-5">
+						<div class="max-w-4xl">
+							<p class="text-sm uppercase tracking-[0.18em] text-primary font-semibold">Frontier comparison</p>
+							<h2 id="frontier-table" class="text-3xl md:text-4xl font-heading font-bold mt-2">Open-weight model catalog</h2>
+							<p class="text-base-content/75 leading-relaxed mt-3">Released checkpoint formats and published serving recipes. Each model is sized on its own lowest-cost compatible machine for your pricing plan, preferring one host, with your workload and fleet settings; models without a compatible machine have no usable estimate.</p>
+						</div>
+						@ComparisonTable("Open-weight model comparison, scroll horizontally on small screens", "Open-weight models and modeled GKE footprint and cost", "overflow-x-auto rounded-2xl border border-base-300 bg-base-100 shadow-sm focus-visible:outline-2 focus-visible:outline-primary", "table table-zebra w-full") {
+							<thead class="text-base-content"><tr><th scope="col">Model</th><th scope="col">License</th><th scope="col" class="text-right">Memory</th><th scope="col">Fleet</th><th scope="col" class="text-right">Monthly</th><th scope="col">Decision</th></tr></thead>
+							<tbody>
+								for _, row := range view.Comparison {
+									<tr>
+										<th scope="row">
+											<a class="link link-primary font-semibold" href={ templ.SafeURL(row.Model.WeightsURL) } target="_blank" rel="noopener noreferrer">{ row.Model.Name }</a>
+											<span class="block text-xs font-normal text-base-content/70 mt-1">{ row.Model.Creator } · { modelSize(row.Model) } parameters</span>
+										</th>
+										<td>
+											<a class="link" href={ templ.SafeURL(row.Model.WeightsURL) } target="_blank" rel="noopener noreferrer">{ row.Model.License }</a>
+											<span class="block text-xs text-base-content/70">{ row.Model.LicenseClass }</span>
+										</td>
+										if row.Estimate.CompatibilityIssue != "" {
+											<td class="text-right tabular-nums">—</td>
+											<td>—</td>
+										} else {
+											<td class="text-right tabular-nums whitespace-nowrap">{ sites.FormatDecimal(row.Estimate.RequiredMemoryGB, 0) } GB</td>
+											<td>
+												{ sites.FormatCount(row.Estimate.TotalNodes, "node") } / { sites.FormatCount(row.Estimate.TotalGPUs, row.Node.Chip()) }
+												<span class="block text-xs text-base-content/70">{ row.Node.Name } · { splitPrefix(row.Quantization.Name, " · ") }</span>
+											</td>
+										}
+										<td class="text-right tabular-nums whitespace-nowrap">
+											if row.Estimate.CompatibilityIssue != "" {
+												Unavailable
+											} else {
+												{ sites.FormatUSD(row.Estimate.TotalMonthlyUSD) }
+											}
+										</td>
+										<td>{ row.Decision }</td>
+									</tr>
+								}
+							</tbody>
+						}
+					</section>
+				}
+				if view.Inputs.Mode == "simple" {
+					@hostingSetupAssumptions(view)
+				}
+				@InfoSection("hosting-method", "Method and limitations", "h2") {
+					<ul class="list-disc ml-5 mt-4 space-y-3 text-sm text-base-content/75 max-w-4xl">
+						<li>Infrastructure only: whole GPU or TPU nodes and a { sites.FormatUSD2(view.ClusterHourlyUSD) }/hour GKE cluster fee. Disks, network, load balancers, licenses, taxes, and operations are extra. US reference pricing; regional availability and prices vary.</li>
+						<li>Model weights plus { sites.FormatInput(view.Inputs.MemoryOverheadPct) }% reserve select a compatible checkpoint and machine. Capacity assumes { sites.FormatInput(view.Inputs.TokensPerSecond) } output tokens/s per model copy, with { sites.FormatInput(view.Inputs.TargetUtilization) }% usable, regardless of GPU. This is an illustrative input, not a benchmark. Measure prompt processing, reasoning, KV cache, concurrency, and latency before sizing production.</li>
+						<li>Monthly running hours and each active-day window constrain capacity separately. Simple mode sizes complete model copies; advanced mode keeps your chosen setup fixed. Scheduled examples assume nodes run only during active windows. Batch pipeline examples compare batch API rates with queued Flex-start nodes where the machine publishes that rate. Commitments bill { sites.FormatUngrouped(view.MonthlyHours, 0) } hours/month, including idle time, and require GPU or TPU reservations.</li>
+						<li>API prices include input and output, including reasoning. The same token budget does not establish equal quality or actual usage. Break-even holds the setup fixed; more replicas and operating costs change it.</li>
+					</ul>
+				}
+				@InfoSection("hosting-sources", "Sources · checked "+view.SnapshotDate, "h2") {
+					<p class="text-base-content/70 mt-2">Snapshot checked { view.SnapshotDate }. Prices and runtime support change; follow the linked authority before committing spend.</p>
+					<ul class="mt-5 space-y-3">
+						<li><a class="link link-primary font-semibold" href={ templ.SafeURL(view.ModelSourceURL) } target="_blank" rel="noopener noreferrer">Selected model card and checkpoint</a><span class="block text-sm text-base-content/65">Official model parameters, context, checkpoint formats, and license.</span></li>
+						<li><a class="link link-primary font-semibold" href={ templ.SafeURL(view.GKESourceURL) } target="_blank" rel="noopener noreferrer">Google Kubernetes Engine pricing</a><span class="block text-sm text-base-content/65">{ sites.FormatUSD2(view.ClusterHourlyUSD) } per cluster-hour management fee and GKE billing boundaries.</span></li>
+						<li><a class="link link-primary font-semibold" href={ templ.SafeURL(view.PriceSourceURL) } target="_blank" rel="noopener noreferrer">Google Cloud accelerator-optimized VM pricing</a><span class="block text-sm text-base-content/65">A4, A3, A2, G2 (L4), and G4 (RTX PRO 6000) full-machine rates. G2/G4 use Iowa (us-central1); A-series use the published reference table. Obtain a regional quote before purchasing.</span></li>
+						<li><a class="link link-primary font-semibold" href="https://cloud.google.com/compute/docs/accelerator-optimized-machines" target="_blank" rel="noopener noreferrer">Google Cloud accelerator-optimized machine specifications</a><span class="block text-sm text-base-content/65">GPU count, GPU memory, host memory, networking, and provisioning constraints.</span></li>
+						<li><a class="link link-primary font-semibold" href={ templ.SafeURL(view.FlexStartSourceURL) } target="_blank" rel="noopener noreferrer">GKE Flex-start with Dynamic Workload Scheduler</a><span class="block text-sm text-base-content/65">Queued provisioning for jobs that run at most seven days, billed at the Flex-start rates in the pricing tables.</span></li>
+						<li><a class="link link-primary font-semibold" href="https://docs.cloud.google.com/compute/docs/instances/signing-up-committed-use-discounts" target="_blank" rel="noopener noreferrer">Google Cloud committed-use billing</a><span class="block text-sm text-base-content/75">Committed resources are billed throughout the term, including unused hours.</span></li>
+						<li><a class="link link-primary font-semibold" href="https://docs.cloud.google.com/kubernetes-engine/docs/best-practices/machine-learning/inference" target="_blank" rel="noopener noreferrer">GKE inference hardware guidance</a><span class="block text-sm text-base-content/75">L4 and RTX PRO 6000 for smaller inference workloads; validate memory, latency, and topology for the chosen model.</span></li>
+						<li><a class="link link-primary font-semibold" href="https://docs.cloud.google.com/kubernetes-engine/docs/how-to/gpus" target="_blank" rel="noopener noreferrer">Supported GPUs in GKE Standard</a><span class="block text-sm text-base-content/75">Machine families, GPU drivers, cluster versions, and node-pool requirements.</span></li>
+						<li><a class="link link-primary font-semibold" href={ templ.SafeURL(view.TPUPriceSourceURL) } target="_blank" rel="noopener noreferrer">Google Cloud TPU pricing</a><span class="block text-sm text-base-content/75">Cloud TPU v6e Trillium (ct6e-standard-8t, 8 × $2.70/chip-hour on-demand in us-east1) and TPU7x Ironwood (tpu7x-standard-4t, 4 × $12.00/chip-hour on-demand in us-central1) rates and GKE TPU slice rules.</span></li>
+						for _, row := range view.APIs {
+							<li>
+								<a class="link link-primary font-semibold" href={ templ.SafeURL(row.Baseline.SourceURL) } target="_blank" rel="noopener noreferrer">{ row.Baseline.Name } pricing</a>
+								<span class="block text-sm text-base-content/75">{ row.Baseline.Note }</span>
+								<span class="block text-sm text-base-content/75 mt-1">{ row.Freshness }</span>
+								<a class="link link-primary text-sm" href={ templ.SafeURL(row.Baseline.CacheURL) } target="_blank" rel="noopener noreferrer">Cache fees and requirements</a>
+							</li>
+						}
+						<li><a class="link link-primary font-semibold" href="https://docs.vllm.ai/en/latest/features/quantization/" target="_blank" rel="noopener noreferrer">vLLM quantization documentation</a><span class="block text-sm text-base-content/75">Memory trade-offs and format support by GPU and runtime implementation.</span></li>
+					</ul>
+				}
+			</div>
+		</section>
+	}
+}
+
+templ hostingBasicForm(view sites.LLMSelfHostingView) {
+	<div class="rounded-2xl border border-base-300 bg-base-100 p-5 md:p-6 space-y-5">
+		<div class="flex flex-wrap items-center justify-between gap-3">
+			<h2 class="font-heading text-xl font-bold">Your workload</h2>
+			if view.Inputs.Mode == "simple" {
+				<a id="advanced-mode" data-scenario-link href={ templ.SafeURL(view.AdvancedURL) } class="link link-primary text-sm font-semibold inline-flex min-h-6 items-center">Advanced settings</a>
+			} else {
+				<a id="simple-mode" data-scenario-link href={ templ.SafeURL(view.SimpleURL) } class="link link-primary text-sm font-semibold inline-flex min-h-6 items-center">Simple mode</a>
+			}
+		</div>
+		<input type="hidden" name="mode" value={ view.Inputs.Mode }/>
+		<div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
+			if view.Inputs.Mode == "simple" {
+				<div>
+					<label for="preset" class="block font-semibold mb-2">Workload</label>
+					<select id="preset" name="preset" class="select w-full" aria-describedby="preset-help">
+						for _, preset := range view.Presets {
+							<option
+								value={ preset.ID }
+								selected?={ preset.ID == view.SelectedPreset.ID }
+								data-batch={ boolStr(preset.APIMode == sites.APIModeBatch) }
+								data-calls={ sites.FormatUngrouped(preset.RequestsPerDay, 0) }
+								data-scale={ "Active: " + sites.FormatDecimal(preset.RequestsPerDay, 0) + "/day (" + sites.FormatEmployeeEquivalent(preset.RequestsPerDay) + "). Try 1,000, 10,000, or 100,000; count every agent step." }
+								data-plan={ defaultPlanLabel(preset) }
+								data-description={ preset.Description }
+								data-window={ sites.FormatUngrouped(preset.WindowHours, 0) }
+							>{ preset.Name }</option>
+						}
+					</select>
+					<p id="preset-help" class="text-sm text-base-content/70 mt-2">{ view.SelectedPreset.Description }</p>
+				</div>
+			}
+			<div>
+				<label for="model" class="block font-semibold mb-2">Model to self-host</label>
+				<select id="model" name="model" class="select w-full" aria-describedby="model-help">
+					for _, model := range view.Models {
+						<option value={ model.ID } selected?={ model.ID == view.Inputs.ModelID }>{ model.Name } · { modelSize(model) }</option>
+					}
+				</select>
+				<p id="model-help" class="text-sm text-base-content/70 mt-2">Smallest first, in parameters (B = billion, T = trillion). Mixture-of-experts models need GPU memory for every weight but compute each token with only the active ones. Test each model on your tasks.</p>
+			</div>
+			if view.Inputs.Mode == "simple" {
+				<div>
+					<label for="requests" class="block font-semibold mb-2">Calls per active day <span class="font-normal text-sm">(optional)</span></label>
+					<input
+						class="input w-full"
+						id="requests"
+						name="requests"
+						type="number"
+						min="1"
+						max="10000000"
+						step="any"
+						value={ customRequestsVal(view) }
+						placeholder={ sites.FormatUngrouped(view.SelectedPreset.RequestsPerDay, 0) }
+						aria-describedby="requests-help"
+					/>
+					<p id="requests-help" class="text-sm text-base-content/70 mt-2">Active: { sites.FormatDecimal(view.Inputs.RequestsPerDay, 0) }/day ({ sites.FormatEmployeeEquivalent(view.Inputs.RequestsPerDay) }). Try 1,000, 10,000, or 100,000; count every agent step.</p>
+				</div>
+				<div>
+					<label for="window" class="block font-semibold mb-2">Daily usage window</label>
+					<select id="window" name="window" class="select w-full" aria-describedby="window-help">
+						<option value="auto" selected?={ view.WindowIsAuto }>Workload default · { sites.FormatUngrouped(view.SelectedPreset.WindowHours, 0) } hours</option>
+						<option value="24" selected?={ !view.WindowIsAuto && view.Inputs.DemandWindowHours == 24 }>Spread over 24 hours</option>
+						<option value="8" selected?={ !view.WindowIsAuto && view.Inputs.DemandWindowHours == 8 }>An 8-hour workday</option>
+						<option value="1" selected?={ !view.WindowIsAuto && view.Inputs.DemandWindowHours == 1 }>A 1-hour peak or batch</option>
+					</select>
+					<p id="window-help" class="text-sm text-base-content/70 mt-2">A shorter window may need more GPUs. The result explains billed running time.</p>
+				</div>
+			}
+			<div>
+				<label for="billing" class="block font-semibold mb-2">Pricing plan</label>
+				<select id="billing" name="billing" class="select w-full" aria-describedby="billing-help">
+					if view.Inputs.Mode == "simple" {
+						<option value="auto" selected?={ view.BillingIsAuto }>Workload default · { defaultPlanLabel(view.SelectedPreset) }</option>
+					}
+					<option value="on-demand" selected?={ !(view.Inputs.Mode == "simple" && view.BillingIsAuto) && view.Inputs.BillingPlan == sites.BillingOnDemand }>On-demand · no commitment</option>
+					<option value="cud-1y" selected?={ view.Inputs.BillingPlan == sites.BillingCUD1Y }>1-year resource commitment</option>
+					<option value="cud-3y" selected?={ view.Inputs.BillingPlan == sites.BillingCUD3Y }>3-year resource commitment</option>
+					if (view.Inputs.Mode == "simple" && view.SelectedPreset.APIMode == sites.APIModeBatch) || (view.Inputs.Mode != "simple" && nodeOffersFlex(view.SelectedNode)) {
+						<option value="flex" selected?={ !(view.Inputs.Mode == "simple" && view.BillingIsAuto) && view.Inputs.BillingPlan == sites.BillingFlex }>Flex-start · queued batch jobs only</option>
+					}
+				</select>
+				<p id="billing-help" class="text-sm text-base-content/70 mt-2">
+					if view.Inputs.BillingPlan == sites.BillingFlex {
+						Flex-start queues the start, then bills running hours for at most seven days per run.
+					} else if view.SelectedPrice.Committed() {
+						{ sites.FormatUSD2(view.SelectedPrice.HourlyUSD * view.MonthlyHours) }/node/month, even while idle. GPU or TPU reservation required.
+					} else {
+						Pay for running hours. Commitments bill every hour of the term, even while idle.
+					}
+				</p>
+			</div>
+		</div>
+		if view.Inputs.Mode == "simple" {
+			<p class="text-sm text-base-content/70">Output budgets include reasoning. Use advanced settings for longer answers or heavy thinking.</p>
+		}
+	</div>
+}
+
+templ hostingDemandForm(view sites.LLMSelfHostingView) {
+	<div class="rounded-2xl border border-base-300 bg-base-100 p-6 md:p-8 shadow-sm">
+		<fieldset class="min-w-0">
+			<legend class="font-heading text-2xl font-bold">1 · Start with the work you need done</legend>
+			<p class="text-base-content/75 mt-3">Presets change demand and keep your fleet settings.</p>
+			<div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mt-5">
+				for _, preset := range view.Presets {
+					<button
+						type="submit"
+						id={ "preset-" + preset.ID }
+						name="preset"
+						value={ preset.ID }
+						aria-pressed={ boolStr(view.DemandLabel == preset.Name) }
+						class="min-w-0 rounded-xl border border-base-300 p-4 text-left hover:border-primary hover:bg-primary/5 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary aria-pressed:border-primary aria-pressed:bg-primary/5 transition-colors"
+					>
+						<span class="block font-bold text-primary">{ preset.Name }</span>
+						<span class="block text-sm text-base-content/75 leading-relaxed mt-2">{ preset.Description }</span>
+					</button>
+				}
+			</div>
+			<div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5 mt-6">
+				@NumberInput("requests", "Calls per active day", view.FormValues["requests"], "1", "10000000", "any", sites.FormatEmployeeEquivalent(view.Inputs.RequestsPerDay)+". Try 1,000, 10,000, or 100,000; count every agent step.")
+				@NumberInput("days", "Active days per month", view.FormValues["days"], "1", "31", "1", "22 for workdays; 30 for daily traffic; 1 for a single run.")
+				@NumberInput("input-tokens", "Input tokens per request", view.FormValues["input-tokens"], "1", "1000000", "1", "Include instructions, retrieved context, history, and tool results.")
+				@NumberInput("tokens", "Output tokens per request", view.FormValues["tokens"], "1", "1000000", "1", "Include billed reasoning tokens; use observed usage.")
+				@NumberInput("window", "Usage window (hours/active day)", view.FormValues["window"], "0.1", "24", "any", "Finish each day's calls inside this window. Running time below controls billing; shorter bursts need a pilot.")
+			</div>
+		</fieldset>
+	</div>
+}
+
+templ hostingFleetForm(view sites.LLMSelfHostingView) {
+	<div class="rounded-2xl border border-base-300 bg-base-100 p-6 md:p-8 space-y-6">
+		<h2 class="font-heading text-2xl font-bold">Hardware and precision</h2>
+		<p class="text-sm text-base-content/75">Change the model and update to refresh its supported checkpoint formats. Unsupported combinations are blocked by the server.</p>
+		<div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
+			<div>
+				<label class="block font-semibold mb-2" for="quant">Checkpoint precision</label>
+				<select class="select w-full" id="quant" name="quant" aria-describedby="quant-help">
+					<option value="auto">Automatic checkpoint for this model</option>
+					for _, q := range view.Quantizations {
+						if slices.Contains(view.SelectedModel.SupportedQuantizations, q.ID) || q.ID == view.Inputs.QuantizationID {
+							<option value={ q.ID } selected?={ q.ID == view.Inputs.QuantizationID }>{ q.Name }</option>
+						}
+					}
+				</select>
+				<p id="quant-help" class="text-sm text-base-content/70 mt-2">{ view.SelectedQuant.Guidance }</p>
+			</div>
+			<div>
+				<label class="block font-semibold mb-2" for="node">GPU / TPU node</label>
+				<select class="select w-full" id="node" name="node" aria-describedby="node-help">
+					<option value="auto">Automatic compatible machine</option>
+					for _, node := range view.NodePools {
+						<option value={ node.ID } selected?={ node.ID == view.Inputs.NodePoolID }>{ node.Name }</option>
+					}
+				</select>
+				<p id="node-help" class="text-sm text-base-content/70 mt-2">Whole-machine prices include GPUs or TPUs, vCPUs, and host RAM. Kernel and model recipe constraints are enforced after update.</p>
+			</div>
+			@NumberInput("overhead", "Runtime memory reserve (%)", view.FormValues["overhead"], "0", "50", "any", "Extra memory above published weight tensors; this does not calculate KV cache. Validate context and concurrency in a pilot.")
+			@NumberInput("replicas", "Serving replicas", view.FormValues["replicas"], "1", "100000", "1", "Complete model copies; validate failover separately.")
+			@NumberInput("duty", "Fleet running time (%)", view.FormValues["duty"], "0.1", "100", "any", "100% = "+sites.FormatUngrouped(view.MonthlyHours, 0)+" h/month. Schedule these hours inside active windows; allow for startup. Commitments stay billed.")
+			@NumberInput("throughput", "Assumed output tokens/s per replica", view.FormValues["throughput"], "0.1", "1000000", "any", "100 tokens/s is illustrative. Measure prompt processing and generation end to end on this configuration.")
+			@NumberInput("utilization", "Usable share of throughput (%)", view.FormValues["utilization"], "1", "95", "any", "Planning margin for bursts and overhead.")
+		</div>
+	</div>
+}
+
+templ hostingAPIOptions(view sites.LLMSelfHostingView) {
+	<div class="rounded-2xl border border-base-300 bg-base-100 p-6 md:p-8">
+		<fieldset class="min-w-0">
+			<legend class="font-heading text-2xl font-bold">API delivery and reuse</legend>
+			<label class="block font-semibold mt-4 mb-2" for="api-mode">API pricing mode</label>
+			<select id="api-mode" name="api-mode" class="select w-full" aria-describedby="api-mode-help">
+				<option value="standard" selected?={ view.Inputs.APIMode == sites.APIModeStandard }>Standard · interactive requests</option>
+				<option value="batch" selected?={ view.Inputs.APIMode == sites.APIModeBatch }>Batch · flexible deadlines</option>
+				<option value="cached" selected?={ view.Inputs.APIMode == sites.APIModeCached }>Cached prefix · repeated context</option>
+			</select>
+			<p id="api-mode-help" class="text-sm text-base-content/75 leading-relaxed mt-3">Batch: 50% off, with up to 24-hour completion. Caching: reuse an exact prefix. Discounts are not stacked.</p>
+			<div class="grid grid-cols-1 sm:grid-cols-2 gap-5 mt-5">
+				@NumberInput("cache-prefix", "Shared prefix tokens (cached mode)", view.FormValues["cache-prefix"], "0", "1000000", "1", "Minimum: "+cacheMinimumsText(view.APIs)+". Ineligible requests use standard rates.")
+				@NumberInput("cache-requests", "Calls per cache group (cached mode)", view.FormValues["cache-requests"], "1", "1000000", "1", "Calls sharing an exact prefix within five minutes, including the first. Each group pays write or storage fees.")
+			</div>
+			<p class="text-sm text-base-content/75 leading-relaxed mt-4">Assumes no misses within each group: { cacheRetentionsText(view.APIs) }.</p>
+		</fieldset>
+	</div>
+}
+
+templ hostingAcceleratorComparison(view sites.LLMSelfHostingView) {
+	@InfoSection("hosting-accelerators", "GPU vs. Cloud TPU · this demand", "h3") {
+		<p class="text-sm text-base-content/75 mt-2">Lowest-cost compatible GPU and Cloud TPU configurations for <strong>{ view.SelectedModel.Name }</strong> under your workload and billing plan.</p>
+		<div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4">
+			for _, row := range view.Accelerators {
+				<article class="rounded-xl border border-base-300 p-4">
+					<p class="text-xs uppercase tracking-[0.14em] text-primary font-semibold">{ row.Family }</p>
+					if row.Estimate.CompatibilityIssue != "" {
+						<p class="font-semibold mt-2">Unavailable: { row.Estimate.CompatibilityIssue }</p>
+					} else {
+						<p class="font-heading text-2xl font-bold mt-2">{ sites.FormatUSD2(row.Estimate.TotalMonthlyUSD) }<span class="text-sm font-body font-normal">/ month</span></p>
+						<p class="text-sm font-semibold mt-2">{ row.Node.Name }</p>
+						<p class="text-sm text-base-content/75 mt-1">{ sites.FormatCount(row.Estimate.TotalNodes, "node") } · { sites.FormatCount(row.Estimate.TotalGPUs, row.Node.Chip()) } · { row.Quantization.Name }</p>
+						if row.Estimate.NodesPerReplica > 1 {
+							<p class="text-xs text-base-content/70 mt-2">Spans { sites.FormatCount(row.Estimate.NodesPerReplica, "host") } per replica; confirm multi-host serving with a pilot.</p>
+						}
+						if row.Node.ID == view.SelectedNode.ID && row.Quantization.ID == view.SelectedQuant.ID {
+							<p class="text-xs font-semibold text-primary mt-3">Active setup</p>
+						} else {
+							<a data-scenario-link class="link link-primary text-sm font-semibold inline-flex min-h-6 items-center mt-3" href={ templ.SafeURL(row.URL) }>Inspect { row.Family } setup →</a>
+						}
+					}
+				</article>
+			}
+		</div>
+	}
+}
+
+templ hostingSetupAssumptions(view sites.LLMSelfHostingView) {
+	@InfoSection("recommended-fleet", "Setup, running time, and assumptions", "h2") {
+		<div class="space-y-3 mt-3 text-sm text-base-content/75 max-w-4xl">
+			<p><strong>{ view.SelectedModel.Name } · { view.SelectedQuant.Name }</strong>. { sites.FormatDecimal(view.Estimate.WeightMemoryGB, 1) } GB weights + { sites.FormatInput(view.Inputs.MemoryOverheadPct) }% reserve = { sites.FormatDecimal(view.Estimate.RequiredMemoryGB, 1) } GB per copy. The reserve does not calculate KV cache.</p>
+			<p>
+				{ view.SelectedNode.Name } is the lowest-cost machine in this catalog for the selected checkpoint and plan, preferring one host over a multi-host setup. <a class="link link-primary" href={ templ.SafeURL(view.SelectedModel.RecipeURL) }>Serving reference</a>.
+				if view.SelectedQuant.ID == "nvfp4" {
+					{ " The economical NVFP4 checkpoint needs quality testing." }
+				}
+				for _, pair := range view.SelectedModel.NodeContextLimits {
+					if id, ok := pair[0].(string); ok && id == view.SelectedNode.ID {
+						if lim, ok2 := pair[1].(int); ok2 {
+							{ " The verified recipe caps this setup at " + sites.FormatDecimal(float64(lim), 0) + " context tokens; compare larger machines in advanced settings." }
+						}
+					}
+				}
+				if view.Inputs.Mode == "simple" && view.SelectedQuant.ID != view.SelectedModel.DefaultQuantization {
+					{ " No machine on this pricing plan runs the default " + splitPrefix(quantByID(view.Quantizations, view.SelectedModel.DefaultQuantization).Name, " · ") + " checkpoint, so this estimate uses " + splitPrefix(view.SelectedQuant.Name, " · ") + "." }
+				}
+			</p>
+			<p>
+				if view.SelectedPreset.Scheduled {
+					{ "Scheduled workload: " + trimDotZero(sites.FormatUngrouped(view.Inputs.DemandWindowHours, 1)) + " h per active day, " + trimDotZero(sites.FormatUngrouped(view.Inputs.DutyCyclePercent/100*view.MonthlyHours, 1)) + " h/month. This assumes nodes can start and stop within that budget; allow for startup in a pilot." }
+					if view.Inputs.BillingPlan == sites.BillingFlex {
+						{ " " }
+						<a class="link link-primary" href={ templ.SafeURL(view.FlexStartSourceURL) }>Flex-start</a>
+						{ " queues each start and runs nodes for at most seven days." }
+					}
+				} else {
+					{ "Always-on service: nodes run 24/7, even outside the " + trimDotZero(sites.FormatUngrouped(view.Inputs.DemandWindowHours, 1)) + "-hour usage window. Use advanced settings for scheduled shutdowns." }
+				}
+				if view.SelectedPrice.Committed() {
+					{ " Your commitment still bills " + sites.FormatUngrouped(view.MonthlyHours, 0) + " hours/month, including idle time." }
+				}
+				{ " No spare failover copy is included." }
+			</p>
+			if len(view.PlanAlternatives) > 0 {
+				<p>
+					Other plans for this workload:{ " " }
+					for i, row := range view.PlanAlternatives {
+						<a data-scenario-link class="link link-primary" href={ templ.SafeURL(row.URL) }>{ row.Label }</a>
+						{ " ≈ " + sites.FormatBudget(row.MonthlyUSD) + "/month" }
+						if i == len(view.PlanAlternatives)-1 {
+							.
+						} else {
+							{ ", " }
+						}
+					}
+					{ " Commitments bill every hour of the term and need a reservation." }
+				</p>
+			}
+			<p>
+				{ "Exact estimate: " + sites.FormatUSD2(view.Estimate.ComputeMonthlyUSD) + " compute + " + sites.FormatUSD2(view.Estimate.ControlMonthlyUSD) + " GKE = " + sites.FormatUSD2(view.Estimate.TotalMonthlyUSD) + "/month. " }
+				if sites.FormatBudget(view.BudgetLowUSD) == sites.FormatBudget(view.BudgetHighUSD) {
+					{ "At half to twice the assumed speed, the same setup would still cost " + sites.FormatBudget(view.BudgetLowUSD) + "/month." }
+				} else {
+					{ "At half to twice the assumed speed, a resized setup would cost " + sites.FormatBudget(view.BudgetLowUSD) + "–" + sites.FormatBudget(view.BudgetHighUSD) + "/month." }
+				}
+			</p>
+			<p>Window load: { sites.FormatDecimal(view.Estimate.WindowCapacityPct, 0) }% of assumed capacity; monthly load: { sites.FormatDecimal(view.Estimate.DemandCapacityPct, 0) }%. This is not measured GPU utilization.</p>
+			<p>Each call budgets { sites.FormatDecimal(float64(view.Inputs.InputTokensRequest), 0) } input and { sites.FormatDecimal(float64(view.Inputs.OutputTokensRequest), 0) } output tokens, including reasoning. Examples assume brief answers; heavy thinking, retries, and longer histories need a larger budget in advanced settings.</p>
+		</div>
+	}
+}
+
+templ hostingResults(view sites.LLMSelfHostingView) {
+	if view.Inputs.Mode == "simple" {
+		<section aria-labelledby="executive-result" class="space-y-5">
+			<div class="rounded-2xl border border-primary/30 bg-primary/5 p-5 md:p-6">
+				<h2 id="executive-result" tabindex="-1" class="font-heading text-2xl md:text-3xl font-bold scroll-mt-24">{ sites.HostingDecisionTitle(view) }</h2>
+				<p class="text-base-content/80 mt-3 max-w-3xl">{ sites.HostingDecisionCopy(view) }</p>
+			</div>
+			<p class="text-sm text-base-content/75">{ view.DemandLabel } · { sites.FormatDecimal(view.Inputs.RequestsPerDay, 0) } calls/active day ({ sites.FormatEmployeeEquivalent(view.Inputs.RequestsPerDay) }) · { sites.FormatDecimal(view.Estimate.RequestsMonth, 0) } calls/month over { sites.FormatUngrouped(float64(view.Inputs.ActiveDays), 0) } active days.</p>
+			if view.Estimate.CompatibilityIssue == "" {
+				<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+					@MetricCard("GKE infrastructure / month", "≈ "+sites.FormatBudget(view.Estimate.TotalMonthlyUSD), view.SelectedNode.Chip()+" compute + cluster fee. Operations and additional services excluded.")
+					if avail := availableAPIsSorted(view.APIs); len(avail) > 0 {
+						@MetricCard("Managed APIs / month", sites.FormatBudget(avail[0].MonthlyUSD)+"–"+sites.FormatBudget(avail[len(avail)-1].MonthlyUSD), "Same token budget across the APIs below. Model quality and actual token usage vary.")
+					}
+					@MetricCard("Illustrative setup", sites.FormatCount(view.Estimate.TotalGPUs, view.SelectedNode.Chip()), view.SelectedNode.Name+". "+sites.FormatCount(view.Inputs.Replicas, "replica")+" (complete model copies).")
+				</div>
+			}
+			<p class="text-sm text-base-content/75">Assumes { sites.FormatInput(view.Inputs.TokensPerSecond) } generated tokens/s per model copy, with { sites.FormatInput(view.Inputs.TargetUtilization) }% usable. This is a budget scenario; GPU speed, response time, and quality need a pilot.</p>
+			@hostingAcceleratorComparison(view)
+			<div>
+				<h3 class="font-heading text-xl font-bold">Managed APIs · same token budget</h3>
+				<p class="text-sm text-base-content/75 mt-2">
+					if view.Inputs.APIMode == sites.APIModeBatch {
+						Batch rates, half the standard price for asynchronous jobs, ordered by price.
+					} else {
+						Standard text rates, ordered by price.
+					}
+					{ " These models have different capabilities." }
+				</p>
+			</div>
+			@ComparisonTable("API monthly cost comparison", "API monthly costs for this workload", "rounded-xl border border-base-300 bg-base-100 overflow-x-auto", "table w-full") {
+				<thead class="text-base-content"><tr><th scope="col">Model</th><th scope="col" class="text-right">Per month</th></tr></thead>
+				<tbody>
+					for _, row := range sortAPIsByMonthly(view.APIs) {
+						<tr>
+							<th scope="row">
+								<a class="link link-primary" href={ templ.SafeURL(row.Baseline.SourceURL) }>{ row.Baseline.Name }</a>
+								if row.NeedsReview {
+									<span class="block text-xs font-normal mt-1">Price needs review</span>
+								}
+							</th>
+							<td class="text-right tabular-nums font-semibold">
+								if row.RequestIssue != "" {
+									Unavailable
+								} else {
+									{ sites.FormatUSD2(row.MonthlyUSD) }
+								}
+							</td>
+						</tr>
+					}
+				</tbody>
+			}
+			@InfoSection("hosting-break-even", "When could self-hosting cost less?", "h3") {
+				<p class="text-sm text-base-content/75 mt-3">Break-even holds this setup, token mix, and usage window fixed. More GPUs or operating costs change the threshold. Quality still needs testing.</p>
+				<dl class="mt-4 divide-y divide-base-300 text-sm">
+					for _, row := range sortAPIsByMonthly(view.APIs) {
+						<div class="py-3 sm:flex sm:justify-between gap-4">
+							<dt class="font-semibold">{ row.Baseline.Name }</dt>
+							<dd>
+								if row.RequestIssue != "" {
+									{ row.RequestIssue }
+								} else if b := breakEvenBlocker(view); b != "" {
+									{ b }
+								} else if !view.Estimate.TopologyConfirmed {
+									Needs a multi-host pilot
+								} else if row.BreakEvenFits {
+									About { sites.FormatNumberWithSuffix(row.BreakEvenRequests) } calls/month
+								} else {
+									Beyond this setup's assumed capacity
+								}
+							</dd>
+						</div>
+					}
+				</dl>
+			}
+		</section>
+	} else {
+		<section aria-labelledby="executive-result" class="space-y-6">
+			<div>
+				<p class="text-sm uppercase tracking-[0.18em] text-primary font-semibold">Your scenario · { view.DemandLabel }</p>
+				<h2 id="executive-result" tabindex="-1" class="text-3xl md:text-4xl font-heading font-bold mt-2 scroll-mt-24">What your demand actually costs</h2>
+				<a class="link link-primary text-sm inline-flex min-h-6 items-center mt-3" href="#calculator">Change assumptions ↑</a>
+				<p class="text-base-content/75 mt-3">{ sites.FormatDecimal(view.Inputs.RequestsPerDay, 0) } calls/active day ({ sites.FormatEmployeeEquivalent(view.Inputs.RequestsPerDay) }) · { sites.FormatDecimal(view.Estimate.RequestsMonth, 0) } requests/month · { sites.FormatNumberWithSuffix(view.Estimate.InputTokensMonth) } input tokens · { sites.FormatNumberWithSuffix(view.Estimate.OutputTokensMonth) } output tokens.</p>
+			</div>
+			if view.Estimate.CompatibilityIssue == "" {
+				<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+					@MetricCard("Self-hosting / month", sites.FormatUSD2(view.Estimate.TotalMonthlyUSD), sites.FormatUSD2(view.Estimate.ComputeMonthlyUSD)+" compute + "+sites.FormatUSD(view.Estimate.ControlMonthlyUSD)+" GKE fee, including idle time. Additional services and operating costs are excluded.")
+					@MetricCard("Fleet footprint", sites.FormatCount(view.Estimate.TotalNodes, "node")+" · "+sites.FormatCount(view.Estimate.TotalGPUs, view.SelectedNode.Chip()), view.SelectedModel.Name+" · "+sites.FormatUngrouped(view.Estimate.RequiredMemoryGB, 1)+" GB memory floor per replica · "+sites.FormatCount(view.Estimate.NodesPerReplica, "node")+" per replica.")
+					@MetricCard("Share of modeled capacity needed", sites.FormatUngrouped(view.Estimate.DemandCapacityPct, 1)+"%", "Demand / usable output capacity of "+sites.FormatNumberWithSuffix(view.Estimate.CapacityTokensMonth)+" tokens/month. Over 100% means this fleet is too small.")
+				</div>
+			}
+			<div class="rounded-2xl border border-primary/30 bg-primary/5 p-6">
+				<p class="font-heading text-xl font-bold">{ sites.HostingDecisionTitle(view) }</p>
+				<p class="text-base-content/80 leading-relaxed mt-2">{ sites.HostingDecisionCopy(view) }</p>
+				<p class="text-sm text-base-content/75 mt-3">{ view.SelectedNode.Name } · { view.SelectedPrice.Label } at { sites.FormatUSD2(view.SelectedPrice.HourlyUSD) }/node-hour. { view.SelectedNode.Operational }</p>
+			</div>
+			@hostingAcceleratorComparison(view)
+			<div>
+				<h3 class="font-heading text-2xl font-bold">Managed API baselines</h3>
+				<p class="text-base-content/75 leading-relaxed mt-2">Same request count and token mix, using your selected API mode. Compare quality separately.</p>
+			</div>
+			<div class="grid grid-cols-1 sm:grid-cols-2 gap-4 md:hidden" role="group" aria-label="API monthly cost cards">
+				for _, row := range sortAPIsByMonthly(view.APIs) {
+					<article class="rounded-2xl border border-base-300 bg-base-100 p-5">
+						<h4 class="font-heading font-bold"><a class="link link-primary" href={ templ.SafeURL(row.Baseline.SourceURL) }>{ row.Baseline.Name }</a></h4>
+						if row.RequestIssue != "" {
+							<p class="font-semibold mt-3">Unavailable: { row.RequestIssue }</p>
+						} else {
+							<p class="font-heading font-bold text-3xl mt-3">{ sites.FormatUSD2(row.MonthlyUSD) }<span class="text-sm font-body font-normal">/ month</span></p>
+							<dl class="text-sm mt-4 space-y-3">
+								<div><dt class="text-base-content/70">Standard input / output per 1M tokens</dt><dd class="font-semibold">{ sites.FormatUSD2(row.Baseline.InputPerMillion) } / { sites.FormatUSD2(row.Baseline.OutputPerMillion) }</dd></div>
+								<div><dt class="text-base-content/70">Per 1,000 requests</dt><dd class="font-semibold">{ sites.FormatUSD2(row.PerThousandRequestsUSD) }</dd></div>
+								<div>
+									<dt class="text-base-content/70">Break-even for this fixed fleet</dt>
+									<dd class="font-semibold">
+										if b := breakEvenBlocker(view); b != "" {
+											{ b }
+										} else {
+											{ sites.FormatDecimal(row.BreakEvenRequests, 0) } requests/month
+										}
+									</dd>
+								</div>
+							</dl>
+							if breakEvenBlocker(view) == "" {
+								@BreakEvenNote(view, row, true, "text-sm mt-3")
+							}
+						}
+						if row.NeedsReview {
+							<p class="text-sm font-semibold mt-3">Price needs review; check the source.</p>
+						}
+					</article>
+				}
+			</div>
+			@ComparisonTable("API cost comparison", "Monthly costs and break-even at the selected input and output token mix", "hidden md:block overflow-x-auto rounded-2xl border border-base-300 bg-base-100 shadow-sm focus-visible:outline-2 focus-visible:outline-primary", "table w-full") {
+				<thead class="text-base-content"><tr><th scope="col">Option</th><th scope="col" class="text-right">Standard input / output<br/>USD per 1M tokens</th><th scope="col" class="text-right">Your monthly bill</th><th scope="col" class="text-right">Per 1,000 requests</th><th scope="col">Self-hosting break-even</th></tr></thead>
+				<tbody>
+					<tr class="bg-primary/5">
+						<th scope="row">Your GKE fleet<span class="block font-normal text-xs mt-1">{ view.SelectedNode.Name }</span></th>
+						if view.Estimate.CompatibilityIssue != "" {
+							<td colspan="4">Unavailable: { view.Estimate.CompatibilityIssue }</td>
+						} else {
+							<td class="text-right">Fixed fleet cost</td>
+							<td class="text-right tabular-nums font-bold whitespace-nowrap">{ sites.FormatUSD2(view.Estimate.TotalMonthlyUSD) }</td>
+							<td class="text-right tabular-nums">
+								if view.Estimate.DemandFits && view.Estimate.DailyDemandFits {
+									{ sites.FormatUSD2(view.Estimate.PerThousandRequestsUSD) }
+								} else {
+									<span>Insufficient capacity</span>
+								}
+							</td>
+							<td>Reference fleet<span class="block text-xs mt-1">{ sites.FormatUngrouped(view.Estimate.DemandCapacityPct, 1) }% of usable capacity needed</span></td>
+						}
+					</tr>
+					for _, row := range sortAPIsByMonthly(view.APIs) {
+						<tr>
+							<th scope="row"><a class="link link-primary" href={ templ.SafeURL(row.Baseline.SourceURL) } target="_blank" rel="noopener noreferrer">{ row.Baseline.Name }</a></th>
+							<td class="text-right tabular-nums whitespace-nowrap">{ sites.FormatUSD2(row.Baseline.InputPerMillion) } / { sites.FormatUSD2(row.Baseline.OutputPerMillion) }</td>
+							if row.RequestIssue != "" {
+								<td colspan="3" class="font-semibold">Unavailable: { row.RequestIssue }</td>
+							} else {
+								<td class="text-right tabular-nums font-bold whitespace-nowrap">{ sites.FormatUSD2(row.MonthlyUSD) }</td>
+								<td class="text-right tabular-nums">{ sites.FormatUSD2(row.PerThousandRequestsUSD) }</td>
+								<td>
+									if b := breakEvenBlocker(view); b != "" {
+										{ b }
+									} else {
+										{ sites.FormatNumberWithSuffix(row.BreakEvenRequests) } requests/month
+										@BreakEvenNote(view, row, false, "block text-xs mt-1")
+									}
+								</td>
+							}
+						</tr>
+					}
+				</tbody>
+			}
+			@InfoSection("hosting-price-notes", "Price notes and comparison boundaries · "+view.SnapshotDate, "h3") {
+				<ul class="list-disc ml-5 space-y-3 mt-4 text-sm text-base-content/75">
+					for _, row := range view.APIs {
+						<li>
+							<strong>{ row.Baseline.Name }:</strong> { row.Baseline.Note }
+							<p class="mt-2">{ row.ModeNote }</p>
+							<p class="mt-2">{ row.Freshness }</p>
+						</li>
+					}
+					<li>API estimates include input and output tokens. The selected mode includes either batch discounts or eligible cache reads, writes, and storage. Tools, media, taxes, regional premiums, and negotiated rates are excluded. API quotas and context limits still apply.</li>
+					<li>Include billed reasoning in output tokens and all repeated tool calls in demand. These inputs cannot predict each model's actual verbosity, retries, or task success.</li>
+					<li>For a one-off job, the API bill covers just that job. The fleet bill still covers your selected monthly running time. Reduce running time only if you can actually stop on-demand nodes, allowing for startup and processing.</li>
+				</ul>
+			}
+		</section>
+	}
+}
+
+templ hostingPrecisionGuide(view sites.LLMSelfHostingView) {
+	<section aria-labelledby="precision-guide" class="space-y-5">
+		<h2 id="precision-guide" class="font-heading text-3xl md:text-4xl font-bold scroll-mt-24">4, 8, or 16-bit: what are you trading?</h2>
+		<p class="text-base-content/75 leading-relaxed max-w-4xl">Memory and fleet cost for <strong>{ view.SelectedModel.Name }</strong>, with your workload and pricing plan. Each format selects its lowest-cost compatible machine, preferring one host over a multi-host setup.</p>
+		<div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+			for _, row := range view.Precisions {
+				<article class="rounded-2xl border border-base-300 bg-base-100 p-6">
+					<h3 class="font-heading text-xl font-bold">{ row.Quantization.Name }</h3>
+					<p class="font-heading text-3xl font-bold text-primary mt-4">{ sites.FormatUngrouped(row.Estimate.WeightMemoryGB, 1) } GB<span class="block font-body text-sm font-normal text-base-content/70 mt-1">weights only, per replica</span></p>
+					if row.Estimate.CompatibilityIssue != "" {
+						<p class="font-semibold mt-4">Unavailable: { row.Estimate.CompatibilityIssue }</p>
+					} else {
+						<p class="font-semibold mt-4">{ row.Node.Name } · { sites.FormatUSD2(row.Estimate.TotalMonthlyUSD) }/month</p>
+						<a id={ "precision-" + row.Quantization.ID } data-scenario-link class="link link-primary inline-flex min-h-6 items-center mt-3" href={ templ.SafeURL(row.URL) }>Use this checkpoint</a>
+					}
+					<p class="text-sm text-base-content/75 leading-relaxed mt-3">{ row.Quantization.Guidance }</p>
+				</article>
+			}
+		</div>
+		<p class="text-sm text-base-content/75">Compression cuts the bill only when it reduces whole-node requirements or improves measured throughput. Check KV-cache memory and <a class="link link-primary" href="https://docs.vllm.ai/en/latest/features/quantization/" target="_blank" rel="noopener noreferrer">runtime and GPU format support</a>.</p>
+	</section>
+}
+
+templ hostingCostExplorer(view sites.LLMSelfHostingView) {
+	<section aria-labelledby="cost-explorer" class="space-y-5">
+		<h2 id="cost-explorer" class="font-heading text-3xl md:text-4xl font-bold scroll-mt-24">Watch demand change the cost case</h2>
+		<p class="text-base-content/75 leading-relaxed max-w-4xl">Explore the API cost curves against your fleet bill and capacity.</p>
+		<div data-cost-explorer class="rounded-2xl border border-base-300 bg-base-100 p-4 md:p-8">
+			<figure>
+				<svg viewBox="0 0 760 395" role="img" aria-labelledby="cost-plot-title cost-plot-desc" class="w-full h-auto text-base-content">
+					<title id="cost-plot-title">Monthly cost versus demand for one fixed GKE fleet and { sites.FormatCount(len(view.CostPlot.Lines)-1, "managed API") }</title>
+					<desc id="cost-plot-desc">Both axes use logarithmic spacing with round labels. The vertical dashed line is the fleet's capacity, when within the plotted range. Circles mark API break-even. The solid cursor marks the explored volume. Exact costs appear below.</desc>
+					if view.CostPlot.CapacityX != "" {
+						<rect x={ view.CostPlot.CapacityX } y="35" width={ view.CostPlot.CapacityWidth } height="265" class="fill-warning/10"></rect>
+					}
+					for _, tick := range view.CostPlot.YTicks {
+						<line x1="130" y1={ tick.Position } x2="720" y2={ tick.Position } stroke="currentColor" opacity="0.12"></line>
+						<text x="120" y={ tick.Position } text-anchor="end" dominant-baseline="middle" fill="currentColor" class="text-[36px] sm:text-[16px] lg:text-[12px]">{ tick.Label }</text>
+					}
+					for i, tick := range view.CostPlot.XTicks {
+						<text x={ tick.Position } y="342" text-anchor={ xTickAnchor(i, len(view.CostPlot.XTicks)) } fill="currentColor" class={ xTickClass(i, len(view.CostPlot.XTicks)) }>{ tick.Label }</text>
+					}
+					<text x="425" y="387" text-anchor="middle" fill="currentColor" class="text-[36px] sm:text-[16px] lg:text-[12px]">Requests per month</text>
+					<text x="130" y="32" fill="currentColor" class="text-[36px] sm:text-[16px] lg:text-[12px]">USD / month</text>
+					for _, line := range view.CostPlot.Lines {
+						<polyline points={ line.Points } fill="none" stroke-width="3" vector-effect="non-scaling-stroke" class={ plotLineClass(line.Series) } stroke-dasharray={ plotLineDash(line.Series) }><title>{ line.Name }</title></polyline>
+					}
+					if view.CostPlot.CapacityX != "" {
+						<line x1={ view.CostPlot.CapacityX } x2={ view.CostPlot.CapacityX } y1="30" y2="300" stroke="currentColor" stroke-dasharray="4 4" stroke-width="2"><title>Fleet capacity: { view.CostPlot.CapacityLabel }</title></line>
+					}
+					for _, pt := range view.CostPlot.BreakEvens {
+						<circle cx={ pt.Position } cy={ view.CostPlot.FleetY } r="5" class="fill-base-100 stroke-primary" stroke-width="2"><title>{ pt.Label }</title></circle>
+					}
+					<line data-cost-cursor x1={ view.CostPlot.Frames[view.CostPlot.Selected].X } x2={ view.CostPlot.Frames[view.CostPlot.Selected].X } y1="30" y2="300" stroke="currentColor" opacity="0.5"></line>
+				</svg>
+				<ul class="flex flex-wrap gap-x-6 gap-y-2 text-sm font-semibold mt-3" aria-label="Chart legend">
+					for _, line := range view.CostPlot.Lines {
+						<li class={ plotLegendClass(line.Series) }>{ plotLegendMark(line.Series) } { line.Name }</li>
+					}
+					for _, note := range view.CostPlot.Unavailable {
+						<li class="font-normal text-base-content/75">Not plotted · { note }</li>
+					}
+				</ul>
+				<figcaption class="text-sm text-base-content/75 leading-relaxed mt-4">
+					Logarithmic spacing: each decade is 10× larger (cost uses USD + 1). Fleet cost stays fixed; API cost grows with demand. Circles: break-even.
+					if view.CostPlot.CapacityX != "" {
+						<span>Dashed line: capacity of { view.CostPlot.CapacityLabel }. Shading exceeds fleet capacity.</span>
+					} else {
+						<span>Capacity of { view.CostPlot.CapacityLabel } is outside the plotted range.</span>
+					}
+				</figcaption>
+			</figure>
+			<div data-cost-controls class="hidden mt-6">
+				<label for="cost-volume" class="block font-semibold">Explore monthly demand</label>
+				<input id="cost-volume" data-cost-range type="range" min="0" max={ formatInt(len(view.CostPlot.Frames) - 1) } value={ formatInt(view.CostPlot.Selected) } disabled class="w-full min-h-6 mt-3 accent-primary" aria-describedby="cost-slider-help" aria-valuetext={ view.CostPlot.Frames[view.CostPlot.Selected].Label }/>
+				<p id="cost-slider-help" class="text-sm text-base-content/70">Round daily workloads × your active days per month. Drag or use the arrow keys, then apply the volume.</p>
+			</div>
+			<output data-cost-output for="cost-volume" aria-live="polite" aria-atomic="true" class="block rounded-xl bg-base-200 p-4 font-semibold leading-relaxed mt-5">{ view.CostPlot.Frames[view.CostPlot.Selected].Summary }</output>
+			<a id="apply-demand" data-scenario-link data-cost-apply class="btn btn-primary rounded-xl mt-4" href={ templ.SafeURL(view.CostPlot.Frames[view.CostPlot.Selected].URL) }>Apply this demand</a>
+			<div hidden>
+				for _, frame := range view.CostPlot.Frames {
+					<span data-cost-frame data-x={ frame.X } data-label={ frame.Label } data-summary={ frame.Summary } data-url={ frame.URL }></span>
+				}
+			</div>
+			<noscript><p class="text-sm mt-3">The figure shows your current scenario. Use the scenario grid below to explore other volumes without JavaScript.</p></noscript>
+		</div>
+	</section>
+}
+
+templ hostingSensitivity(view sites.LLMSelfHostingView) {
+	<section aria-labelledby="sensitivity" class="space-y-5">
+		<h2 id="sensitivity" class="font-heading text-3xl md:text-4xl font-bold scroll-mt-24">What if demand or throughput is wrong?</h2>
+		<p class="text-base-content/75 leading-relaxed max-w-4xl">Try ½× or 2× demand and throughput with the same fleet. Select a scenario to apply it.</p>
+		<div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+			for ri, row := range view.Sensitivity {
+				<section class="rounded-2xl border border-base-300 bg-base-100 p-4 md:p-5">
+					<h3 class="font-heading text-lg font-bold">{ row.Label }</h3>
+					<div class="space-y-3 mt-4">
+						for ci, cell := range row.Cells {
+							<a id={ "scenario-" + formatInt(ri) + "-" + formatInt(ci) } data-scenario-link href={ templ.SafeURL(cell.URL) } class={ "block rounded-xl border p-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary hover:border-primary " + sensCellClass(cell.Fits) }>
+								<p class="text-sm font-semibold">{ sites.FormatNumberWithSuffix(cell.Inputs.RequestsPerDay * float64(cell.Inputs.ActiveDays)) } requests/mo · { sites.FormatDecimal(cell.Inputs.TokensPerSecond, 1) } tokens/s</p>
+								<p class="font-bold mt-2">{ cell.Verdict }</p>
+								<p class="text-sm mt-1">{ sites.FormatDecimal(cell.CapacityPct, 1) }% of capacity needed</p>
+								<p class="text-sm text-base-content/75 mt-1">
+									if cell.CheapestAPIUSD == nil {
+										Lowest API: none accepts this request
+									} else {
+										Lowest API: { sites.FormatUSD2(*cell.CheapestAPIUSD) }/mo
+									}
+								</p>
+								<span class="block text-sm font-semibold text-primary mt-3">Try this scenario →</span>
+							</a>
+						}
+					</div>
+				</section>
+			}
+		</div>
+		<p class="text-sm text-base-content/75">Each column shows lower, current, then higher throughput. These are stress scenarios, not confidence intervals.</p>
+	</section>
+}
+
+templ hostingLatency(view sites.LLMSelfHostingView) {
+	<section aria-labelledby="latency" class="space-y-5">
+		<h2 id="latency" class="font-heading text-3xl md:text-4xl font-bold scroll-mt-24">Enough capacity. Fast enough for people?</h2>
+		<div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+			@MetricCard("Monthly capacity", sites.FormatUngrouped(view.Estimate.DemandCapacityPct, 1)+"% needed", "A total-volume check. A month's spare capacity cannot absorb a burst that arrives in a few seconds.")
+			@MetricCard("Peak responsiveness", view.LatencyTitle, view.LatencyDetail)
+		</div>
+		<div id="latency-settings" class="rounded-2xl border border-base-300 bg-base-100 p-6 md:p-8">
+			<h3 class="font-heading text-xl font-bold">Latency targets and pilot measurements (optional)</h3>
+			<p class="text-base-content/75 leading-relaxed mt-4">Use p95 measurements from the same configuration at peak concurrency. Zero means unmeasured.</p>
+			<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 mt-5">
+				@NumberInput("concurrency", "Target simultaneous requests", view.FormValues["concurrency"], "1", "100000", "1", "Peak in-flight requests, not total team members.")
+				@NumberInput("target-first", "Target p95 first token (seconds)", view.FormValues["target-first"], "0.1", "3600", "any", "An editable user-experience target, not a measured benchmark.")
+				@NumberInput("target-complete", "Target p95 completion (seconds)", view.FormValues["target-complete"], "0.1", "86400", "any", "Choose a target suitable for the task and answer length.")
+				@NumberInput("measured-concurrency", "Pilot simultaneous requests", view.FormValues["measured-concurrency"], "0", "100000", "1", "Record the concurrency actually sustained during the pilot.")
+				@NumberInput("measured-first", "Measured p95 first token (seconds)", view.FormValues["measured-first"], "0", "3600", "any", "Use the full workload, including prompt processing and network delay.")
+				@NumberInput("measured-complete", "Measured p95 completion (seconds)", view.FormValues["measured-complete"], "0", "86400", "any", "Measure the whole response; aggregate tokens/s cannot predict this.")
+			</div>
+			if view.Inputs.PilotConfig != "" {
+				<input type="hidden" form="calculator" name="pilot" value={ view.Inputs.PilotConfig }/>
+			}
+			<button id="update-latency" type="submit" form="calculator" name="confirm-pilot" value={ view.CurrentPilotConfig } class="btn btn-primary rounded-xl mt-5">Check recorded latency</button>
+		</div>
+	</section>
+}
+
+func boolStr(b bool) string {
+	if b {
+		return "true"
+	}
+	return "false"
+}
+
+func customRequestsVal(view sites.LLMSelfHostingView) string {
+	if view.CustomRequests {
+		return view.FormValues["requests"]
+	}
+	return ""
+}
+
+func trimDotZero(s string) string {
+	if len(s) > 2 && s[len(s)-2:] == ".0" {
+		return s[:len(s)-2]
+	}
+	return s
+}
+
+func plotStyleIdx(series int) int {
+	if series == 0 {
+		return 0
+	}
+	return 1 + (series-1)%3
+}
+
+func plotLineClass(series int) string {
+	return []string{"stroke-primary", "stroke-info", "stroke-warning", "stroke-secondary"}[plotStyleIdx(series)]
+}
+
+func plotLineDash(series int) string {
+	return []string{"none", "12 3", "5 3", "2 3"}[plotStyleIdx(series)]
+}
+
+func plotLegendClass(series int) string {
+	return []string{"text-primary", "text-info", "text-warning", "text-secondary"}[plotStyleIdx(series)]
+}
+
+func plotLegendMark(series int) string {
+	return []string{"━━", "━ ━", "– –", "···"}[plotStyleIdx(series)]
+}
+
+func xTickAnchor(i, total int) string {
+	if i == 0 {
+		return "start"
+	}
+	if i == total-1 {
+		return "end"
+	}
+	return "middle"
+}
+
+func xTickClass(i, total int) string {
+	if i%2 == 1 && i != total-1 {
+		return "text-[36px] sm:text-[16px] lg:text-[12px] hidden sm:block"
+	}
+	return "text-[36px] sm:text-[16px] lg:text-[12px]"
+}
+
+func sensCellClass(fits bool) string {
+	if fits {
+		return "border-base-300 bg-primary/5"
+	}
+	return "border-warning/50 bg-warning/10"
+}

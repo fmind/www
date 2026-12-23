@@ -2,12 +2,12 @@
 
 Personal website and portfolio of [Médéric Hurier (Fmind)](https://www.fmind.dev/), freelance AI Architect (AI agents, MLOps, security), publishing technical articles, [daily tech news](https://www.fmind.dev/news/), server-rendered decision tools, and read-only [agent and MCP endpoints](https://www.fmind.dev/agents) (`/mcp`, `/api/profile`, `/api/news`, `/llms.txt`, `/llms-full.txt`).
 
-Built with Python, Litestar, strict Jinja, Tailwind CSS, DaisyUI, and Granian on Cloud Run (managed with `uv`, `mise`, Playwright, and OpenTofu), with no client framework, database, or runtime CDN.
+Built with Go, `net/http`, `templ`, Tailwind CSS, DaisyUI, and `urfave/cli/v3` on Cloud Run (managed with `mise`, `gotestsum`, Playwright, and OpenTofu), with no client framework, database, or runtime CDN.
 
 Server-rendered decision tools (GET forms + MCP):
 
-- [LLM hosting budget tool](https://www.fmind.dev/sites/llm-self-hosting/) ([sources](src/www/sites/sources.md)): compares open-weight models on GKE (GPU and Cloud TPU) against managed APIs.
-- [MCP context-cost calculator](https://www.fmind.dev/sites/mcp-context-cost/) ([sources](src/www/sites/mcp_context_cost/sources.md)): estimates token and input-cost overhead from measured MCP servers (GitHub, Filesystem, Memory, Playwright).
+- [LLM hosting budget tool](https://www.fmind.dev/sites/llm-self-hosting/) ([sources](internal/sites/sources.md)): compares open-weight models on GKE (GPU and Cloud TPU) against managed APIs.
+- [MCP context-cost calculator](https://www.fmind.dev/sites/mcp-context-cost/) ([sources](internal/sites/mcp_context_cost/sources.md)): estimates token and input-cost overhead from measured MCP servers (GitHub, Filesystem, Memory, Playwright).
 
 ## Development
 
@@ -17,7 +17,7 @@ Requires [mise](https://mise.jdx.dev/) for local development, plus Docker Engine
 mise install && mise run install && mise run watch
 ```
 
-Open `http://localhost:8080` (`PORT=8081` overrides the port; `GRANIAN_HOST=0.0.0.0` opts in to LAN access). `uv run --locked www` starts the production server (`HOST=127.0.0.1` locally, `0.0.0.0` in the container). See [`.env.example`](.env.example) for runtime variables (`.env` is not auto-loaded; export variables in your shell) and [AGENTS.md](AGENTS.md) for architecture and `.agents/skills/`.
+Open `http://localhost:8080` (`PORT=8081` overrides the port; `HOST=0.0.0.0` opts in to LAN access). `go run ./cmd/www` starts the server (`HOST=127.0.0.1` locally, `0.0.0.0` in the container). See [`.env.example`](.env.example) for runtime variables (`.env` is not auto-loaded; export variables in your shell) and [AGENTS.md](AGENTS.md) for architecture and `.agents/skills/`.
 
 ## Tasks
 
@@ -25,9 +25,9 @@ Open `http://localhost:8080` (`PORT=8081` overrides the port; `GRANIAN_HOST=0.0.
 
 | Command                                        | Purpose                                                                                             |
 | ---------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `mise run all`                                 | Static checks, CSS build, pytest, OCI build/scan/smoke, and Chromium journeys                       |
-| `mise run check`                               | Offline `check:local` + network `check:network` (`uv`/npm/Trivy + OpenTofu)                         |
-| `mise run test`                                | Offline pytest (branch coverage, warnings as errors)                                                |
+| `mise run all`                                 | Static checks, CSS build, Go tests, OCI build/scan/smoke, and Chromium journeys                     |
+| `mise run check`                               | Offline `check:local` + network `check:network` (Go/npm/Trivy + OpenTofu)                           |
+| `mise run test`                                | Offline Go tests via `gotestsum` (`-race -count=1 -shuffle=on`)                                     |
 | `mise run test:browser` / `test:browser:cross` | Chromium journeys (`:8096`), or Firefox/WebKit smoke (`:8097`, after `install:browser:cross`)       |
 | `mise run test:lighthouse:local`               | 18-audit desktop/mobile Lighthouse matrix (`:8098`, `tmp/lighthouse/`; score `1` in every category) |
 | `mise run check:tofu`                          | Credential-free OpenTofu validation, `tflint`, and mocked plan tests                                |
@@ -43,7 +43,7 @@ Targeting production:
 
 ## Deployment
 
-Cloud Run serves [www.fmind.dev](https://www.fmind.dev/) in `www-fmind-dev` (`europe-west1`) with scale-to-zero (`min_instance_count = 0` on service and revision, max `5`, request-based CPU, `1` CPU, `512 MiB`, concurrency `32`, `30s` timeout). [`infra/`](infra/) and [www-infra](.agents/skills/www-infra/SKILL.md) manage Cloud Run, Artifact Registry, keyless Workload Identity Federation, alerts, and remote state (`gs://www-fmind-dev-tfstate/infra/state`); OpenTofu ignores the image and CI-managed traffic.
+Cloud Run serves [www.fmind.dev](https://www.fmind.dev/) in `www-fmind-dev` (`europe-west1`) with scale-to-zero (`min_instance_count = 0` on service and revision, max `5`, request-based CPU, `1` CPU, `256 MiB`, concurrency `64`, `30s` timeout). [`infra/`](infra/) and [www-infra](.agents/skills/www-infra/SKILL.md) manage Cloud Run, Artifact Registry, keyless Workload Identity Federation, alerts, and remote state (`gs://www-fmind-dev-tfstate/infra/state`); OpenTofu ignores the image and CI-managed traffic.
 
 Pushing to `main` runs `mise run all`, verifies `main` HEAD before build and rollout, and pushes a non-root image with SBOM and provenance. It then runs `mise run deploy <digest-ref> <commit-sha>`, which gates Trivy, image smoke tests, no-traffic candidate health/digest/commit checks, 100% traffic cutover, tag cleanup, and `test:deployed`:
 
@@ -63,7 +63,7 @@ See [release](.agents/skills/release/SKILL.md) for semver releases and MCP Regis
 
 [`/privacy`](https://www.fmind.dev/privacy) documents visitor data practices:
 
-- **First-party analytics**: cookieless HTML GET events in BigQuery (180-day expiry; no geography, IPs, raw user agents, full referrers, cookies, sessions, traces, or in-page calculator `fetch()` updates), queried via [website-analytics](.agents/skills/website-analytics/SKILL.md) (`uv run --locked python -m scripts.website_analytics`).
+- **First-party analytics**: cookieless HTML GET events in BigQuery (180-day expiry; no geography, IPs, raw user agents, full referrers, cookies, sessions, traces, or in-page calculator `fetch()` updates), queried via [website-analytics](.agents/skills/website-analytics/SKILL.md) (`go run ./cmd/www-ops analytics`).
 - **Consented GA4**: `G-Z28QKD99V2` loads only on `www.fmind.dev` after explicit consent; footer **Cookie settings** revokes consent and clears `_ga` cookies.
 - **Logs and tracing**: private Cloud Run logs expire after 30 days; `GOOGLE_CLOUD_PROJECT` adds Cloud Logging request-trace correlation to operational logs.
 - **FinOps**: [finops-analytics](.agents/skills/finops-analytics/SKILL.md) covers cost and budget reviews (`TF_VAR_billing_account` and `TF_VAR_budget_shared_project_numbers` are required for OpenTofu plans and never committed).

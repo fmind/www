@@ -10,7 +10,7 @@
   include: button, card, hero, avatar, badge, input, select, checkbox, link, table, alert, typography;
 }
 
-@source "../../src/www/templates/**/*.html";
+@source "../../internal/templates/**/*.templ";
 
 @source inline("badge-{info,error} text-{info,error}-content");
 
@@ -241,7 +241,7 @@ a.tag:hover {
    negative margin re-centres the widened box on the column without moving a
    single line of prose.
 
-   --figure-max-width must stay in step with FIGURE_SIZES in src/www/content.py: the
+   --figure-max-width must stay in step with FigureSizes in internal/site/content.go: the
    srcset is resolved against that declared width, and a `sizes` attribute that
    disagrees with the layout picks the wrong candidate. */
 .article-page {

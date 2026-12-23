@@ -1,18 +1,12 @@
 # Docs: https://git-scm.com/docs/gitignore
-*.py[co]
 *.tfplan
 *.tfstate
 *.tfstate.*
 *.tfvars
-.coverage
-.coverage.*
 .env*
 !.env.example
-.pytest_cache/
-.ruff_cache/
-.ty_cache/
-.venv/
-__pycache__/
+coverage.out
+coverage.html
 static-hashes.json
 gha-creds-*.json
 infra/.terraform/

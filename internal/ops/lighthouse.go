@@ -1,0 +1,527 @@
+package ops
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const (
+	// LighthouseVersion pins the required Lighthouse CLI version.
+	LighthouseVersion = "13.5.0"
+	// LighthouseLocalPort is the loopback port used by --local.
+	LighthouseLocalPort = 8098
+	// LighthouseAuditTimeout caps each Lighthouse invocation.
+	LighthouseAuditTimeout = 150 * time.Second
+	// LighthouseMaxAttempts caps retries on NO_NAVSTART.
+	LighthouseMaxAttempts = 2
+	// LighthousePerfRuns is the median rerun count for performance-only misses.
+	LighthousePerfRuns = 3
+)
+
+var (
+	// LighthouseCategories lists the five required audit categories.
+	LighthouseCategories = []string{"performance", "accessibility", "best-practices", "seo", "agentic-browsing"}
+	// LighthouseFormFactors lists audited form factors.
+	LighthouseFormFactors = []string{"desktop", "mobile"}
+	// LighthousePortfolioPaths lists every audited portfolio path.
+	LighthousePortfolioPaths = []string{
+		"/", "/connect", "/privacy", "/agents", "/articles/", "/news/", "/sites/",
+		"/sites/llm-self-hosting/", "/sites/mcp-context-cost/",
+	}
+	locTagPat  = regexp.MustCompile(`<loc>\s*([^<\s]+)\s*</loc>`)
+	pathKeyPat = regexp.MustCompile(`[^a-zA-Z0-9]+`)
+)
+
+// AuditSpec defines one Lighthouse audit run.
+type AuditSpec struct {
+	Index      int    `json:"index"`
+	Path       string `json:"path"`
+	URL        string `json:"url"`
+	FormFactor string `json:"formFactor"`
+	Artifact   string `json:"artifact"`
+}
+
+// AuditResult holds the result of one Lighthouse audit.
+type AuditResult struct {
+	Index             int                `json:"index"`
+	Path              string             `json:"path"`
+	URL               string             `json:"url"`
+	FormFactor        string             `json:"formFactor"`
+	Passed            bool               `json:"passed"`
+	Scores            map[string]float64 `json:"scores"`
+	Errors            []string           `json:"errors"`
+	Artifact          string             `json:"artifact"`
+	PerformanceMedian *float64           `json:"performanceMedian,omitempty"`
+}
+
+// NormalizeBaseURL validates a bare http(s) origin without credentials, path, query, or fragment.
+func NormalizeBaseURL(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", fmt.Errorf("invalid base URL %q: must be an http or https origin", raw)
+	}
+	if u.User != nil {
+		return "", errors.New("base URL must not contain credentials")
+	}
+	if (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return "", errors.New("base URL must be an origin without a path, query, or fragment")
+	}
+	return u.Scheme + "://" + u.Host, nil
+}
+
+// BuildAuditPlan expands every portfolio path across desktop and mobile.
+func BuildAuditPlan(baseURL string) []AuditSpec {
+	specs := make([]AuditSpec, 0, len(LighthousePortfolioPaths)*len(LighthouseFormFactors))
+	for _, p := range LighthousePortfolioPaths {
+		key := "home"
+		if p != "/" {
+			key = strings.ToLower(pathKeyPat.ReplaceAllString(strings.Trim(p, "/"), "-"))
+		}
+		for _, ff := range LighthouseFormFactors {
+			idx := len(specs) + 1
+			specs = append(specs, AuditSpec{
+				Index:      idx,
+				Path:       p,
+				URL:        baseURL + p,
+				FormFactor: ff,
+				Artifact:   fmt.Sprintf("reports/%03d-%s-%s.json", idx, key, ff),
+			})
+		}
+	}
+	return specs
+}
+
+// InspectReport validates a Lighthouse JSON report requires score 1.0 in every category.
+func InspectReport(report map[string]any, audit AuditSpec, baseURL string) ([]string, map[string]float64) {
+	var errs []string
+	scores := map[string]float64{}
+	if ver, _ := report["lighthouseVersion"].(string); ver != LighthouseVersion {
+		errs = append(errs, fmt.Sprintf("report Lighthouse version is %q, want %q", ver, LighthouseVersion))
+	}
+	if re, ok := report["runtimeError"]; ok && re != nil {
+		raw, err := json.Marshal(re)
+		if err != nil {
+			errs = append(errs, "Lighthouse runtime error")
+		} else {
+			errs = append(errs, "Lighthouse runtime error: "+string(raw))
+		}
+	}
+	expected, _ := url.Parse(audit.URL)
+	origin, _ := url.Parse(baseURL)
+	reqStr, _ := report["requestedUrl"].(string)
+	reqURL, _ := url.Parse(reqStr)
+	if reqURL == nil || reqURL.String() != expected.String() {
+		errs = append(errs, "report requested URL does not match "+expected.String())
+	}
+	finalStr, _ := report["finalDisplayedUrl"].(string)
+	if finalStr == "" {
+		finalStr, _ = report["finalUrl"].(string)
+	}
+	finalURL, _ := url.Parse(finalStr)
+	if finalURL == nil || finalURL.Scheme != origin.Scheme || finalURL.Host != origin.Host ||
+		finalURL.Path != expected.Path || finalURL.RawQuery != expected.RawQuery || finalURL.Fragment != "" {
+		errs = append(errs, "report final URL escaped or changed the audited page: "+finalStr)
+	}
+	cats, ok := report["categories"].(map[string]any)
+	if !ok {
+		return append(errs, "report categories are missing or invalid"), scores
+	}
+	for name := range cats {
+		if !slices.Contains(LighthouseCategories, name) {
+			errs = append(errs, "unexpected category: "+name)
+		}
+	}
+	for _, name := range LighthouseCategories {
+		rawCat, exists := cats[name]
+		if !exists {
+			errs = append(errs, "expected category is missing: "+name)
+			continue
+		}
+		catObj, _ := rawCat.(map[string]any)
+		score, ok := catObj["score"].(float64)
+		if !ok {
+			errs = append(errs, name+" score is missing, expected 1")
+			continue
+		}
+		scores[name] = score
+		if score != 1.0 {
+			errs = append(errs, fmt.Sprintf("%s score is %v, expected 1", name, score))
+		}
+	}
+	return errs, scores
+}
+
+func discoverLighthouseToolchain(ctx context.Context) (pwVersion, chromePath string, err error) {
+	lhOut, err := exec.CommandContext(ctx, "lighthouse", "--version").Output()
+	if err != nil {
+		return "", "", fmt.Errorf("lighthouse --version failed: %w", err)
+	}
+	if ver := strings.TrimSpace(string(lhOut)); ver != LighthouseVersion {
+		return "", "", fmt.Errorf("lighthouse %s is required, got %q", LighthouseVersion, ver)
+	}
+	pwRootOut, err := exec.CommandContext(ctx, "mise", "where", "npm:playwright").Output()
+	if err != nil {
+		return "", "", fmt.Errorf("mise where npm:playwright failed: %w", err)
+	}
+	pwRoot := strings.TrimSpace(string(pwRootOut))
+	pkgBytes, err := os.ReadFile(filepath.Join(pwRoot, "node_modules", "playwright", "package.json")) //nolint:gosec // G304: path resolved from pinned mise tool
+	if err != nil {
+		return "", "", err
+	}
+	var pkg struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(pkgBytes, &pkg); err != nil || pkg.Version == "" {
+		return "", "", errors.New("playwright package version is missing")
+	}
+	nodeCmd := exec.CommandContext(ctx, "node", "-e", `console.log(require("playwright").chromium.executablePath())`)
+	nodeCmd.Env = append(os.Environ(), "NODE_PATH="+filepath.Join(pwRoot, "node_modules"))
+	chromeOut, err := nodeCmd.Output()
+	if err != nil {
+		return "", "", fmt.Errorf("resolve Playwright Chromium failed: %w", err)
+	}
+	chromePath = strings.TrimSpace(string(chromeOut))
+	if !filepath.IsAbs(chromePath) {
+		return "", "", errors.New("pinned Playwright Chromium is not installed; run `mise run install:browser`")
+	}
+	if info, statErr := os.Stat(chromePath); statErr != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+		return "", "", errors.New("pinned Playwright Chromium executable is missing; run `mise run install:browser`")
+	}
+	return pkg.Version, chromePath, nil
+}
+
+func requireSitemapPaths(ctx context.Context, baseURL string) error {
+	client := &http.Client{Timeout: 30 * time.Second}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/sitemap.xml", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("could not fetch sitemap: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode >= 400 {
+		return fmt.Errorf("sitemap returned HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+	if err != nil {
+		return err
+	}
+	listed := map[string]struct{}{}
+	for _, m := range locTagPat.FindAllStringSubmatch(string(body), -1) {
+		if u, err := url.Parse(m[1]); err == nil {
+			listed[u.Path] = struct{}{}
+		}
+	}
+	for _, p := range LighthousePortfolioPaths {
+		if _, ok := listed[p]; !ok {
+			return fmt.Errorf("required path is missing from sitemap: %s", p)
+		}
+	}
+	return nil
+}
+
+func runSingleLighthouse(ctx context.Context, audit AuditSpec, artifact, baseURL, outputDir, chromePath string) AuditResult {
+	reportPath := filepath.Join(outputDir, artifact)
+	tempPath := reportPath + ".tmp"
+	args := []string{
+		audit.URL,
+		"--output=json",
+		"--output-path=" + tempPath,
+		"--only-categories=" + strings.Join(LighthouseCategories, ","),
+		"--chrome-flags=--headless=new",
+		"--no-enable-error-reporting",
+		"--disable-full-page-screenshot",
+		"--locale=en-US",
+		"--max-wait-for-load=45000",
+	}
+	if audit.FormFactor == "desktop" {
+		args = append(args, "--preset=desktop")
+	}
+	res := AuditResult{Index: audit.Index, Path: audit.Path, URL: audit.URL, FormFactor: audit.FormFactor, Artifact: artifact}
+	for range LighthouseMaxAttempts {
+		_ = os.Remove(reportPath)
+		_ = os.Remove(tempPath)
+		cctx, cancel := context.WithTimeout(ctx, LighthouseAuditTimeout)
+		cmd := exec.CommandContext(cctx, "lighthouse", args...) //nolint:gosec // fixed argv
+		cmd.Env = append(os.Environ(), "CHROME_PATH="+chromePath, "FORCE_COLOR=0", "NO_COLOR=1")
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		cmd.Cancel = func() error {
+			if cmd.Process != nil {
+				return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			}
+			return nil
+		}
+		cmd.WaitDelay = 5 * time.Second
+		var outBuf bytes.Buffer
+		cmd.Stderr = &outBuf
+		runErr := cmd.Run()
+		cancel()
+		raw, readErr := os.ReadFile(tempPath) //nolint:gosec // G304: report path inside ignored tmp/lighthouse
+		if readErr != nil {
+			res.Errors = []string{fmt.Sprintf("Lighthouse did not produce JSON (%v): %s", runErr, strings.TrimSpace(outBuf.String()))}
+			return res
+		}
+		var report map[string]any
+		if err := json.Unmarshal(raw, &report); err != nil {
+			res.Errors = []string{fmt.Sprintf("invalid Lighthouse JSON: %v", err)}
+			return res
+		}
+		_ = os.Rename(tempPath, reportPath)
+		errs, scores := InspectReport(report, audit, baseURL)
+		if runErr != nil {
+			errs = append([]string{fmt.Sprintf("lighthouse exited: %v", runErr)}, errs...)
+		}
+		res.Scores = scores
+		res.Errors = errs
+		res.Passed = len(errs) == 0
+		if res.Passed {
+			return res
+		}
+		if re, _ := report["runtimeError"].(map[string]any); re["code"] != "NO_NAVSTART" {
+			return res
+		}
+	}
+	return res
+}
+
+func isPerfOnlyMiss(res AuditResult) bool {
+	if len(res.Errors) != 1 {
+		return false
+	}
+	perf, ok := res.Scores["performance"]
+	if !ok || perf >= 1.0 {
+		return false
+	}
+	for _, cat := range LighthouseCategories {
+		if cat != "performance" && res.Scores[cat] != 1.0 {
+			return false
+		}
+	}
+	return true
+}
+
+func median3(vals []float64) float64 {
+	cp := slices.Clone(vals)
+	slices.Sort(cp)
+	return cp[len(cp)/2]
+}
+
+func startLocalLighthouseServer(ctx context.Context) (baseURL string, cleanup func(), err error) {
+	bin := filepath.Join("tmp", "www-lighthouse")
+	buildCmd := exec.CommandContext(ctx, "go", "build", "-o", bin, "./cmd/www") //nolint:gosec // G204: fixed local build target
+	buildCmd.Stdout = os.Stdout
+	buildCmd.Stderr = os.Stderr
+	if err := buildCmd.Run(); err != nil {
+		return "", nil, fmt.Errorf("build local www binary: %w", err)
+	}
+	srvCmd := exec.CommandContext(ctx, bin, "--host", "127.0.0.1", "--port", strconv.Itoa(LighthouseLocalPort), "--environment", "production") //nolint:gosec // local temp binary
+	srvCmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	srvCmd.Cancel = func() error {
+		if srvCmd.Process != nil {
+			return syscall.Kill(-srvCmd.Process.Pid, syscall.SIGKILL)
+		}
+		return nil
+	}
+	srvCmd.WaitDelay = 5 * time.Second
+	var stderrBuf bytes.Buffer
+	srvCmd.Stderr = &stderrBuf
+	if err := srvCmd.Start(); err != nil {
+		_ = os.Remove(bin)
+		return "", nil, fmt.Errorf("start local server: %w", err)
+	}
+	srvDone := make(chan error, 1)
+	go func() { srvDone <- srvCmd.Wait() }()
+	stop := func() {
+		if srvCmd.Process != nil {
+			_ = syscall.Kill(-srvCmd.Process.Pid, syscall.SIGTERM)
+		}
+		select {
+		case err := <-srvDone:
+			_ = err
+		case <-time.After(5 * time.Second):
+			if srvCmd.Process != nil {
+				_ = syscall.Kill(-srvCmd.Process.Pid, syscall.SIGKILL)
+			}
+			err := <-srvDone
+			_ = err
+		}
+		_ = os.Remove(bin)
+	}
+	origin := fmt.Sprintf("http://127.0.0.1:%d", LighthouseLocalPort)
+	if err := waitLocalHealth(ctx, origin+"/health", srvDone, &stderrBuf); err != nil {
+		stop()
+		return "", nil, err
+	}
+	return origin, stop, nil
+}
+
+func runAuditWithMedianFn(
+	ctx context.Context,
+	audit AuditSpec,
+	origin, outDir, chromePath string,
+	runOne func(context.Context, AuditSpec, string, string, string, string) AuditResult,
+) AuditResult {
+	res := runOne(ctx, audit, audit.Artifact, origin, outDir, chromePath)
+	if res.Passed || !isPerfOnlyMiss(res) {
+		return res
+	}
+	perfScores := []float64{res.Scores["performance"]}
+	valid := true
+	for i := 2; i <= LighthousePerfRuns; i++ {
+		art := strings.TrimSuffix(audit.Artifact, ".json") + fmt.Sprintf("-performance-run-%d.json", i)
+		rerun := runOne(ctx, audit, art, origin, outDir, chromePath)
+		if !rerun.Passed && !isPerfOnlyMiss(rerun) {
+			valid = false
+			res.Errors = append(res.Errors, rerun.Errors...)
+		} else {
+			perfScores = append(perfScores, rerun.Scores["performance"])
+		}
+	}
+	if valid && len(perfScores) == LighthousePerfRuns {
+		med := median3(perfScores)
+		res.PerformanceMedian = &med
+		res.Scores["performance"] = med
+		if med == 1.0 {
+			res.Passed = true
+			res.Errors = nil
+		} else {
+			res.Errors = []string{fmt.Sprintf("performance median is %v over runs %v, expected 1", med, perfScores)}
+		}
+	}
+	return res
+}
+
+type lighthouseDeps struct {
+	outDir        string
+	startLocalFn  func(context.Context) (string, func(), error)
+	discoverFn    func(context.Context) (string, string, error)
+	sitemapFn     func(context.Context, string) error
+	runSingleFunc func(context.Context, AuditSpec, string, string, string, string) AuditResult
+}
+
+// RunLighthouse executes the Lighthouse matrix against baseURL (or a local Go server when local=true).
+func RunLighthouse(ctx context.Context, baseURL string, local bool) error {
+	return runLighthouseWithDeps(ctx, baseURL, local, lighthouseDeps{
+		outDir:        filepath.Join("tmp", "lighthouse"),
+		startLocalFn:  startLocalLighthouseServer,
+		discoverFn:    discoverLighthouseToolchain,
+		sitemapFn:     requireSitemapPaths,
+		runSingleFunc: runSingleLighthouse,
+	})
+}
+
+func runLighthouseWithDeps(ctx context.Context, baseURL string, local bool, deps lighthouseDeps) error {
+	if local {
+		origin, stop, err := deps.startLocalFn(ctx)
+		if err != nil {
+			return err
+		}
+		defer stop()
+		baseURL = origin
+	}
+	origin, err := NormalizeBaseURL(baseURL)
+	if err != nil {
+		return err
+	}
+	pwVersion, chromePath, err := deps.discoverFn(ctx)
+	if err != nil {
+		return err
+	}
+	if err := deps.sitemapFn(ctx, origin); err != nil {
+		return err
+	}
+	outDir := deps.outDir
+	reportsDir := filepath.Join(outDir, "reports")
+	_ = os.RemoveAll(reportsDir)
+	if err := os.MkdirAll(reportsDir, 0o750); err != nil {
+		return err
+	}
+	audits := BuildAuditPlan(origin)
+	results := make([]AuditResult, 0, len(audits))
+	failed := 0
+	for _, audit := range audits {
+		fmt.Printf("[%d/%d] %s: %s\n", audit.Index, len(audits), audit.FormFactor, audit.Path)
+		res := runAuditWithMedianFn(ctx, audit, origin, outDir, chromePath, deps.runSingleFunc)
+		if !res.Passed {
+			failed++
+		}
+		results = append(results, res)
+	}
+	status := "passed"
+	if failed > 0 {
+		status = "failed"
+	}
+	summary := map[string]any{
+		"schemaVersion":     1,
+		"status":            status,
+		"baseUrl":           origin,
+		"lighthouseVersion": LighthouseVersion,
+		"playwrightVersion": pwVersion,
+		"chromiumPath":      chromePath,
+		"plannedAudits":     len(audits),
+		"completedAudits":   len(results),
+		"passedAudits":      len(results) - failed,
+		"failedAudits":      failed,
+		"results":           results,
+	}
+	summaryBytes, err := json.MarshalIndent(summary, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal lighthouse summary: %w", err)
+	}
+	_ = os.WriteFile(filepath.Join(outDir, "summary.json"), append(summaryBytes, '\n'), 0o600)
+	if failed > 0 {
+		for _, r := range results {
+			if !r.Passed {
+				fmt.Fprintf(os.Stderr, "lighthouse: failed %d %s %s: %v\n", r.Index, r.FormFactor, r.Path, r.Errors)
+			}
+		}
+		return fmt.Errorf("strict Lighthouse qualification failed in %d audit(s)", failed)
+	}
+	fmt.Printf("Lighthouse qualification passed: %d/%d audits passed.\n", len(results), len(audits))
+	return nil
+}
+
+func waitLocalHealth(ctx context.Context, healthURL string, srvDone <-chan error, stderrBuf *bytes.Buffer) error {
+	deadline := time.Now().Add(120 * time.Second)
+	client := &http.Client{Timeout: 2 * time.Second}
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case err := <-srvDone:
+			return fmt.Errorf("local server exited before becoming healthy (%w): %s", err, strings.TrimSpace(stderrBuf.String()))
+		case <-timer.C:
+		}
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, healthURL, nil)
+		resp, err := client.Do(req)
+		if err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				return nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("local server did not become healthy on %s within 120s", healthURL)
+		}
+		timer.Reset(250 * time.Millisecond)
+	}
+}

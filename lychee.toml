@@ -35,10 +35,10 @@ exclude_path = [
   "\\.json$",
   "\\.toml$",
   "\\.ya?ml$",
-  # Each edition's links are fetched by `scripts.news prepare` when curated; old news links rot by nature.
+  # Each edition's links are fetched by `go run ./cmd/www-ops news prepare` when curated; old news links rot by nature.
   "^(\\./)?content/news/",
   "^(\\./)?infra/",
-  "src/www/templates/",
+  "internal/templates/",
   "static/dist/",
   "tmp/",
 ]

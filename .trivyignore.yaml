@@ -1,6 +1,6 @@
 # Docs: https://trivy.dev/docs/latest/configuration/filtering/#trivyignoreyaml
 # Reviewed, path-scoped Trivy exceptions loaded via trivy.yaml (`ignorefile`).
-# Unfiltered deployed-image evidence scans in scripts/scan_deployed.py pass `--ignorefile /dev/null`.
+# Unfiltered deployed-image evidence scans in internal/ops/scan_deployed.go pass `--ignorefile /dev/null`.
 # Every entry states why it does not apply here and scopes strictly to the affected file.
 
 misconfigurations:

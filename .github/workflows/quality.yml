@@ -2,8 +2,6 @@
 name: Browser and Lighthouse qualification
 run-name: Browser and Lighthouse (${{ inputs.target || 'local' }})
 on:
-  schedule:
-    - cron: "41 6 * * 2"
   workflow_dispatch:
     inputs:
       target:
@@ -22,7 +20,6 @@ env:
   MISE_LOCKED: "1"
   BROWSER_BASE_URL: ${{ inputs.target == 'production' && 'https://www.fmind.dev' || '' }}
   QUALITY_TARGET: ${{ inputs.target || 'local' }}
-  UV_LOCKED: "1"
 jobs:
   browsers:
     name: Cross-browser journeys
@@ -38,26 +35,14 @@ jobs:
       - name: Set up pinned tools
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          min_version: "2026.12.3"
+          min_version: "2026.12.12"
           minimum_release_age: 2d
-          install_args: ${{ format('--locked -- {0}', inputs.target == 'production' && 'node npm:playwright' || 'uv python node github:dobicinaitis/tailwind-cli-extra npm:playwright') }}
+          install_args: ${{ format('--locked -- {0}', inputs.target == 'production' && 'node npm:playwright' || 'go aqua:a-h/templ node github:dobicinaitis/tailwind-cli-extra npm:playwright') }}
           cache: true
           cache_save: false
           cache_key: "{{cache_key_prefix}}-{{platform}}-{{#if version}}{{version}}-{{/if}}p{{cache_period}}-${{ hashFiles('mise.lock') }}"
-      - name: Cache uv downloads
-        if: ${{ inputs.target != 'production' }}
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/uv
-          key: uv-${{ runner.os }}-${{ hashFiles('uv.lock') }}
-          restore-keys: uv-${{ runner.os }}-
-      - name: Install Python dependencies
-        if: ${{ inputs.target != 'production' }}
-        run: UV_MALWARE_CHECK=1 uv sync --locked --no-dev --preview-features malware-check
       - name: Install browser binaries and ephemeral runner libraries
         run: |
-          # GitHub Ubuntu runners may list cleartext http://azure.archive.ubuntu.com first;
-          # drop http:// entries when https:// mirrors exist so port-80 stalls cannot hang apt.
           if [ -f /etc/apt/apt-mirrors.txt ] && grep -q '^https://' /etc/apt/apt-mirrors.txt; then
             sudo sed -i '/^http:\/\//d' /etc/apt/apt-mirrors.txt
           fi
@@ -86,7 +71,6 @@ jobs:
             tmp/cross-browser-results
             tmp/browser-results
           retention-days: 14
-          # Green local runs leave no evidence; the default `warn` would annotate every one.
           if-no-files-found: ignore
   lighthouse:
     name: Lighthouse portfolio matrix
@@ -102,22 +86,12 @@ jobs:
       - name: Set up pinned tools
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          min_version: "2026.12.3"
+          min_version: "2026.12.12"
           minimum_release_age: 2d
-          install_args: ${{ format('--locked -- {0}', inputs.target == 'production' && 'python node npm:playwright npm:lighthouse' || 'uv python node github:dobicinaitis/tailwind-cli-extra npm:playwright npm:lighthouse') }}
+          install_args: ${{ format('--locked -- {0}', inputs.target == 'production' && 'go node npm:playwright npm:lighthouse' || 'go aqua:a-h/templ node github:dobicinaitis/tailwind-cli-extra npm:playwright npm:lighthouse') }}
           cache: true
           cache_save: false
           cache_key: "{{cache_key_prefix}}-{{platform}}-{{#if version}}{{version}}-{{/if}}p{{cache_period}}-${{ hashFiles('mise.lock') }}"
-      - name: Cache uv downloads
-        if: ${{ inputs.target != 'production' }}
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/uv
-          key: uv-${{ runner.os }}-${{ hashFiles('uv.lock') }}
-          restore-keys: uv-${{ runner.os }}-
-      - name: Install Python dependencies
-        if: ${{ inputs.target != 'production' }}
-        run: UV_MALWARE_CHECK=1 uv sync --locked --no-dev --preview-features malware-check
       - name: Install Chromium
         run: mise run install:browser
       - name: Allow the pinned Chromium sandbox

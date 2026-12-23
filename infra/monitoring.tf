@@ -377,7 +377,7 @@ resource "google_monitoring_alert_policy" "instance_saturation" {
 }
 
 # Alert on sustained high request latency (p95 > 2s for 5 minutes) to surface
-# saturation, cold-start loops, or event-loop stalls before requests hit the 30s timeout.
+# saturation or cold-start loops before requests hit the 30s timeout.
 resource "google_monitoring_alert_policy" "request_latency" {
   display_name = "Cloud Run High Request Latency - ${var.service_name}"
   combiner     = "OR"

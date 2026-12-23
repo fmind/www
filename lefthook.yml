@@ -4,19 +4,17 @@
 glob_matcher: doublestar
 output: [summary, failure, execution_out]
 
-# Keep commits fast on staged files; run full checks (offline + network) before tests on push.
 pre-commit:
   jobs:
     - name: format docs and config
       glob: "**/*.{cjs,json,md,mjs,toml,yaml,yml}"
       run: mise run format:dprint -- {staged_files}
       stage_fixed: true
-    - name: format Python
-      glob: "**/*.py"
-      run: mise run format:python -- {staged_files}
+    - name: format Go
+      glob: "**/*.go"
+      run: mise run format:go -- {staged_files}
       stage_fixed: true
     - name: format OpenTofu
-      # tofu fmt rejects other HCL files such as infra/.tflint.hcl.
       glob: "infra/**/*.{tf,tofu,tfvars,tftest.hcl,tofutest.hcl}"
       run: mise run format:tofu -- {staged_files}
       stage_fixed: true
@@ -27,11 +25,8 @@ pre-commit:
           - name: check leaks (staged)
             run: mise run check:leaks:staged
           - name: check lint
-            glob: "{**/*.py,Dockerfile,pyproject.toml}"
+            glob: "{**/*.go,**/*.templ,Dockerfile,go.mod,go.sum,.golangci.yml}"
             run: mise run check:lint
-          - name: check Python types
-            glob: "{**/*.py,pyproject.toml}"
-            run: mise run check:types
 pre-push:
   jobs:
     - name: check

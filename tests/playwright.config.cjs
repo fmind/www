@@ -31,7 +31,7 @@ module.exports = defineConfig({
     { name: "mobile-light", use: { viewport: { width: 390, height: 844 }, colorScheme: "light", isMobile: true } },
   ],
   webServer: process.env.BROWSER_BASE_URL ? undefined : {
-    command: "uv run --locked --no-dev www",
+    command: "./tmp/www",
     cwd: process.cwd(),
     env: {
       PORT: "8096",

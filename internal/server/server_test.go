@@ -1,0 +1,605 @@
+package server
+
+import (
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/andybalholm/brotli"
+
+	"github.com/fmind/www/internal/site"
+)
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) Reset() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.buf.Reset()
+}
+
+func (b *lockedBuffer) Bytes() []byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	cp := make([]byte, b.buf.Len())
+	copy(cp, b.buf.Bytes())
+	return cp
+}
+
+func (b *lockedBuffer) String() string {
+	return string(b.Bytes())
+}
+
+type sharedFixture struct {
+	app *App
+	err error
+}
+
+var (
+	baseOnce sync.Once
+	baseFix  sharedFixture
+)
+
+func getTestApp(t *testing.T, env site.Environment) (*App, *lockedBuffer) {
+	t.Helper()
+	baseOnce.Do(func() {
+		root, err := filepath.Abs(filepath.Join("..", ".."))
+		if err != nil {
+			baseFix.err = err
+			return
+		}
+		cfg := site.Config{Environment: site.EnvProduction, Host: "127.0.0.1", Port: 8080, GoogleCloudProject: "www-fmind-dev"}
+		app, err := New(cfg, Options{
+			Version:    "2.13.0",
+			StaticDir:  filepath.Join(root, "static"),
+			ContentDir: filepath.Join(root, "content/articles"),
+			NewsDir:    filepath.Join(root, "content/news"),
+			Logger:     site.ConfigureLogging(cfg, io.Discard),
+		})
+		if err != nil {
+			baseFix.err = err
+			return
+		}
+		baseFix.app = app
+	})
+	if baseFix.err != nil {
+		t.Fatalf("server.New: %v", baseFix.err)
+	}
+	buf := &lockedBuffer{}
+	clone := *baseFix.app
+	clone.cfg.Environment = env
+	clone.logger = site.ConfigureLogging(clone.cfg, buf)
+	return &clone, buf
+}
+
+func doReq(t *testing.T, h http.Handler, method, target, host string, headers map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), method, target, nil)
+	req.Host = host
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestSecurityHeadersRedirectsAndMTASTS(t *testing.T) {
+	t.Parallel()
+	app, _ := getTestApp(t, site.EnvProduction)
+	h := app.Handler()
+
+	// mta-sts host isolation.
+	rec := doReq(t, h, http.MethodGet, "/.well-known/mta-sts.txt", "mta-sts.fmind.dev", nil)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "mode: enforce") {
+		t.Fatalf("mta-sts GET got %d: %q", rec.Code, rec.Body.String())
+	}
+	rec = doReq(t, h, http.MethodPost, "/.well-known/mta-sts.txt", "mta-sts.fmind.dev", nil)
+	if rec.Code != 405 || rec.Header().Get("Allow") != "GET, HEAD" {
+		t.Fatalf("mta-sts POST got %d Allow=%q", rec.Code, rec.Header().Get("Allow"))
+	}
+	rec = doReq(t, h, http.MethodGet, "/", "mta-sts.fmind.dev", nil)
+	if rec.Code != 404 {
+		t.Fatalf("mta-sts / got %d, want 404", rec.Code)
+	}
+
+	// Apex redirects: 301 GET/HEAD, 308 POST.
+	rec = doReq(t, h, http.MethodGet, "/articles/?tag=Agent", "fmind.dev", nil)
+	if rec.Code != 301 || rec.Header().Get("Location") != "https://www.fmind.dev/articles/?tag=Agent" {
+		t.Fatalf("apex GET got %d Location=%q", rec.Code, rec.Header().Get("Location"))
+	}
+	rec = doReq(t, h, http.MethodPost, "/mcp", "fmind.dev", nil)
+	if rec.Code != 308 || rec.Header().Get("Location") != "https://www.fmind.dev/mcp" {
+		t.Fatalf("apex POST got %d Location=%q", rec.Code, rec.Header().Get("Location"))
+	}
+
+	// Homepage security headers + CSP nonce + HSTS + Vary.
+	rec = doReq(t, h, http.MethodGet, "/", "www.fmind.dev", nil)
+	if rec.Code != 200 {
+		t.Fatalf("GET / got %d", rec.Code)
+	}
+	csp := rec.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "'strict-dynamic'") || !strings.Contains(csp, "'nonce-") {
+		t.Fatalf("missing CSP nonce/strict-dynamic: %q", csp)
+	}
+	if rec.Header().Get("Strict-Transport-Security") == "" {
+		t.Fatal("missing HSTS header in production")
+	}
+	if !strings.Contains(strings.ToLower(strings.Join(rec.Header().Values("Vary"), ",")), "accept-encoding") {
+		t.Fatalf("missing Vary: Accept-Encoding: %v", rec.Header().Values("Vary"))
+	}
+
+	// Sec-Fetch-Site cross-origin block on /mcp via http.NewCrossOriginProtection.
+	rec = doReq(t, h, http.MethodPost, "/mcp", "www.fmind.dev", map[string]string{"Sec-Fetch-Site": "cross-site"})
+	if rec.Code != 403 {
+		t.Fatalf("cross-site /mcp got %d, want 403", rec.Code)
+	}
+
+	// Repeated slash & %2F redirects.
+	rec = doReq(t, h, http.MethodGet, "/agents%2F", "www.fmind.dev", nil)
+	if rec.Code != 301 || rec.Header().Get("Location") != "/agents" {
+		t.Fatalf("/agents%%2F got %d Location=%q", rec.Code, rec.Header().Get("Location"))
+	}
+	rec = doReq(t, h, http.MethodGet, "/contact", "www.fmind.dev", nil)
+	if rec.Code != 301 || rec.Header().Get("Location") != "/connect" {
+		t.Fatalf("/contact got %d Location=%q", rec.Code, rec.Header().Get("Location"))
+	}
+
+	// IPv6 host extraction.
+	if got := extractRequestHost("[::1]:8080"); got != "::1" {
+		t.Fatalf("extractRequestHost([::1]:8080) = %q, want ::1", got)
+	}
+	if got := extractRequestHost("[::1]"); got != "::1" {
+		t.Fatalf("extractRequestHost([::1]) = %q, want ::1", got)
+	}
+}
+
+func TestStaticAssetsCompressionAndAnalytics(t *testing.T) {
+	t.Parallel()
+	app, logBuf := getTestApp(t, site.EnvProduction)
+	h := app.Handler()
+
+	// Immutable cache control + strong ETag + If-Match 412 + If-None-Match 304 + Range 206/416.
+	digest := app.assets.Hashes["/static/img/avatar.webp"]
+	if digest == "" {
+		t.Fatal("missing avatar.webp hash in asset inventory")
+	}
+	rec := doReq(t, h, http.MethodGet, "/static/img/avatar.webp?v="+digest, "www.fmind.dev", nil)
+	if rec.Code != 200 || !strings.Contains(rec.Header().Get("Cache-Control"), "immutable") || rec.Header().Get("ETag") != `"`+digest+`"` {
+		t.Fatalf("static asset got %d cc=%q etag=%q", rec.Code, rec.Header().Get("Cache-Control"), rec.Header().Get("ETag"))
+	}
+	rec = doReq(t, h, http.MethodGet, "/static/img/avatar.webp", "www.fmind.dev", map[string]string{"If-Match": `"wrong"`})
+	if rec.Code != 412 {
+		t.Fatalf("If-Match mismatch got %d, want 412", rec.Code)
+	}
+	rec = doReq(t, h, http.MethodGet, "/static/img/avatar.webp", "www.fmind.dev", map[string]string{"If-None-Match": `"` + digest + `"`})
+	if rec.Code != 304 {
+		t.Fatalf("If-None-Match match got %d, want 304", rec.Code)
+	}
+	rec = doReq(t, h, http.MethodGet, "/static/img/avatar.webp", "www.fmind.dev", map[string]string{"Range": "bytes=0-15"})
+	if rec.Code != 206 || rec.Body.Len() != 16 {
+		t.Fatalf("Range got %d len=%d, want 206 len=16", rec.Code, rec.Body.Len())
+	}
+	rec = doReq(t, h, http.MethodGet, "/static/img/avatar.webp", "www.fmind.dev", map[string]string{"Range": "bytes=99999999-"})
+	if rec.Code != 416 {
+		t.Fatalf("unsatisfiable Range got %d, want 416", rec.Code)
+	}
+
+	// Precompressed Brotli & Gzip negotiation.
+	rec = doReq(t, h, http.MethodGet, "/api/profile", "www.fmind.dev", map[string]string{"Accept-Encoding": "br, gzip"})
+	if rec.Code != 200 || rec.Header().Get("Content-Encoding") != "br" {
+		t.Fatalf("/api/profile br got %d enc=%q", rec.Code, rec.Header().Get("Content-Encoding"))
+	}
+	brData, err := io.ReadAll(brotli.NewReader(bytes.NewReader(rec.Body.Bytes())))
+	if err != nil || !bytes.Contains(brData, []byte(`"Fmind"`)) {
+		t.Fatalf("brotli decode failed: err=%v", err)
+	}
+	rec = doReq(t, h, http.MethodGet, "/api/profile", "www.fmind.dev", map[string]string{"Accept-Encoding": "gzip;q=1, br;q=0"})
+	if rec.Code != 200 || rec.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("/api/profile gzip got %d enc=%q", rec.Code, rec.Header().Get("Content-Encoding"))
+	}
+	gz, err := gzip.NewReader(bytes.NewReader(rec.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("gzip reader: %v", err)
+	}
+	gzData, err := io.ReadAll(gz)
+	_ = gz.Close()
+	if err != nil || !bytes.Contains(gzData, []byte(`"Fmind"`)) {
+		t.Fatalf("gzip decode failed: err=%v", err)
+	}
+
+	// Cookieless analytics_pageview must NOT emit logging.googleapis.com/trace even when trace headers are present.
+	logBuf.Reset()
+	rec = doReq(t, h, http.MethodGet, "/does-not-exist-secret?utm_source=gh&evil=1", "www.fmind.dev", map[string]string{
+		"User-Agent":            "Mozilla/5.0",
+		"Referer":               "https://example.org/post?token=secret",
+		"Traceparent":           "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01",
+		"X-Cloud-Trace-Context": "0123456789abcdef0123456789abcdef/1;o=1",
+	})
+	if rec.Code != 404 {
+		t.Fatalf("missing path got %d, want 404", rec.Code)
+	}
+	var entry map[string]any
+	if err := json.Unmarshal(logBuf.Bytes(), &entry); err != nil {
+		t.Fatalf("invalid analytics JSON %q: %v", logBuf.String(), err)
+	}
+	botFlag, hasBot := entry["bot"].(bool)
+	if entry["msg"] != "analytics_pageview" || entry["path"] != "/404" || entry["referer"] != "example.org" || entry["utm_source"] != "gh" || !hasBot || botFlag {
+		t.Fatalf("unexpected analytics log entry: %s", logBuf.String())
+	}
+	if _, hasTrace := entry[site.CloudTraceLogKey]; hasTrace {
+		t.Fatalf("analytics_pageview leaked Cloud Trace ID: %s", logBuf.String())
+	}
+	if strings.Contains(logBuf.String(), "does-not-exist-secret") || strings.Contains(logBuf.String(), "token=secret") {
+		t.Fatalf("analytics log leaked sensitive path or referer query: %s", logBuf.String())
+	}
+}
+
+func TestContentRoutesDiscoveryAndDevMode(t *testing.T) {
+	t.Parallel()
+	app, _ := getTestApp(t, site.EnvProduction)
+	h := app.Handler()
+
+	paths := []string{
+		"/health",
+		"/security.txt",
+		"/.well-known/security.txt",
+		app.assets.StylesheetURL(),
+		"/sitemap.xml",
+		"/articles/feed.xml",
+		"/news/feed.xml",
+		"/llms.txt",
+		"/llms-full.txt",
+		"/api/profile",
+		"/api/profile/schema.json",
+		"/api/news",
+		"/api/news/schema.json",
+		"/.well-known/api-catalog",
+		"/.well-known/agent-skills/index.json",
+		site.AgentSkillPath,
+		"/.well-known/mcp/server-card.json",
+		"/connect.vcf",
+		"/agents",
+		"/privacy",
+		"/connect",
+		"/scan",
+		"/articles/",
+		"/news/",
+		"/sites/",
+		"/sites/llm-self-hosting/",
+		"/sites/mcp-context-cost/",
+	}
+	for _, p := range paths {
+		rec := doReq(t, h, http.MethodGet, p, "www.fmind.dev", nil)
+		if rec.Code != http.StatusOK {
+			t.Errorf("GET %s = %d, want 200", p, rec.Code)
+		}
+	}
+
+	// Markdown negotiation on home, article, and news.
+	if len(app.pageArticles) == 0 {
+		t.Fatal("expected at least one article")
+	}
+	art := app.pageArticles[0]
+	for _, p := range []string{"/", "/articles/" + art.Slug + "/", "/news/"} {
+		rec := doReq(t, h, http.MethodGet, p, "www.fmind.dev", map[string]string{"Accept": "text/markdown"})
+		if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/markdown") {
+			t.Errorf("GET %s (markdown) = %d ct=%q", p, rec.Code, rec.Header().Get("Content-Type"))
+		}
+	}
+	rec := doReq(t, h, http.MethodGet, art.MarkdownPath(), "www.fmind.dev", nil)
+	if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/markdown") {
+		t.Errorf("GET %s = %d ct=%q", art.MarkdownPath(), rec.Code, rec.Header().Get("Content-Type"))
+	}
+
+	// HEAD returns no body; non-read method on non-MCP returns 404; /static bare returns 404.
+	rec = doReq(t, h, http.MethodHead, "/health", "www.fmind.dev", nil)
+	if rec.Code != 200 || rec.Body.Len() != 0 {
+		t.Errorf("HEAD /health = %d bodyLen=%d", rec.Code, rec.Body.Len())
+	}
+	rec = doReq(t, h, http.MethodPost, "/articles/", "www.fmind.dev", nil)
+	if rec.Code != 404 {
+		t.Errorf("POST /articles/ = %d, want 404", rec.Code)
+	}
+	rec = doReq(t, h, http.MethodGet, "/static", "www.fmind.dev", nil)
+	if rec.Code != 404 {
+		t.Errorf("GET /static = %d, want 404", rec.Code)
+	}
+
+	// Panic recovery returns 500 without leaking panic value.
+	panicHandler := app.middleware(func(_ http.ResponseWriter, _ *http.Request, _ requestMeta) {
+		panic("boom")
+	})
+	rec = doReq(t, panicHandler, http.MethodGet, "/panic-test", "www.fmind.dev", nil)
+	if rec.Code != 500 || strings.Contains(rec.Body.String(), "boom") {
+		t.Errorf("panic recovery got %d body=%q", rec.Code, rec.Body.String())
+	}
+
+	// Development environment omits HSTS and accepts IPv6 Host.
+	devApp, _ := getTestApp(t, site.EnvDevelopment)
+	rec = doReq(t, devApp.Handler(), http.MethodGet, "/", "[::1]:8080", nil)
+	if rec.Code != 200 || rec.Header().Get("Strict-Transport-Security") != "" {
+		t.Errorf("dev GET / got %d HSTS=%q", rec.Code, rec.Header().Get("Strict-Transport-Security"))
+	}
+}
+
+func TestDynamicCompressionAndHelpers(t *testing.T) {
+	t.Parallel()
+	payload := strings.Repeat("hello world ", 100)
+	h := withDynamicCompression(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, payload)
+	}))
+
+	// Browsers send "br, gzip": dynamic responses use pooled gzip, not pure-Go brotli.
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	req.Header.Set("Accept-Encoding", "br, gzip")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("expected gzip encoding for 'br, gzip', got %q", rec.Header().Get("Content-Encoding"))
+	}
+	gz, err := gzip.NewReader(bytes.NewReader(rec.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("gzip reader: %v", err)
+	}
+	decoded, err := io.ReadAll(gz)
+	_ = gz.Close()
+	if err != nil || string(decoded) != payload {
+		t.Fatalf("gzip decode mismatch: err=%v len=%d", err, len(decoded))
+	}
+
+	// Clients accepting only br (without gzip or *) receive uncompressed dynamic responses.
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	req.Header.Set("Accept-Encoding", "br")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Header().Get("Content-Encoding") != "" || rec.Body.String() != payload {
+		t.Fatalf("expected identity for br-only dynamic request, got enc=%q len=%d", rec.Header().Get("Content-Encoding"), rec.Body.Len())
+	}
+
+	// Wildcard and gzip;q=0 handling.
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	req.Header.Set("Accept-Encoding", "gzip;q=0")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("expected identity for gzip;q=0, got %q", rec.Header().Get("Content-Encoding"))
+	}
+
+	// Concurrent pooled gzip safety under -race.
+	var wg sync.WaitGroup
+	errs := make(chan string, 32)
+	for range 32 {
+		wg.Go(func() {
+			creq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+			creq.Header.Set("Accept-Encoding", "br, gzip")
+			crec := httptest.NewRecorder()
+			h.ServeHTTP(crec, creq)
+			if crec.Header().Get("Content-Encoding") != "gzip" {
+				errs <- "missing gzip header"
+				return
+			}
+			r, rerr := gzip.NewReader(bytes.NewReader(crec.Body.Bytes()))
+			if rerr != nil {
+				errs <- rerr.Error()
+				return
+			}
+			got, rerr := io.ReadAll(r)
+			_ = r.Close()
+			if rerr != nil || string(got) != payload {
+				errs <- "payload mismatch"
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for msg := range errs {
+		t.Fatalf("concurrent gzip failure: %s", msg)
+	}
+
+	// Pre-existing Content-Encoding and 204 passthrough in compressWriter.
+	passthroughH := withDynamicCompression(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	rec = httptest.NewRecorder()
+	passthroughH.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent || rec.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("204 passthrough got %d enc=%q", rec.Code, rec.Header().Get("Content-Encoding"))
+	}
+
+	if got := PreferredEncoding("gzip;q=0.5, br;q=0.8"); got != "br" {
+		t.Fatalf("got %q, want br", got)
+	}
+	if got := PreferredEncoding("br;q=0, gzip;q=0.5"); got != "gzip" {
+		t.Fatalf("got %q, want gzip", got)
+	}
+	if got := PreferredEncoding("br;q=0, gzip;q=0"); got != "" {
+		t.Fatalf("got %q, want empty", got)
+	}
+	if got := PreferredEncoding("br;q=bad, *;q=0.4"); got != "br" {
+		t.Fatalf("wildcard fallback got %q, want br", got)
+	}
+	if got := PreferredDynamicEncoding("br, gzip"); got != "gzip" {
+		t.Fatalf("dynamic br,gzip got %q, want gzip", got)
+	}
+	if got := PreferredDynamicEncoding("br"); got != "" {
+		t.Fatalf("dynamic br got %q, want empty", got)
+	}
+	if got := PreferredDynamicEncoding("*;q=0.5"); got != "gzip" {
+		t.Fatalf("dynamic *;q=0.5 got %q, want gzip", got)
+	}
+	if got := PreferredDynamicEncoding("gzip;q=0, *;q=1"); got != "" {
+		t.Fatalf("dynamic gzip;q=0,*;q=1 got %q, want empty", got)
+	}
+	if got := PreferredDynamicEncoding(""); got != "" {
+		t.Fatalf("dynamic empty got %q, want empty", got)
+	}
+	if !ETagMatches(`W/"abc"`, `"abc"`) {
+		t.Fatal("weak comparison should match")
+	}
+	if !ETagMatches(`*`, `"abc"`) {
+		t.Fatal("wildcard ETag should match")
+	}
+	if ETagMatches(`"x", *`, `"abc"`) {
+		t.Fatal("wildcard mixed with tag must not match")
+	}
+	if StrongETagMatches(`W/"abc"`, `"abc"`) {
+		t.Fatal("strong comparison must reject weak validator")
+	}
+	if !StrongETagMatches(`"abc"`, `"abc"`) {
+		t.Fatal("strong comparison should match strong validator")
+	}
+	if !StrongETagMatches(`*`, `"abc"`) {
+		t.Fatal("strong wildcard should match")
+	}
+	if StrongETagMatches(`"x", *`, `"abc"`) {
+		t.Fatal("strong wildcard mixed with tag must not match")
+	}
+}
+
+func TestNewsArticlesSitesStaticAndMiddlewareEdgeCases(t *testing.T) {
+	t.Parallel()
+	app, _ := getTestApp(t, site.EnvProduction)
+	h := app.Handler()
+
+	// News edition routes: HTML, trailing-slash redirect, encoded slash, .md, markdown negotiation, 404.
+	var edSlug string
+	for slug := range app.pages.editions {
+		edSlug = slug
+		break
+	}
+	if edSlug == "" {
+		t.Fatal("expected at least one news edition")
+	}
+	rec := doReq(t, h, http.MethodGet, "/news/"+edSlug+"/", "www.fmind.dev", map[string]string{"Accept-Encoding": "br, gzip"})
+	if rec.Code != 200 || rec.Header().Get("Content-Encoding") != "gzip" || !strings.Contains(rec.Body.String(), "") {
+		t.Fatalf("news edition HTML got %d enc=%q", rec.Code, rec.Header().Get("Content-Encoding"))
+	}
+	rec = doReq(t, h, http.MethodGet, "/news/"+edSlug, "www.fmind.dev", nil)
+	if rec.Code != 301 || rec.Header().Get("Location") != "/news/"+edSlug+"/" {
+		t.Fatalf("news edition no-slash got %d Location=%q", rec.Code, rec.Header().Get("Location"))
+	}
+	rec = doReq(t, h, http.MethodGet, "/news/"+edSlug+"/", "www.fmind.dev", map[string]string{"Accept": "text/markdown"})
+	if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/markdown") || rec.Header().Get("X-Robots-Tag") != "noindex" {
+		t.Fatalf("news edition markdown negotiation got %d ct=%q xrt=%q", rec.Code, rec.Header().Get("Content-Type"), rec.Header().Get("X-Robots-Tag"))
+	}
+	rec = doReq(t, h, http.MethodGet, "/news/"+edSlug+".md", "www.fmind.dev", nil)
+	if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/markdown") {
+		t.Fatalf("news edition .md got %d ct=%q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	rec = doReq(t, h, http.MethodGet, "/news/"+edSlug+".md%2F", "www.fmind.dev", nil)
+	if rec.Code != 301 {
+		t.Fatalf("news edition encoded slash got %d, want 301", rec.Code)
+	}
+	for _, missing := range []string{"/news/does-not-exist/", "/news/does-not-exist.md", "/news/a/b"} {
+		if r := doReq(t, h, http.MethodGet, missing, "www.fmind.dev", nil); r.Code != 404 {
+			t.Errorf("GET %s = %d, want 404", missing, r.Code)
+		}
+	}
+
+	// Articles & Sites redirects keeping query strings + missing slugs.
+	art := app.pageArticles[0]
+	rec = doReq(t, h, http.MethodGet, "/articles/"+art.Slug+"?ref=test", "www.fmind.dev", nil)
+	if rec.Code != 301 || rec.Header().Get("Location") != "/articles/"+art.Slug+"/?ref=test" {
+		t.Fatalf("article redirect got %d Location=%q", rec.Code, rec.Header().Get("Location"))
+	}
+	rec = doReq(t, h, http.MethodGet, "/articles?tag=agents", "www.fmind.dev", nil)
+	if rec.Code != 301 || rec.Header().Get("Location") != "/articles/?tag=agents" {
+		t.Fatalf("articles index redirect got %d Location=%q", rec.Code, rec.Header().Get("Location"))
+	}
+	rec = doReq(t, h, http.MethodGet, "/sites/llm-self-hosting?mode=simple", "www.fmind.dev", nil)
+	if rec.Code != 301 || rec.Header().Get("Location") != "/sites/llm-self-hosting/?mode=simple" {
+		t.Fatalf("site redirect got %d Location=%q", rec.Code, rec.Header().Get("Location"))
+	}
+	for _, missing := range []string{"/articles/missing/", "/articles/missing.md", "/articles/a/b", "/sites/missing/", "/sites/a/b"} {
+		if r := doReq(t, h, http.MethodGet, missing, "www.fmind.dev", nil); r.Code != 404 {
+			t.Errorf("GET %s = %d, want 404", missing, r.Code)
+		}
+	}
+	for _, redir := range []string{"/agents/", "/privacy/", "/connect/", "/scan/", "/news", "/sites"} {
+		if r := doReq(t, h, http.MethodGet, redir, "www.fmind.dev", nil); r.Code != 301 {
+			t.Errorf("GET %s = %d, want 301", redir, r.Code)
+		}
+	}
+
+	// Stylesheet cache header: immutable with valid ?v=, day cache otherwise.
+	rec = doReq(t, h, http.MethodGet, site.StylesheetPath+"?v=wrong", "www.fmind.dev", nil)
+	if rec.Code != 200 || strings.Contains(rec.Header().Get("Cache-Control"), "immutable") {
+		t.Fatalf("bad stylesheet ?v= got %d cc=%q", rec.Code, rec.Header().Get("Cache-Control"))
+	}
+
+	// Static path traversal and directory handling return 404.
+	for _, p := range []string{"/static/img/", "/static/does-not-exist.png", "/static/..%2Fgo.mod"} {
+		r := doReq(t, h, http.MethodGet, p, "www.fmind.dev", nil)
+		if r.Code != 404 && r.Code != 301 {
+			t.Errorf("GET %s = %d, want 404 or 301", p, r.Code)
+		}
+	}
+
+	// Middleware pure helpers.
+	if got := AnalyticsPath("/x", 500); got != "/500" {
+		t.Errorf("AnalyticsPath(500) = %q", got)
+	}
+	if got := AnalyticsPath("/x", 200); got != "/x" {
+		t.Errorf("AnalyticsPath(200) = %q", got)
+	}
+	if got := AnalyticsDimension("bad value!"); got != "" {
+		t.Errorf("AnalyticsDimension should reject spaces/bang: %q", got)
+	}
+	if got := AnalyticsDimension(strings.Repeat("a", 129)); got != "" {
+		t.Errorf("AnalyticsDimension should reject >128 bytes: %q", got)
+	}
+	if got := RefererHost("https://127.0.0.1/path"); got != "" {
+		t.Errorf("RefererHost should reject IPv4 literal: %q", got)
+	}
+	if got := RefererHost("ftp://example.com/"); got != "" {
+		t.Errorf("RefererHost should reject ftp scheme: %q", got)
+	}
+	if got := RefererHost("https://Example.ORG/a"); got != "example.org" {
+		t.Errorf("RefererHost got %q, want example.org", got)
+	}
+	if !IsBot("") || !IsBot("curl/8.5") || IsBot("Mozilla/5.0 Safari/605.1") {
+		t.Error("IsBot classification mismatch")
+	}
+	if got := logPath("/" + strings.Repeat("a", maxLogPathLength+20) + "\n\t"); len(got) > maxLogPathLength+20 || strings.Contains(got, "\n") {
+		t.Errorf("logPath did not bound/escape: len=%d", len(got))
+	}
+	if s, m, c := parseUTM("utm_source=gh&utm_medium=link&utm_campaign=launch"); s != "gh" || m != "link" || c != "launch" {
+		t.Errorf("parseUTM mismatch: %q %q %q", s, m, c)
+	}
+	if s, _, _ := parseUTM("foo=bar"); s != "" {
+		t.Errorf("parseUTM non-utm should be empty, got %q", s)
+	}
+	if id := requestTraceID(http.Header{"Traceparent": {"00-00000000000000000000000000000000-0123456789abcdef-01"}}); id != "" {
+		t.Errorf("null traceparent must be rejected, got %q", id)
+	}
+	if id := requestTraceID(http.Header{"X-Cloud-Trace-Context": {"0123456789abcdef0123456789abcdef/42;o=1"}}); id != "0123456789abcdef0123456789abcdef" {
+		t.Errorf("cloud trace id mismatch: %q", id)
+	}
+	sr := &statusRecorder{ResponseWriter: httptest.NewRecorder()}
+	if sr.Unwrap() == nil {
+		t.Error("statusRecorder.Unwrap returned nil")
+	}
+	if got := sanitizeURIBytes("a b"); got != "a%20b" {
+		t.Errorf("sanitizeURIBytes = %q, want a%%20b", got)
+	}
+}

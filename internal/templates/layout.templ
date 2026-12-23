@@ -1,0 +1,279 @@
+package templates
+
+templ BaseHead(props PageProps) {
+	<head>
+		<meta charset="utf-8"/>
+		<meta name="viewport" content="width=device-width, initial-scale=1"/>
+		<title>{ props.Page.Title }</title>
+		<link rel="alternate" type="application/atom+xml" href={ props.Metadata.SiteURL + props.Page.FeedPath } title={ props.Page.FeedTitle }/>
+		if !props.Page.NoIndex {
+			<link rel="canonical" href={ props.Page.Canonical }/>
+			<link rel="alternate" type="application/json" href="/api/profile" title="Machine-readable portfolio"/>
+			if props.Page.FeedPath == "/news/feed.xml" {
+				<link rel="alternate" type="application/json" href="/api/news" title="Daily curated tech news archive"/>
+			}
+			<link rel="alternate" type="text/plain" href="/llms.txt" title="LLM-ready portfolio summary"/>
+			<link rel="alternate" type="text/plain" href="/llms-full.txt" title="Bulk portfolio and article export"/>
+			<link rel="alternate" type="application/mcp-server-card+json" href="/.well-known/mcp/server-card.json" title="Model Context Protocol server card"/>
+			if props.Page.Article != nil {
+				<link rel="alternate" type="text/markdown" href={ "/articles/" + props.Page.Article.Slug + ".md" } title="Article source (Markdown)"/>
+			}
+		}
+		<meta name="theme-color" content="#174ea6"/>
+		<meta name="color-scheme" content="light"/>
+		<meta name="author" content={ props.Metadata.Name + " (" + props.Metadata.AlternateName + ")" }/>
+		<meta name="description" content={ props.Page.Description }/>
+		if props.Page.NoIndex {
+			<meta name="robots" content="noindex, follow"/>
+		} else {
+			<meta name="robots" content="index, follow, max-image-preview:large"/>
+		}
+		for _, social := range props.Metadata.Socials {
+			<link rel="me" href={ social.URL }/>
+		}
+		<meta property="og:type" content={ props.Page.Kind }/>
+		if props.Page.Canonical != "" {
+			<meta property="og:url" content={ props.Page.Canonical }/>
+		}
+		<meta property="og:title" content={ props.Page.Title }/>
+		<meta property="og:site_name" content={ props.Metadata.SiteName }/>
+		<meta property="og:description" content={ props.Page.Description }/>
+		<meta property="og:image" content={ props.Page.ImageURL }/>
+		if mime := props.Renderer.ImageMIMEType(props.Page.ImageURL); mime != "" {
+			<meta property="og:image:type" content={ mime }/>
+		}
+		if sz, ok := props.Renderer.ImageSize(props.Page.ImageURL); ok {
+			<meta property="og:image:width" content={ formatInt(sz.Width) }/>
+			<meta property="og:image:height" content={ formatInt(sz.Height) }/>
+		}
+		<meta property="og:image:alt" content={ props.Page.ImageAlt }/>
+		<meta property="og:locale" content="en_US"/>
+		if props.Page.Article != nil {
+			<meta property="article:published_time" content={ props.Page.Article.Date.Format("2006-01-02") }/>
+			<meta property="article:modified_time" content={ props.Page.Article.ModifiedDate().Format("2006-01-02") }/>
+			<meta property="article:author" content={ props.Metadata.SiteURL + "/" }/>
+			for _, tag := range props.Page.Article.Tags {
+				<meta property="article:tag" content={ tag }/>
+			}
+		}
+		<meta name="twitter:card" content="summary_large_image"/>
+		<meta name="twitter:site" content={ props.Metadata.TwitterHandle }/>
+		<meta name="twitter:creator" content={ props.Metadata.TwitterHandle }/>
+		<meta name="twitter:title" content={ props.Page.Title }/>
+		<meta name="twitter:description" content={ props.Page.Description }/>
+		<meta name="twitter:image" content={ props.Page.ImageURL }/>
+		<meta name="twitter:image:alt" content={ props.Page.ImageAlt }/>
+		<link rel="stylesheet" href={ props.StylesheetURL }/>
+		<link rel="preload" href={ props.Renderer.StaticURL("/static/fonts/GoogleSans-Variable.woff2") } crossorigin="anonymous" as="font" type="font/woff2"/>
+		if props.Page.PreloadCodeFont {
+			<link rel="preload" href={ props.Renderer.StaticURL("/static/fonts/GoogleSansCode-Variable.woff2") } crossorigin="anonymous" as="font" type="font/woff2"/>
+		}
+		if props.Page.PreloadImage != "" {
+			<link rel="preload" href={ props.Renderer.StaticURL(props.Page.PreloadImage) } fetchpriority="high" as="image"/>
+		}
+		if props.Page.IsHome {
+			<link
+				rel="preload"
+				href={ props.Renderer.StaticURL("static/img/avatar-192.webp") }
+				imagesrcset={ props.Renderer.StaticURL("static/img/avatar-192.webp") + " 192w, " + props.Renderer.StaticURL("static/img/avatar-280.webp") + " 280w, " + props.Renderer.StaticURL("static/img/avatar.webp") + " 384w" }
+				imagesizes="(max-width: 639px) 128px, (max-width: 768px) 160px, 192px"
+				fetchpriority="high"
+				as="image"
+			/>
+		}
+		<link rel="icon" type="image/x-icon" href={ props.Renderer.StaticURL("static/favicon.ico") }/>
+		<link rel="apple-touch-icon" sizes="180x180" href={ props.Renderer.StaticURL("static/img/favicons/apple-touch-icon.png") }/>
+		<link rel="icon" type="image/png" sizes="32x32" href={ props.Renderer.StaticURL("static/img/favicons/favicon-32x32.png") }/>
+		<link rel="icon" type="image/png" sizes="16x16" href={ props.Renderer.StaticURL("static/img/favicons/favicon-16x16.png") }/>
+		if props.JSONLDScript != "" {
+			@jsonLDScriptTag(props.JSONLDScript)
+		}
+	</head>
+}
+
+templ ConsentBanner() {
+	<div id="consent" class="fixed inset-x-0 bottom-0 z-50 p-4 print:hidden" role="region" aria-label="Cookie consent" hidden>
+		<div class="mx-auto max-w-3xl rounded-2xl border border-base-300 bg-base-100 p-5 shadow-xl">
+			<p class="text-sm text-base-content">With your consent, Google Analytics measures which pages help visitors so I can improve them.</p>
+			<p class="text-sm text-base-content mt-1">Nothing loads before you accept, and you can change your choice from the footer at any time. <a class="text-accent underline underline-offset-4" href="/privacy">Privacy</a></p>
+			<div class="mt-4 flex flex-wrap gap-3">
+				<button type="button" class="btn btn-primary btn-sm" data-consent="granted">Accept</button>
+				<button type="button" class="btn btn-primary btn-sm" data-consent="denied">Reject</button>
+			</div>
+		</div>
+	</div>
+}
+
+templ Navigation(props PageProps) {
+	<nav class="bg-base-100 border-b border-base-200" aria-label="Primary navigation">
+		<div class="relative max-w-screen-2xl mx-auto grid grid-cols-[auto_1fr_auto] min-[540px]:grid-cols-[minmax(92px,1fr)_auto_minmax(max-content,1fr)] h-16 items-center gap-1 min-[380px]:gap-1.5 sm:gap-2 px-3 sm:px-6">
+			<div class="min-[540px]:@container/nav-brand flex min-w-0 items-center gap-0.5 min-[380px]:gap-1 sm:gap-2">
+				<a class="inline-flex shrink-0 items-center gap-1.5 sm:gap-3 font-heading text-base sm:text-xl font-bold text-primary" href="/" aria-label="Fmind.dev home">
+					<img class="w-6 h-6 min-[380px]:w-7 min-[380px]:h-7 sm:w-10 sm:h-10 rounded-full object-cover" src={ props.Renderer.StaticURL("static/img/logo.webp") } alt="Fmind.dev logo" width="40" height="40" decoding="async"/>
+					<span class="hidden min-[540px]:@min-[156px]/nav-brand:inline min-[540px]:max-sm:@min-[110px]/nav-brand:inline">Fmind.dev</span>
+				</a>
+			</div>
+			<div class="flex min-w-0 items-center justify-center">
+				<ul class="flex items-center justify-center gap-0.5 min-[360px]:gap-1 min-[412px]:gap-1.5 sm:gap-2 text-[11px] min-[360px]:text-xs min-[380px]:text-[13px] min-[412px]:text-sm sm:text-base font-medium">
+					for _, item := range []struct {
+						label   string
+						href    string
+						current bool
+					}{
+						{"Portfolio", "/", props.Page.IsHome},
+						{"Articles", "/articles/", articleIsActive(props.Page, "/articles/")},
+						{"News", "/news/", articleIsActive(props.Page, "/news/")},
+						{"Sites", "/sites/", articleIsActive(props.Page, "/sites/")},
+					} {
+						<li>
+							<a
+								class={ "inline-flex min-h-11 items-center rounded-lg px-0.5 min-[360px]:px-1 min-[390px]:px-1.5 min-[430px]:px-2 sm:px-2 md:px-3 border transition-colors hover:bg-selection " + navActiveClass(item.current) }
+								href={ templ.SafeURL(item.href) }
+								if item.current {
+									aria-current={ navCurrentAttr(props.Page, item.href) }
+								}
+							>{ item.label }</a>
+						</li>
+					}
+				</ul>
+			</div>
+			<div class="justify-self-end flex shrink-0 items-center sm:gap-2" role="group" aria-label="Social profiles">
+				for _, social := range props.Metadata.Socials {
+					<a class="inline-flex items-center justify-center w-6 min-[460px]:w-7 h-11 sm:w-11 sm:h-11 rounded-lg text-base-content hover:bg-selection hover:text-primary transition-colors" href={ templ.SafeURL(social.URL) } target="_blank" rel="noopener noreferrer" aria-label={ social.Name } title={ social.Name }>
+						@Icon(social.Icon, "w-4 h-4 sm:w-5 sm:h-5")
+					</a>
+				}
+			</div>
+		</div>
+	</nav>
+}
+
+func navActiveClass(current bool) string {
+	if current {
+		return "bg-selection border-primary/20 text-primary"
+	}
+	return "bg-primary/5 border-transparent text-primary"
+}
+
+templ SectionMenu() {
+	<div id="section-toolbar" class="hidden min-[1024px]:max-[1600px]:block sticky top-[calc(4rem+1px)] z-30 bg-base-100 border-b border-base-200">
+		<div class="relative max-w-screen-2xl mx-auto px-3 sm:px-6">
+			<details id="section-menu">
+				<summary class="flex w-fit min-h-11 items-center gap-2 px-2 list-none [&::-webkit-details-marker]:hidden rounded-lg text-sm text-primary hover:bg-selection cursor-pointer" title="On this page">
+					@Icon("menu", "w-5 h-5")
+					<span>On this page</span>
+				</summary>
+				<nav class="absolute left-3 right-3 sm:right-auto sm:w-80 top-full max-h-[calc(100dvh-7.5rem)] overflow-y-auto overscroll-contain rounded-xl bg-base-100 p-3 shadow-lg border border-base-300" aria-label="Portfolio sections">
+					<ul class="space-y-1">
+						for _, link := range NavLinks {
+							<li><a data-section-link class="section-link flex min-h-11 items-center border-l-2 border-transparent rounded-r-lg px-3 py-2 text-sm text-muted hover:bg-base-content/5 hover:text-base-content" href={ templ.SafeURL(link.Href) }>{ link.Label }</a></li>
+						}
+					</ul>
+				</nav>
+			</details>
+		</div>
+	</div>
+}
+
+templ Footer(props PageProps) {
+	<footer class="px-6 py-5 md:py-6 bg-base-200 text-muted border-t border-base-300">
+		<div class="container mx-auto grid grid-cols-1 xl:grid-cols-[1fr_auto_1fr] items-center gap-x-6 gap-y-3 text-center">
+			<p class="font-heading font-medium text-base italic text-base-content xl:text-left">Everyday excellence builds tomorrow's success.</p>
+			<nav class="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-sm font-medium" aria-label="Footer navigation">
+				@FeedLink("inline-flex min-h-8 items-center text-accent underline decoration-1 underline-offset-4 hover:decoration-2 transition-colors gap-1", "RSS", "/articles/feed.xml", "new articles")
+				<a class="inline-flex min-h-8 items-center text-accent underline decoration-1 underline-offset-4 hover:decoration-2 transition-colors" href="/.well-known/mcp/server-card.json">MCP</a>
+				<a class="inline-flex min-h-8 items-center text-accent underline decoration-1 underline-offset-4 hover:decoration-2 transition-colors" href="/scan">Scan</a>
+				<a class="inline-flex min-h-8 items-center text-accent underline decoration-1 underline-offset-4 hover:decoration-2 transition-colors" href="/connect">Connect</a>
+				<a class="inline-flex min-h-8 items-center text-accent underline decoration-1 underline-offset-4 hover:decoration-2 transition-colors" href="/api/profile">JSON Profile</a>
+				<a class="inline-flex min-h-8 items-center text-accent underline decoration-1 underline-offset-4 hover:decoration-2 transition-colors" href="/agents">For AI Agents</a>
+				<a class="inline-flex min-h-8 items-center text-accent underline decoration-1 underline-offset-4 hover:decoration-2 transition-colors" href="/privacy">Privacy</a>
+				<button type="button" class="inline-flex min-h-8 items-center text-accent underline decoration-1 underline-offset-4 hover:decoration-2 transition-colors cursor-pointer" data-consent-open hidden>Cookie settings</button>
+				for _, item := range [][2]string{{"Theme", "theme"}, {"CLI", "cli"}} {
+					<a class="inline-flex min-h-8 items-center text-accent underline decoration-1 underline-offset-4 hover:decoration-2 transition-colors gap-1" href={ templ.SafeURL("https://github.com/fmind/" + item[1]) } target="_blank" rel="noopener noreferrer" aria-label={ item[0] + " (external GitHub page)" } title={ item[0] + " on GitHub (external page)" }>
+						{ item[0] }
+						@Icon("external_link", "h-3.5 w-3.5")
+					</a>
+				}
+			</nav>
+			<p class="text-sm xl:text-right">© { formatInt(props.CurrentYear) } { props.Metadata.Name } ({ props.Metadata.AlternateName }). All rights reserved.</p>
+		</div>
+	</footer>
+}
+
+templ BaseLayout(props PageProps) {
+	<!DOCTYPE html>
+	<html
+		lang="en"
+		data-theme="light"
+		if !props.Page.InstantScroll {
+			class="scroll-smooth"
+		}
+	>
+		@BaseHead(props)
+		<body class="min-h-screen bg-base-100 text-base-content font-body antialiased">
+			<a href="#main-content" class="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 bg-primary text-primary-content px-4 py-2 rounded-md z-[100]">Skip to content</a>
+			@ConsentBanner()
+			<header class="sticky top-0 z-40">
+				@Navigation(props)
+			</header>
+			if props.Page.IsHome {
+				@SectionMenu()
+			}
+			<main class="scroll-mt-24 min-h-screen" id="main-content" tabindex="-1">
+				{ children... }
+			</main>
+			@Footer(props)
+			@nonceScriptTag(props.Nonce, consentScript(props.Metadata.GoogleAnalyticsID))
+			if props.InlineScript != "" {
+				@nonceScriptTag(props.Nonce, "(function () {\n"+props.InlineScript+"\n})();")
+			}
+		</body>
+	</html>
+}
+
+templ ContactLayout(props PageProps) {
+	<!DOCTYPE html>
+	<html
+		lang="en"
+		data-theme="light"
+		if !props.Page.InstantScroll {
+			class="scroll-smooth"
+		}
+	>
+		@BaseHead(props)
+		<body class="min-h-screen bg-base-100 text-base-content font-body antialiased">
+			<a href="#main-content" class="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 bg-primary text-primary-content px-4 py-2 rounded-md z-[100]">Skip to content</a>
+			@ConsentBanner()
+			<header class="max-w-xl mx-auto px-6 py-2 flex items-center justify-center">
+				<a class="font-heading font-bold text-3xl text-primary rounded inline-flex items-center gap-2 min-h-11" href="/">
+					<img src={ props.Renderer.StaticURL("static/img/logo.webp") } alt="" width="32" height="32" decoding="async" class="w-8 h-8 shrink-0 rounded-full"/>
+					<span>Fmind.dev</span>
+				</a>
+			</header>
+			<main class="scroll-mt-24 max-w-xl mx-auto px-6 pt-2 pb-4 sm:pt-8" id="main-content" tabindex="-1">
+				{ children... }
+			</main>
+			<footer class="text-center text-sm">
+				<button type="button" class="inline-flex min-h-11 items-center text-accent underline underline-offset-4 cursor-pointer" data-consent-open hidden>Cookie settings</button>
+			</footer>
+			@nonceScriptTag(props.Nonce, consentScript(props.Metadata.GoogleAnalyticsID))
+		</body>
+	</html>
+}
+
+templ ContactIdentity(props PageProps) {
+	<img
+		class="rounded-full w-32 h-32 sm:w-36 sm:h-36 [@media(max-height:600px)]:size-20 mx-auto object-cover"
+		src={ props.Renderer.StaticURL("static/img/avatar-280.webp") }
+		srcset={ props.Renderer.StaticURL("static/img/avatar-192.webp") + " 192w, " + props.Renderer.StaticURL("static/img/avatar-280.webp") + " 280w, " + props.Renderer.StaticURL("static/img/avatar.webp") + " 384w" }
+		sizes="(max-height: 600px) 80px, (min-width: 640px) 144px, 128px"
+		alt={ props.Metadata.Name }
+		width="144"
+		height="144"
+		fetchpriority="high"
+	/>
+	<h1 class="font-heading text-xl min-[375px]:text-3xl font-semibold text-primary mt-3" id="contact-heading">{ props.Metadata.Name } ({ props.Metadata.AlternateName })</h1>
+	<p class="text-xl min-[375px]:text-2xl font-medium leading-snug mt-1">{ props.Metadata.JobTitle }</p>
+	<p class="text-xl min-[375px]:text-2xl leading-snug mt-1 whitespace-nowrap">AI Agents, MLOps &amp; Security</p>
+	<p class="text-sm text-base-content/80 mt-1">Based in { props.Metadata.WorkLocation }</p>
+}

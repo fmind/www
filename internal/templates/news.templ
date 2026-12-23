@@ -1,0 +1,134 @@
+package templates
+
+import "github.com/fmind/www/internal/site"
+
+templ EditionLinks(ed site.NewsEdition, level int) {
+	<ol class="space-y-4" aria-label={ "Links of " + ed.Title() }>
+		for _, item := range ed.Items {
+			<li class="card bg-base-100 border border-base-300 shadow-sm">
+				<div class="card-body p-5 sm:p-6 gap-2">
+					if level == 2 {
+						<h2 class="font-heading text-lg sm:text-xl font-bold leading-snug wrap-anywhere"><a class="link link-hover text-primary" href={ templ.SafeURL(item.URL) }>{ item.Title }</a></h2>
+					} else {
+						<h3 class="font-heading text-lg sm:text-xl font-bold leading-snug wrap-anywhere"><a class="link link-hover text-primary" href={ templ.SafeURL(item.URL) }>{ item.Title }</a></h3>
+					}
+					<p class="text-sm text-base-content/65">{ item.Domain }</p>
+					<p class="text-base-content/80 leading-relaxed">{ item.Description }</p>
+				</div>
+			</li>
+		}
+	</ol>
+}
+
+templ EditionCard(ed site.NewsEdition) {
+	<article class="card relative bg-base-100 border border-base-300 shadow-lg hover:shadow-xl transition-shadow h-full">
+		<div class="card-body p-5 sm:p-6">
+			<p class="grow-0 text-sm text-base-content/65"><time datetime={ ed.Date.Format("2006-01-02") }>{ ed.Date.Format("Monday") }</time></p>
+			<h3 class="card-title font-heading text-xl leading-snug mt-1 text-primary"><a class="after:absolute after:inset-0 after:rounded-[inherit]" href={ templ.SafeURL(ed.Path()) }>{ ed.Title() }</a></h3>
+			<ul class="list-disc pl-5 mt-2 space-y-1 text-base-content/75">
+				for i, item := range ed.Items {
+					if i < 3 {
+						<li class="wrap-anywhere">{ item.Title }</li>
+					}
+				}
+			</ul>
+			<p class="grow-0 mt-auto pt-3 text-sm font-semibold text-primary">See all { linkCountLabel(len(ed.Items)) } →</p>
+		</div>
+	</article>
+}
+
+templ NewsIndexPage(props PageProps, index site.NewsIndex, newsFeedPath string) {
+	@BaseLayout(props) {
+		<section class="bg-base-200 min-h-screen px-4 py-14 md:py-20">
+			<div class="container mx-auto max-w-4xl">
+				<header class="text-center max-w-3xl mx-auto mb-10 md:mb-14">
+					<p class="text-sm uppercase tracking-[0.2em] text-primary font-semibold mb-3">Curated daily</p>
+					<h1 class="text-4xl md:text-6xl font-heading font-bold text-balance">News</h1>
+					<p class="text-lg text-base-content/70 leading-relaxed mt-5">{ props.Page.Description }</p>
+					<div class="mt-6">
+						@FeedLink("btn btn-outline btn-primary rounded-full font-semibold", "Subscribe via RSS", newsFeedPath, "each daily edition")
+					</div>
+				</header>
+				if index.Latest != nil {
+					<section class="mb-16" aria-labelledby="latest-edition">
+						<h2 id="latest-edition" class="text-3xl font-heading font-bold mb-6 border-b border-base-300 pb-3">Latest: <a class="hover:text-primary transition-colors" href={ templ.SafeURL(index.Latest.Path()) }>{ index.Latest.Title() }</a></h2>
+						@EditionLinks(*index.Latest, 3)
+					</section>
+				} else {
+					<div class="alert max-w-2xl mx-auto"><span>No news yet.</span></div>
+				}
+				if len(index.Recent) > 0 {
+					<section class="mb-16" aria-labelledby="past-week">
+						<h2 id="past-week" class="text-3xl font-heading font-bold mb-6 border-b border-base-300 pb-3">Past week</h2>
+						<div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+							for _, ed := range index.Recent {
+								@EditionCard(ed)
+							}
+						</div>
+					</section>
+				}
+				if len(index.Archive) > 0 {
+					<section aria-labelledby="news-archive">
+						<h2 id="news-archive" class="text-3xl font-heading font-bold mb-6 border-b border-base-300 pb-3">Archive</h2>
+						<div class="space-y-10">
+							for i, grp := range index.Archive {
+								<section aria-labelledby={ "month-" + formatInt(i+1) }>
+									<h3 id={ "month-" + formatInt(i+1) } class="text-xl font-heading font-bold text-base-content/70 mb-4">{ grp.Month }</h3>
+									<ul class="sm:columns-2 lg:columns-3 gap-x-6">
+										for _, ed := range grp.Editions {
+											<li class="break-inside-avoid py-1">
+												<a class="link link-hover text-primary font-semibold" href={ templ.SafeURL(ed.Path()) }>
+													<time datetime={ ed.Date.Format("2006-01-02") }>{ ed.Date.Format("Mon, January 2") }</time>
+													if ed.Topic != "" {
+														{ " · " + ed.Topic }
+													}
+												</a>
+												<span class="text-sm text-base-content/65">· { linkCountLabel(len(ed.Items)) }</span>
+											</li>
+										}
+									</ul>
+								</section>
+							}
+						</div>
+					</section>
+				}
+			</div>
+		</section>
+	}
+}
+
+templ NewsEditionPage(props PageProps, ed site.NewsEdition, older, newer *site.NewsEdition, newsFeedPath string) {
+	@BaseLayout(props) {
+		<article class="bg-base-200 min-h-screen px-4 py-12 md:py-20">
+			<header class="max-w-4xl mx-auto text-center mb-10 md:mb-14">
+				<a class="link link-primary font-semibold inline-flex min-h-6 items-center" href="/news/">← All news</a>
+				<h1 class="font-heading text-4xl md:text-6xl font-bold leading-tight text-balance mt-6">{ ed.Title() }</h1>
+				<p class="text-xl text-base-content/70 leading-relaxed mt-6 text-balance">{ ed.Description() }</p>
+				<div class="flex flex-wrap justify-center items-center gap-x-3 gap-y-2 text-sm text-base-content/65 mt-6">
+					<a href="/" rel="author" class="link link-primary inline-flex min-h-6 items-center">{ props.Metadata.Name } ({ props.Metadata.AlternateName })</a>
+					<span aria-hidden="true">·</span>
+					<time datetime={ ed.Date.Format("2006-01-02") }>{ ed.DateLabel() }</time>
+				</div>
+			</header>
+			<div class="max-w-4xl mx-auto">
+				@EditionLinks(ed, 2)
+			</div>
+			<footer class="max-w-4xl mx-auto mt-10 space-y-6">
+				<nav class="flex flex-wrap justify-between gap-3" aria-label="Other editions">
+					if older != nil {
+						<a class="btn btn-ghost border border-base-300 rounded-xl" href={ templ.SafeURL(older.Path()) } rel="prev">← { older.Title() }</a>
+					} else {
+						<span></span>
+					}
+					if newer != nil {
+						<a class="btn btn-ghost border border-base-300 rounded-xl" href={ templ.SafeURL(newer.Path()) } rel="next">{ newer.Title() } →</a>
+					}
+				</nav>
+				<div class="flex flex-wrap justify-center items-center gap-3 text-sm">
+					<a class="btn btn-outline btn-primary rounded-full font-semibold" href="/news/">All news</a>
+					@FeedLink("btn btn-ghost border border-base-300 rounded-full font-semibold", "Subscribe via RSS", newsFeedPath, "each daily edition")
+				</div>
+			</footer>
+		</article>
+	}
+}

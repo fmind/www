@@ -45,10 +45,10 @@ run "website_cost_and_recovery_contract" {
   assert {
     condition = (
       google_cloud_run_v2_service.web.template[0].containers[0].startup_probe[0].failure_threshold *
-      google_cloud_run_v2_service.web.template[0].containers[0].startup_probe[0].period_seconds >= 60 &&
+      google_cloud_run_v2_service.web.template[0].containers[0].startup_probe[0].period_seconds >= 30 &&
       google_cloud_run_v2_service.web.template[0].containers[0].startup_probe[0].http_get[0].path == "/health"
     )
-    error_message = "Cold starts need at least a 60-second HTTP readiness budget without raising minimum instances."
+    error_message = "Cold starts need at least a 30-second HTTP readiness budget without raising minimum instances."
   }
 
   assert {
@@ -239,12 +239,12 @@ run "runtime_contract" {
   assert {
     condition = (
       google_cloud_run_v2_service.web.template[0].timeout == "30s" &&
-      google_cloud_run_v2_service.web.template[0].max_instance_request_concurrency == 32 &&
+      google_cloud_run_v2_service.web.template[0].max_instance_request_concurrency == 64 &&
       google_cloud_run_v2_service.web.template[0].containers[0].resources[0].limits["cpu"] == "1" &&
-      google_cloud_run_v2_service.web.template[0].containers[0].resources[0].limits["memory"] == "512Mi" &&
+      google_cloud_run_v2_service.web.template[0].containers[0].resources[0].limits["memory"] == "256Mi" &&
       google_cloud_run_v2_service.web.template[0].containers[0].liveness_probe[0].http_get[0].path == "/health"
     )
-    error_message = "The qualified runtime is 1 CPU, 512 MiB, concurrency 32, a 30-second timeout, and a /health liveness probe."
+    error_message = "The qualified runtime is 1 CPU, 256 MiB, concurrency 64, a 30-second timeout, and a /health liveness probe."
   }
 
   assert {
@@ -252,6 +252,13 @@ run "runtime_contract" {
       "${env.name}=${env.value}"
     ], "GOOGLE_CLOUD_PROJECT=www-fmind-dev")
     error_message = "Logs need GOOGLE_CLOUD_PROJECT to name their trace for request correlation."
+  }
+
+  assert {
+    condition = contains([for env in google_cloud_run_v2_service.web.template[0].containers[0].env :
+      "${env.name}=${env.value}"
+    ], "GOMEMLIMIT=210MiB")
+    error_message = "GOMEMLIMIT must cap the Go GC target at ~82% of the 256Mi container limit."
   }
 }
 

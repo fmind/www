@@ -1,0 +1,84 @@
+package templates
+
+import "github.com/fmind/www/internal/sites"
+
+templ MetricCard(label, value, detail string) {
+	<div class="rounded-2xl border border-base-300 bg-base-100 p-5 shadow-sm">
+		<p class="text-sm font-semibold text-base-content/65">{ label }</p>
+		<p class="font-heading text-3xl font-bold text-primary mt-2">{ value }</p>
+		<p class="text-sm text-base-content/65 leading-relaxed mt-2">{ detail }</p>
+	</div>
+}
+
+templ SiteBreadcrumb(currentLabel string) {
+	<nav aria-label="Breadcrumb" class="text-sm text-base-content/70">
+		<a class="link hover:text-primary inline-flex min-h-6 items-center" href="/sites/">Sites</a>
+		<span aria-hidden="true">/ </span>
+		<span aria-current="page">{ currentLabel }</span>
+	</nav>
+}
+
+templ ValidationAlert(messages []string) {
+	if len(messages) > 0 {
+		<div class="alert alert-warning" role="alert">
+			<div>
+				<p class="font-bold">Some inputs need attention.</p>
+				<ul class="list-disc ml-5 mt-1">
+					for _, msg := range messages {
+						<li>{ msg }</li>
+					}
+				</ul>
+			</div>
+		</div>
+	}
+}
+
+templ InfoSection(id, title, headingLevel string) {
+	<section id={ id } tabindex="-1" aria-labelledby={ id + "-title" } class="rounded-xl border border-base-300 bg-base-100 p-5">
+		if headingLevel == "h3" {
+			<h3 id={ id + "-title" } class="font-heading text-lg font-bold">{ title }</h3>
+		} else {
+			<h2 id={ id + "-title" } class="font-heading text-lg font-bold">{ title }</h2>
+		}
+		{ children... }
+	</section>
+}
+
+templ ComparisonTable(label, caption, wrapperClass, tableClass string) {
+	<div class={ wrapperClass } role="region" aria-label={ label } tabindex="0">
+		<table class={ tableClass }>
+			<caption class="sr-only">{ caption }</caption>
+			{ children... }
+		</table>
+	</div>
+}
+
+templ NumberInput(id, label, value, minimum, maximum, step, help string) {
+	<div class="min-w-0">
+		<label class="block font-semibold text-sm mb-2" for={ id }>{ label }</label>
+		<input class="input w-full min-w-0" id={ id } name={ id } form="calculator" type="number" min={ minimum } max={ maximum } step={ step } value={ value } aria-describedby={ id + "-help" }/>
+		<p id={ id + "-help" } class="text-sm text-base-content/70 leading-relaxed mt-2">{ help }</p>
+	</div>
+}
+
+templ BreakEvenNote(view sites.LLMSelfHostingView, row sites.APIComparison, asParagraph bool, baseClass string) {
+	if !view.Estimate.TopologyConfirmed {
+		if asParagraph {
+			<p class={ baseClass }>Capacity needs a multi-host pilot.</p>
+		} else {
+			<span class={ baseClass }>Capacity needs a multi-host pilot</span>
+		}
+	} else if row.BreakEvenFits {
+		if asParagraph {
+			<p class={ baseClass }>Within modeled capacity; quality still unproved.</p>
+		} else {
+			<span class={ baseClass }>Within modeled capacity; quality still unproved</span>
+		}
+	} else {
+		if asParagraph {
+			<p class={ baseClass + " font-semibold" }>Beyond this fleet's modeled capacity.</p>
+		} else {
+			<span class={ baseClass + " font-semibold" }>Beyond this fleet's modeled capacity</span>
+		}
+	}
+}

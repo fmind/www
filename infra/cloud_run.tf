@@ -17,13 +17,11 @@ resource "google_cloud_run_v2_service" "web" {
   template {
     service_account = google_service_account.cloudrun_sa.email
 
-    # At eight, one page view's parallel image requests or a scanner burst
-    # exceeded an instance during its 20-35s cold start, and Cloud Run aborted
-    # requests with "no available instance" (September 2026, also at the
-    # five-instance cap). Thirty-two absorbs a burst on one instance: locally,
-    # throughput held while p99 article latency grew from 31ms to 124ms and
-    # memory stayed near 210 MiB, and CPU-based autoscaling still adds instances.
-    max_instance_request_concurrency = 32
+    # With the Go runtime and pooled dynamic gzip, a single 1 vCPU instance
+    # sustains ~410 req/s on /sites/llm-self-hosting/ and ~986 req/s on /.
+    # Concurrency 64 absorbs page-load asset bursts and crawler spikes on one
+    # instance while CPU-based autoscaling still adds instances up to five.
+    max_instance_request_concurrency = 64
 
     # No request legitimately runs long, so cap Cloud Run's request timeout well
     # below the 300s default to fail fast at the platform boundary.
@@ -43,17 +41,17 @@ resource "google_cloud_run_v2_service" "web" {
       }
       resources {
         limits = {
-          # A production browser crawl peaked above 226 MiB and the preceding
-          # revision exhausted 256 MiB. Leave enough headroom for startup and
-          # concurrent rendering instead of operating against a hard ceiling.
+          # The Go server idles near 59 MiB and stays around 80-108 MiB under
+          # concurrent load with pooled gzip. 256Mi leaves comfortable headroom
+          # without over-allocating memory on Cloud Run.
           cpu    = "1"
-          memory = "512Mi"
+          memory = "256Mi"
         }
         cpu_idle          = true
         startup_cpu_boost = true
       }
 
-      # Runtime configuration for the ASGI application (Twelve-Factor env). The
+      # Runtime configuration for the Go HTTP server (Twelve-Factor env). The
       # image also defaults ENVIRONMENT=production, but declaring it here keeps
       # the deployed contract explicit and drift-visible.
       env {
@@ -66,13 +64,18 @@ resource "google_cloud_run_v2_service" "web" {
         name  = "GOOGLE_CLOUD_PROJECT"
         value = var.project_id
       }
+      # Cap Go GC memory target at ~82% of the 256Mi container limit to avoid OOM kills.
+      env {
+        name  = "GOMEMLIMIT"
+        value = "210MiB"
+      }
       startup_probe {
         initial_delay_seconds = 0
         timeout_seconds       = 3
         period_seconds        = 5
-        # Production cold starts reached ~27s and one exhausted six probes.
-        # Keep scale-to-zero while allowing 60s for startup variance.
-        failure_threshold = 12
+        # Go cold starts finish in ~1-2s; six 5s probes keep scale-to-zero
+        # with a 30s readiness budget for startup variance.
+        failure_threshold = 6
         http_get {
           path = "/health"
         }

@@ -14,8 +14,6 @@ defaults:
     shell: bash
 env:
   MISE_LOCKED: "1"
-  # Only what `${{ env.* }}` expressions below read; tasks take the rest from mise.toml [env].
-  UV_LOCKED: "1"
   PROJECT_ID: www-fmind-dev
   REPOSITORY: app
   SERVICE_NAME: www-fmind-dev
@@ -35,24 +33,24 @@ jobs:
       - name: Git Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # check:leaks scans the last 100 commits on push; PRs need full history
-          # so check:test-diff can resolve merge-base against the base branch.
           fetch-depth: ${{ github.event_name != 'pull_request' && 100 || 0 }}
-          persist-credentials: false # the gate only reads the tree, never pushes back
+          persist-credentials: false
       - name: Set up mise tools
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          min_version: "2026.12.3"
+          min_version: "2026.12.12"
           minimum_release_age: 2d
           install_args: --locked
           cache: true
           cache_key: "{{cache_key_prefix}}-{{platform}}-{{#if version}}{{version}}-{{/if}}p{{cache_period}}-${{ hashFiles('mise.lock') }}"
-      - name: Cache uv downloads
+      - name: Cache Go modules and build cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/uv
-          key: uv-${{ runner.os }}-${{ hashFiles('uv.lock') }}
-          restore-keys: uv-${{ runner.os }}-
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: go-${{ runner.os }}-
       - name: Cache Playwright browsers
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -60,19 +58,16 @@ jobs:
           key: playwright-${{ runner.os }}-ubuntu-26.04-${{ hashFiles('.mise/locks/npm-playwright/**') }}
       - name: Install dependencies and browser
         run: |
-          mise run install:python
+          mise run install:go
           mise run install:browser
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          # Pin the builder: the action otherwise pulls the mutable buildx-stable-1
-          # tag. Dependabot does not bump driver-opts; keep both jobs in step.
           driver-opts: image=moby/buildkit:v0.34.2@sha256:c5f8862f52499773af85bc07695b2379ef08e8002352b0df2c4864c91d78dabe
       - name: Select the daily Trivy database cache
         id: trivy-cache
         run: echo "key=trivy-db-${RUNNER_OS}-$(date -u +%F)" >> "$GITHUB_OUTPUT"
       - name: Cache the Trivy vulnerability database
-        # Trivy still refreshes a cached database once its NextUpdate passes.
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/trivy/db
@@ -80,18 +75,11 @@ jobs:
           restore-keys: trivy-db-${{ runner.os }}-
       - name: Full canonical gate
         env:
-          # Authenticated GitHub API calls for `tflint --init` plugin downloads.
           GITHUB_TOKEN: ${{ github.token }}
         run: mise run all
-      - name: Audit PR test diff and branch coverage
+      - name: Audit PR test diff
         if: ${{ github.event_name == 'pull_request' }}
-        run: mise run --skip-deps check:test-diff -- --reuse-coverage
-      - name: Publish diff-cover summary
-        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-        run: |
-          if [ -f tmp/diff-cover.md ]; then
-            cat tmp/diff-cover.md >> "$GITHUB_STEP_SUMMARY"
-          fi
+        run: mise run check:test-diff
       - name: Verify the quality gate left the checkout unchanged
         run: |
           git status --short
@@ -101,7 +89,7 @@ jobs:
         if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: uv run --locked python -m scripts.deploy --check-head
+        run: go run ./cmd/www-ops deploy --check-head
       - name: Retain browser results on failure
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -124,22 +112,18 @@ jobs:
       - name: Git Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false # deploy authenticates to GCP via WIF, not git
+          persist-credentials: false
       - name: Set up pinned deployment tools
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          min_version: "2026.12.3"
+          min_version: "2026.12.12"
           minimum_release_age: 2d
-          install_args: --locked -- uv python trivy
-          cache: false # this job holds id-token; never read shared caches
-      - name: Install locked smoke environment
-        run: UV_MALWARE_CHECK=1 uv sync --locked --no-dev --group ops --preview-features malware-check
+          install_args: --locked -- go trivy
+          cache: false
       - name: Stop unless the commit is still the head of main
-        # The verify output can be stale: a re-run of this job reuses it while main moved on.
-        # Fail closed here so an older commit never replaces a newer release.
         env:
           GH_TOKEN: ${{ github.token }}
-        run: uv run --locked --no-dev --group ops python -m scripts.deploy --check-head && grep -qx head=true "$GITHUB_OUTPUT"
+        run: go run ./cmd/www-ops deploy --check-head && grep -qx head=true "$GITHUB_OUTPUT"
       - name: Google Auth
         id: auth
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
@@ -150,7 +134,7 @@ jobs:
       - name: Set up gcloud
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
         with:
-          version: 593.0.0 # pinned Cloud SDK; the action defaults to latest
+          version: 593.0.0
       - name: Docker Auth
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -160,7 +144,7 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          cache-binary: false # this job holds id-token; never read shared caches
+          cache-binary: false
           driver-opts: image=moby/buildkit:v0.34.2@sha256:c5f8862f52499773af85bc07695b2379ef08e8002352b0df2c4864c91d78dabe
       - name: Build and Push Image
         id: build
@@ -171,20 +155,12 @@ jobs:
           target: runner
           push: true
           provenance: mode=max
-          # Pin the SBOM generator: `sbom: true` runs the mutable
-          # buildkit-syft-scanner:stable-1 tag inside this build. Dependabot does not
-          # bump it; upgrade it together with the BuildKit pin above.
           sbom: generator=docker/buildkit-syft-scanner:1.12.1@sha256:873a7458c3c8ac8e32c7b796c10e1600b07b963d2aa000a72a2d97aaaa2d6315
-          # Cloud Run consumes the scanned digest below. Avoid mutating an
-          # unscanned `latest` pointer before that scan has passed.
           tags: ${{ env.AR_HOSTNAME }}/${{ env.PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.SERVICE_NAME }}:${{ github.sha }}
-          # This job holds id-token; never read shared caches. No BuildKit or Trivy cache:
-          # the verify job runs third-party code and could poison either. The build
-          # starts clean and Trivy downloads its database.
       - name: Stop unless the commit is still the head of main before the rollout
         env:
           GH_TOKEN: ${{ github.token }}
-        run: uv run --locked --no-dev --group ops python -m scripts.deploy --check-head && grep -qx head=true "$GITHUB_OUTPUT"
+        run: go run ./cmd/www-ops deploy --check-head && grep -qx head=true "$GITHUB_OUTPUT"
       - name: Roll out and verify the image digest
         env:
           IMAGE_REF: ${{ env.AR_HOSTNAME }}/${{ env.PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.SERVICE_NAME }}@${{ steps.build.outputs.digest }}

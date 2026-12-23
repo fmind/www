@@ -1,14 +1,47 @@
+#!/usr/bin/env -S uv run --quiet --script
+# /// script
+# requires-python = ">=3.14"
+# dependencies = ["pillow>=12.0.0"]
+# ///
 """Rebuild web branding from the full-resolution public PNG masters."""
 
 import argparse
+import os
+import tempfile
 from collections.abc import Sequence
+from io import BytesIO
 from pathlib import Path
+from typing import Any
 
 from PIL import Image, ImageOps
 
-from scripts._image_lock import save_image_atomically
-
+GENERATED_FILE_MODE = 0o644
 STATIC = Path(__file__).resolve().parent.parent / "static"
+
+
+def _write_atomically(target: Path, data: bytes) -> None:
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb", dir=target.parent, prefix=f".{target.name}.", suffix=".tmp", delete=False
+        ) as dst:
+            tmp_path = Path(dst.name)
+            dst.write(data)
+            dst.flush()
+            os.fchmod(dst.fileno(), GENERATED_FILE_MODE)
+            os.fsync(dst.fileno())
+        tmp_path.replace(target)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+
+
+def _save_image_atomically(image: Image.Image, target: Path, image_format: str, **save_kwargs: Any) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    buf = BytesIO()
+    image.save(buf, format=image_format, **save_kwargs)
+    _write_atomically(target, buf.getvalue())
 
 
 def build_branding(static_dir: Path = STATIC) -> None:
@@ -18,7 +51,7 @@ def build_branding(static_dir: Path = STATIC) -> None:
     with Image.open(static_dir / "banner.png") as source:
         banner = source.convert("RGBA")
 
-    save_image_atomically(
+    _save_image_atomically(
         logo.resize((80, 80), Image.Resampling.LANCZOS), static_dir / "img/logo.webp", "WEBP", quality=85, method=6
     )
     for name, size in (
@@ -29,26 +62,22 @@ def build_branding(static_dir: Path = STATIC) -> None:
     ):
         icon = logo.resize((size, size), Image.Resampling.LANCZOS)
         if size >= 180:
-            # Home-screen icons need an opaque background across platforms.
             background = Image.new("RGBA", icon.size, "white")
             icon = Image.alpha_composite(background, icon).convert("RGB")
-        save_image_atomically(icon, static_dir / "img/favicons" / name, "PNG", optimize=True)
-    save_image_atomically(logo, static_dir / "favicon.ico", "ICO", sizes=[(16, 16), (32, 32), (48, 48)])
+        _save_image_atomically(icon, static_dir / "img/favicons" / name, "PNG", optimize=True)
+    _save_image_atomically(logo, static_dir / "favicon.ico", "ICO", sizes=[(16, 16), (32, 32), (48, 48)])
 
-    # Fit the complete wide artwork into the established social-preview canvas.
-    # A white matte makes the transparent margins independent of viewer themes.
     preview = Image.new("RGB", (1200, 630), "white")
     fitted = ImageOps.contain(banner, (1200, 630), Image.Resampling.LANCZOS)
     preview.paste(fitted, ((1200 - fitted.width) // 2, (630 - fitted.height) // 2), fitted)
-    save_image_atomically(
+    _save_image_atomically(
         preview, static_dir / "img/og-image.jpg", "JPEG", quality=90, subsampling=0, optimize=True, progressive=True
     )
 
-    # Pre-build a metadata-free JPEG avatar for the vCard so serving needs no image decoder.
     with Image.open(static_dir / "img/avatar.webp") as source:
         avatar = ImageOps.exif_transpose(source).convert("RGB")
     avatar.info.clear()
-    save_image_atomically(avatar, static_dir / "img/avatar-vcard.jpg", "JPEG", quality=85, optimize=True)
+    _save_image_atomically(avatar, static_dir / "img/avatar-vcard.jpg", "JPEG", quality=85, optimize=True)
 
 
 def main(argv: Sequence[str] | None = None) -> None:

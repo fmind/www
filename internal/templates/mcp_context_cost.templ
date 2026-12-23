@@ -1,0 +1,126 @@
+package templates
+
+import "github.com/fmind/www/internal/sites"
+
+templ MCPContextCostPage(props PageProps, view sites.ContextView) {
+	@BaseLayout(props) {
+		<p data-update-status class="sr-only" role="status"></p>
+		<section data-hosting-calculator class="bg-base-200 min-h-screen px-4 py-8 md:py-10">
+			<div class="container mx-auto max-w-7xl space-y-6 md:space-y-8">
+				@SiteBreadcrumb("MCP context cost")
+				<header class="max-w-5xl">
+					<h1 class="text-3xl md:text-5xl font-heading font-bold text-balance">How much context do your MCP tools take?</h1>
+					<p class="text-base md:text-lg text-base-content/80 leading-relaxed mt-3 max-w-4xl">Every connected MCP server sends its tool definitions with each model request, before your prompt. Pick real, measured servers to see the tokens and what they cost.</p>
+					<p class="text-sm text-base-content/70 mt-4">Tool snapshot { view.SnapshotDate } · Prices checked { view.PriceDate } · USD planning estimates.</p>
+				</header>
+				@ValidationAlert(view.Validation)
+				<form id="calculator" method="get" action="/sites/mcp-context-cost/" class="rounded-2xl border border-base-300 bg-base-100 p-5 md:p-6 space-y-5" aria-label="MCP context-cost scenario">
+					<fieldset class="min-w-0">
+						<legend class="font-heading text-xl font-bold">Your MCP servers</legend>
+						<div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mt-4">
+							for _, server := range view.Servers {
+								<label class="flex items-start gap-3 rounded-xl border border-base-300 p-4 cursor-pointer hover:border-primary has-checked:border-primary has-checked:bg-primary/5 transition-colors">
+									<input class="checkbox checkbox-primary mt-0.5" type="checkbox" id={ "server-" + server.ID } name="server" value={ server.ID } checked?={ isSelectedServer(view.Selected, server.ID) }/>
+									<span class="min-w-0">
+										<span class="block font-semibold">{ server.Name }</span>
+										<span class="block text-sm text-base-content/70 mt-1">{ formatInt(server.Tools) } tools · { sites.FormatDecimal(float64(server.Tokens), 0) } tokens</span>
+									</span>
+								</label>
+							}
+						</div>
+					</fieldset>
+					<div class="flex flex-wrap items-end gap-4">
+						<div class="min-w-0 w-full sm:w-72">
+							<label class="block font-semibold text-sm mb-2" for="requests">Model requests per day</label>
+							<input class="input w-full min-w-0" id="requests" name="requests" type="number" min="1" max="10000000" step="1" value={ formatInt(view.RequestsPerDay) } required aria-describedby="requests-help"/>
+						</div>
+						<button id="update-context" class="btn btn-primary rounded-xl font-bold min-h-12" type="submit">Update estimate</button>
+						<a class="btn btn-ghost border border-base-300 rounded-xl min-h-12" id="reset-context" data-scenario-link href="/sites/mcp-context-cost/">Reset</a>
+					</div>
+					<p id="requests-help" class="text-sm text-base-content/70">Count every model call in an agent loop, not only user messages. A month is 30 days. Share the URL to save this scenario.</p>
+				</form>
+				<div data-update-error-slot></div>
+				<section aria-labelledby="context-results" class="space-y-5">
+					<div class="rounded-2xl border border-primary/30 bg-primary/5 p-5 md:p-6">
+						<h2 id="context-results" class="font-heading text-2xl md:text-3xl font-bold">{ sites.FormatDecimal(float64(view.TokensRequest), 0) } tokens of tool definitions on every request</h2>
+						<p class="text-base-content/80 mt-3 max-w-3xl">{ sites.FormatCount(view.Tools, "tool") } from { sites.FormatCount(len(view.Selected), "server") }. At { sites.FormatDecimal(float64(view.RequestsPerDay), 0) } requests a day, the model reads { sites.FormatNumberWithSuffix(float64(view.TokensMonth)) } definition tokens a month before it reads your prompt.</p>
+					</div>
+					<div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+						@MetricCard("Context window used", "Up to "+sites.FormatDecimal(maxContextPercent(view.Models), 1)+"%", "Of each model's input limit, on every request. Caching does not free it.")
+						@MetricCard("Per 1,000 requests", sites.FormatUSD2(view.Models[0].PerThousandRequestsUSD)+"–"+sites.FormatUSD2(view.Models[len(view.Models)-1].PerThousandRequestsUSD), "Standard input price across the models below.")
+						@MetricCard("Per month", sites.FormatBudget(view.Models[0].MonthUSD)+"–"+sites.FormatBudget(view.Models[len(view.Models)-1].MonthUSD), "Tool definitions alone, before prompts, history, tool results and output.")
+					</div>
+					<h3 class="font-heading text-xl font-bold">Cost by model</h3>
+					@ComparisonTable("Cost by model, scroll horizontally on small screens", "Tool-definition context share and input cost by managed API model", "overflow-x-auto rounded-2xl border border-base-300 bg-base-100 focus-visible:outline-2 focus-visible:outline-primary", "table w-full") {
+						<thead class="text-base-content"><tr><th scope="col">Model</th><th scope="col" class="text-right">Input / 1M tokens</th><th scope="col" class="text-right">Context used</th><th scope="col" class="text-right">Per 1,000 requests</th><th scope="col" class="text-right">Per month</th></tr></thead>
+						<tbody>
+							for _, model := range view.Models {
+								<tr>
+									<th scope="row" class="whitespace-nowrap">
+										<a class="link link-primary" href={ templ.SafeURL(model.SourceURL) }>{ model.Name }</a>
+										if model.NeedsReview {
+											<span class="block text-xs font-normal mt-1">Price needs review</span>
+										}
+									</th>
+									<td class="text-right tabular-nums">{ sites.FormatUSD2(model.InputPerMillion) }</td>
+									<td class="text-right tabular-nums">{ sites.FormatDecimal(model.ContextPercent, 2) }%</td>
+									<td class="text-right tabular-nums">{ sites.FormatUSD2(model.PerThousandRequestsUSD) }</td>
+									<td class="text-right tabular-nums font-semibold">{ sites.FormatUSD2(model.MonthUSD) }</td>
+								</tr>
+							}
+						</tbody>
+					}
+					<h3 class="font-heading text-xl font-bold">Where the tokens come from</h3>
+					<ul class="rounded-2xl border border-base-300 bg-base-100 p-5 md:p-6 space-y-4" aria-label="Tokens by server">
+						for _, share := range view.Selected {
+							<li>
+								<p class="flex flex-wrap justify-between gap-x-4 text-sm">
+									<span class="font-semibold">{ share.Server.Name }</span>
+									<span>{ sites.FormatDecimal(float64(share.Server.Tokens), 0) } tokens · { formatInt(share.Server.Tools) } tools · { sites.FormatDecimal(float64(share.Server.Tokens)/float64(share.Server.Tools), 0) } per tool</span>
+								</p>
+								<svg viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true" class="w-full h-2 mt-2"><rect width="100" height="4" rx="2" class="fill-base-200"></rect><rect width={ sites.FormatUngrouped(share.Percent, 2) } height="4" rx="2" class="fill-primary"></rect></svg>
+							</li>
+						}
+					</ul>
+				</section>
+				<section aria-labelledby="reduce-context" class="rounded-2xl border border-base-300 bg-base-100 p-5 md:p-6 space-y-4">
+					<h2 id="reduce-context" class="font-heading text-2xl font-bold">How to reduce it</h2>
+					<ul class="list-disc ml-5 space-y-3 text-base-content/80">
+						<li><strong>Enable only the tools a task needs.</strong> <a class="link link-primary" href="https://github.com/github/github-mcp-server#tool-configuration">GitHub supports toolsets and individual tools</a>. Tool sizes vary, so count the selected definitions.</li>
+						<li><strong>Load definitions on demand.</strong> <a class="link link-primary" href="https://code.claude.com/docs/en/mcp#scale-with-mcp-tool-search">Claude Code tool search</a> and <a class="link link-primary" href="https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool">provider tool search</a> defer definitions until the model needs them, at the cost of extra search steps.</li>
+						<li><strong>Cache the stable prefix.</strong> <a class="link link-primary" href="https://developers.openai.com/api/docs/guides/prompt-caching">Prompt caching</a> bills repeated definitions at a fraction of the input price, but they still fill the context window.</li>
+						<li><strong>Prefer CLI skills where they fit.</strong> <a class="link link-primary" href="https://agentskills.io/specification#progressive-disclosure">Agent Skills progressive disclosure</a> keeps only short metadata in context and loads instructions when used.</li>
+					</ul>
+				</section>
+				@InfoSection("context-method", "Method and limitations", "h2") {
+					<ul class="list-disc ml-5 mt-3 space-y-3 text-sm text-base-content/75 max-w-4xl">
+						<li>Tokens per request add the measured tool definitions of the selected servers: name, description and input schema, serialized as compact JSON and counted with tiktoken 0.14.0 (o200k_base). Monthly tokens multiply by requests per day and 30 days.</li>
+						<li>Cost multiplies tokens by each model's standard input price. Context used divides tokens by the model's input limit. Prices come from the same dated snapshot as the <a class="link link-primary" href="/sites/llm-self-hosting/">LLM hosting comparison</a>.</li>
+						<li>Excluded: caching discounts, instructions, history, tool results, output and reasoning, client wrappers and output schemas. Each provider tokenizes differently; measure your own client before budgeting.</li>
+					</ul>
+				}
+				@InfoSection("context-sources", "Sources", "h2") {
+					<ul class="mt-3 space-y-4">
+						for _, server := range view.Servers {
+							<li>
+								<a class="link link-primary font-semibold" href={ templ.SafeURL(server.SourceURL) }>{ server.Name } · { server.Version }</a>
+								<p class="text-sm text-base-content/75">{ formatInt(server.Tools) } tools · { sites.FormatDecimal(float64(server.Tokens), 0) } tokens · Measured { server.MeasuredOn }. { server.Note }</p>
+								<a class="link link-primary text-sm" href={ templ.SafeURL(server.EvidenceURL) }>{ server.EvidenceLabel }</a>
+							</li>
+						}
+					</ul>
+					<p class="text-sm text-base-content/75 mt-4">
+						Input prices checked { view.PriceDate }:{ " " }
+						for i, model := range view.Models {
+							<a class="link link-primary" href={ templ.SafeURL(model.SourceURL) }>{ model.Name }</a>
+							if i < len(view.Models)-1 {
+								{ ", " }
+							}
+						}
+						. <a class="link link-primary" href={ templ.SafeURL(view.BenchmarkURL) }>Pinned public MCP context benchmark</a>.
+					</p>
+				}
+			</div>
+		</section>
+	}
+}

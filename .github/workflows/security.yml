@@ -13,7 +13,6 @@ concurrency:
   cancel-in-progress: true
 env:
   MISE_LOCKED: "1"
-  UV_LOCKED: "1"
 jobs:
   scan:
     name: Full-history and source scan
@@ -26,20 +25,17 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          persist-credentials: false # scanners only read the checkout
+          persist-credentials: false
       - name: Set up security scanners
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          min_version: "2026.12.3"
+          min_version: "2026.12.12"
           minimum_release_age: 2d
-          install_args: --locked -- arbitre betterleaks lychee python shellcheck trivy uv
+          install_args: --locked -- arbitre betterleaks go lychee shellcheck trivy
           cache: false
       - name: Scan complete Git history
         run: mise run check:leaks:full
       - name: Scan Dockerfile and infrastructure configuration
-        # Each scan is independent: a failed one (such as a Trivy database mirror
-        # outage) must not skip the others. Both repeat gate tasks, so new advisories
-        # and checks surface on quiet weeks without pushes.
         if: ${{ !cancelled() }}
         run: mise run check:scan
       - name: Audit locked dependencies
@@ -52,7 +48,6 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: mise run check:actions:online
       - name: Check external content links
-        # External link rot and bot blocking are weekly scheduled checks, not merge gates.
         if: ${{ !cancelled() }}
         run: mise run check:links
   deployed-image:
@@ -72,10 +67,10 @@ jobs:
       - name: Set up scanner and runtime
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          min_version: "2026.12.3"
+          min_version: "2026.12.12"
           minimum_release_age: 2d
-          install_args: --locked -- python trivy
-          cache: false # this job holds id-token; never read shared caches
+          install_args: --locked -- go trivy
+          cache: false
       - name: Authenticate read-only scanner
         id: auth
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
@@ -86,7 +81,7 @@ jobs:
       - name: Set up gcloud
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
         with:
-          version: 593.0.0 # pinned Cloud SDK; the action defaults to latest
+          version: 593.0.0
       - name: Authenticate image pulls
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
