@@ -67,6 +67,18 @@ resource "google_project_service" "run" {
   disable_on_destroy = false
 }
 
+resource "google_project_service" "firestore" {
+  project            = var.project_id
+  service            = "firestore.googleapis.com"
+  disable_on_destroy = false
+}
+
+resource "google_project_service" "secretmanager" {
+  project            = var.project_id
+  service            = "secretmanager.googleapis.com"
+  disable_on_destroy = false
+}
+
 # Wait for APIs to propagate before dependent resources are created.
 resource "time_sleep" "wait_for_apis" {
   create_duration = "30s"
@@ -76,11 +88,13 @@ resource "time_sleep" "wait_for_apis" {
     google_project_service.bigquery,
     google_project_service.billingbudgets,
     google_project_service.cloudbilling,
+    google_project_service.firestore,
     google_project_service.iam,
     google_project_service.iamcredentials,
     google_project_service.logging,
     google_project_service.monitoring,
     google_project_service.run,
+    google_project_service.secretmanager,
     google_project_service.sts,
   ]
 }

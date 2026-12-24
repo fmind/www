@@ -370,3 +370,73 @@ run "alerting_contract" {
     error_message = "Every alert policy needs a severity and a runbook."
   }
 }
+
+run "elec_service_contract" {
+  command = plan
+
+  override_resource {
+    target = google_service_account.elec_run_sa
+    values = {
+      name  = "projects/www-fmind-dev/serviceAccounts/elec-run@www-fmind-dev.iam.gserviceaccount.com"
+      email = "elec-run@www-fmind-dev.iam.gserviceaccount.com"
+    }
+  }
+  override_resource {
+    target = google_service_account.cloudrun_sa
+    values = {
+      name  = "projects/www-fmind-dev/serviceAccounts/www-fmind-dev-run@www-fmind-dev.iam.gserviceaccount.com"
+      email = "www-fmind-dev-run@www-fmind-dev.iam.gserviceaccount.com"
+    }
+  }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_service.elec.name == "elec" &&
+      google_cloud_run_v2_service.elec.scaling[0].min_instance_count == 0 &&
+      google_cloud_run_v2_service.elec.template[0].scaling[0].min_instance_count == 0 &&
+      google_cloud_run_v2_service.elec.scaling[0].max_instance_count == 2 &&
+      google_cloud_run_v2_service.elec.template[0].containers[0].resources[0].cpu_idle &&
+      google_cloud_run_v2_service.elec.deletion_protection
+    )
+    error_message = "The elec service must scale to zero, cap scaling at 2, and keep deletion protection enabled."
+  }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_service.elec.template[0].service_account == "elec-run@www-fmind-dev.iam.gserviceaccount.com" &&
+      google_cloud_run_v2_service.elec.template[0].service_account != google_cloud_run_v2_service.web.template[0].service_account
+    )
+    error_message = "The elec service must use its own isolated elec-run service account."
+  }
+
+  assert {
+    condition = (
+      google_firestore_database.default.name == "(default)" &&
+      google_firestore_database.default.location_id == "europe-west1" &&
+      google_firestore_database.default.type == "FIRESTORE_NATIVE" &&
+      google_firestore_database.default.delete_protection_state == "DELETE_PROTECTION_ENABLED" &&
+      google_firestore_database.default.deletion_policy == "ABANDON"
+    )
+    error_message = "Firestore must be native in europe-west1 with delete protection enabled."
+  }
+
+  assert {
+    condition = (
+      length(google_secret_manager_secret.elec) == 3 &&
+      length(google_secret_manager_secret_iam_member.elec_accessor) == 3 &&
+      alltrue([for b in values(google_secret_manager_secret_iam_member.elec_accessor) :
+        b.role == "roles/secretmanager.secretAccessor" &&
+        b.member == "serviceAccount:elec-run@www-fmind-dev.iam.gserviceaccount.com"
+      ])
+    )
+    error_message = "Only elec-run may read the three elec Secret Manager secrets."
+  }
+
+  assert {
+    condition = (
+      google_cloud_run_domain_mapping.elec.name == "elec.fmind.dev" &&
+      google_cloud_run_domain_mapping.elec.spec[0].route_name == "elec"
+    )
+    error_message = "elec.fmind.dev must map to the elec Cloud Run service."
+  }
+}
