@@ -28,8 +28,8 @@ func TestOpsCLIWrappersWithFakeBinaries(t *testing.T) {
 	if out, err := runDocker(t.Context(), 5*time.Second, "version"); err != nil || !strings.Contains(out, "ok-docker") {
 		t.Fatalf("runDocker success failed: %q %v", out, err)
 	}
-	if _, err := runDocker(t.Context(), 5*time.Second, "fail"); err == nil {
-		t.Error("runDocker fail expected error")
+	if _, err := runDocker(t.Context(), 5*time.Second, "fail"); err == nil || !strings.Contains(err.Error(), "docker fail failed") {
+		t.Errorf("runDocker fail = %v, want docker fail failed", err)
 	}
 
 	// Fake gcloud for DescribeService and RunAnalytics token error.
@@ -64,13 +64,15 @@ esac
 		t.Fatalf("CheckMainHead fake gh failed: %v", err)
 	}
 
-	// waitHealth exported wrapper against healthy httptest server.
+	// waitHealthWithDocker against healthy httptest server.
 	healthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	}))
 	defer healthy.Close()
-	if err := waitHealth(t.Context(), healthy.URL, "c", 2*time.Second); err != nil {
-		t.Errorf("waitHealth healthy failed: %v", err)
+	if err := waitHealthWithDocker(t.Context(), healthy.URL, "c", 2*time.Second, func(context.Context, time.Duration, ...string) (string, error) {
+		return "true\n", nil
+	}); err != nil {
+		t.Errorf("waitHealthWithDocker healthy failed: %v", err)
 	}
 
 	// verifyOneLockSource error branches: bad hex digest, mismatched hash, missing file.
@@ -84,29 +86,29 @@ esac
 		t.Fatal(err)
 	}
 	defer func() { _ = imgRoot.Close() }()
-	if err := verifyOneLockSource(imgRoot, imgDir, "a.webp", imgPath, lockEntry{SHA256: "bad"}, map[string]expectedTargetSpec{}); err == nil {
-		t.Error("invalid hex digest should fail")
+	if err := verifyOneLockSource(imgRoot, imgDir, "a.webp", imgPath, lockEntry{SHA256: "bad"}, map[string]expectedTargetSpec{}); err == nil || !strings.Contains(err.Error(), "invalid source digest") {
+		t.Errorf("invalid hex digest = %v, want invalid source digest", err)
 	}
 	wrongSum := sha256.Sum256([]byte("other"))
-	if err := verifyOneLockSource(imgRoot, imgDir, "a.webp", imgPath, lockEntry{SHA256: hex.EncodeToString(wrongSum[:])}, map[string]expectedTargetSpec{}); err == nil {
-		t.Error("digest mismatch should fail")
+	if err := verifyOneLockSource(imgRoot, imgDir, "a.webp", imgPath, lockEntry{SHA256: hex.EncodeToString(wrongSum[:])}, map[string]expectedTargetSpec{}); err == nil || !strings.Contains(err.Error(), "source digest differs") {
+		t.Errorf("digest mismatch = %v, want source digest differs", err)
 	}
 	realSum := sha256.Sum256([]byte("not-a-webp"))
-	if err := verifyOneLockSource(imgRoot, imgDir, "a.webp", imgPath, lockEntry{SHA256: hex.EncodeToString(realSum[:])}, map[string]expectedTargetSpec{}); err == nil {
-		t.Error("invalid webp dimensions should fail")
+	if err := verifyOneLockSource(imgRoot, imgDir, "a.webp", imgPath, lockEntry{SHA256: hex.EncodeToString(realSum[:])}, map[string]expectedTargetSpec{}); err == nil || !strings.Contains(err.Error(), "cannot identify image") {
+		t.Errorf("invalid webp dimensions = %v, want cannot identify image", err)
 	}
 
 	// ScanDeployedRevisions: gcloud non-zero rc, bad JSON, and full happy path with gate failure=true.
 	outDir := t.TempDir()
 	if err := ScanDeployedRevisions(t.Context(), target, outDir, func(context.Context, []string, bool, []string) (string, string, int, error) {
 		return "", "denied", 1, nil
-	}); err == nil {
-		t.Error("gcloud rc=1 should fail")
+	}); err == nil || !strings.Contains(err.Error(), "denied") {
+		t.Errorf("gcloud rc=1 = %v, want denied", err)
 	}
 	if err := ScanDeployedRevisions(t.Context(), target, outDir, func(context.Context, []string, bool, []string) (string, string, int, error) {
 		return "{bad", "", 0, nil
-	}); err == nil {
-		t.Error("invalid JSON from gcloud should fail")
+	}); err == nil || !strings.Contains(err.Error(), "invalid") {
+		t.Errorf("invalid JSON from gcloud = %v, want invalid JSON error", err)
 	}
 	digest := "sha256:" + strings.Repeat("e", 64)
 	if err := ScanDeployedRevisions(t.Context(), target, outDir, func(_ context.Context, args []string, _ bool, _ []string) (string, string, int, error) {
@@ -125,21 +127,24 @@ esac
 	}); err == nil || !strings.Contains(err.Error(), "check:image:digest") {
 		t.Errorf("expected check:image:digest failure error, got %v", err)
 	}
-	// RunAnalytics with fake gcloud (hits network / fails cleanly on bad host? no, test invalid end-date through RunAnalytics).
-	if err := RunAnalytics(t.Context(), 1, "bad-date", "UTC", nil); err == nil {
-		t.Error("RunAnalytics bad date should fail")
+	// RunAnalytics validates date/window before invoking gcloud.
+	origPath := os.Getenv("PATH")
+	t.Setenv("PATH", "")
+	if err := RunAnalytics(t.Context(), 1, "bad-date", "UTC", nil); err == nil || !strings.Contains(err.Error(), "invalid end-date") {
+		t.Errorf("RunAnalytics bad date = %v, want invalid end-date before gcloud", err)
 	}
+	t.Setenv("PATH", origPath)
 	// verifyLockSources catches source listed in lock but missing from disk.
-	if _, err := verifyLockSources(imgRoot, imgDir, lockDocument{Sources: map[string]lockEntry{"missing.webp": {}}}, map[string]string{}); err == nil {
-		t.Error("missing source on disk should fail verifyLockSources")
+	if _, err := verifyLockSources(imgRoot, imgDir, lockDocument{Sources: map[string]lockEntry{"missing.webp": {}}}, map[string]string{}); err == nil || !strings.Contains(err.Error(), "missing source image") {
+		t.Errorf("missing source on disk = %v, want missing source image", err)
 	}
 	// verifyLockTargets catches unexpected target on disk when lock is empty.
-	if err := verifyLockTargets(imgRoot, imgDir, map[string]expectedTargetSpec{}, map[string]string{"extra-800.webp": filepath.Join(imgDir, "extra-800.webp")}); err == nil {
-		t.Error("extra target should fail verifyLockTargets")
+	if err := verifyLockTargets(imgRoot, imgDir, map[string]expectedTargetSpec{}, map[string]string{"extra-800.webp": filepath.Join(imgDir, "extra-800.webp")}); err == nil || !strings.Contains(err.Error(), "unexpected derivative target") {
+		t.Errorf("extra target = %v, want unexpected derivative target", err)
 	}
 	// verifyLockTargets catches non-regular target file / bad digest.
-	if err := verifyLockTargets(imgRoot, imgDir, map[string]expectedTargetSpec{"a.webp": {full: imgPath, w: 1, h: 1, digest: "00"}}, map[string]string{"a.webp": imgPath}); err == nil {
-		t.Error("digest mismatch should fail verifyLockTargets")
+	if err := verifyLockTargets(imgRoot, imgDir, map[string]expectedTargetSpec{"a.webp": {full: imgPath, w: 1, h: 1, digest: "00"}}, map[string]string{"a.webp": imgPath}); err == nil || !strings.Contains(err.Error(), "target digest differs") {
+		t.Errorf("digest mismatch = %v, want target digest differs", err)
 	}
 	// VerifyDeployment with fake gcloud fails cleanly at VerifyService (invalid empty revision).
 	if err := VerifyDeployment(t.Context(), func(k string) string {
@@ -148,8 +153,8 @@ esac
 			"SERVICE_NAME": "www", "IMAGE_REF": target.ImageRepository() + "@" + digest, "GITHUB_SHA": commit,
 		}
 		return m[k]
-	}, nil); err == nil {
-		t.Error("VerifyDeployment with incomplete fake service doc should fail")
+	}, nil); err == nil || !strings.Contains(err.Error(), "not ready") {
+		t.Errorf("VerifyDeployment incomplete doc = %v, want not ready", err)
 	}
 	// ScanDeployedRevisions: invalid revision name and trivy rc=1.
 	if err := ScanDeployedRevisions(t.Context(), target, outDir, func(_ context.Context, args []string, _ bool, _ []string) (string, string, int, error) {
@@ -157,8 +162,8 @@ esac
 			return mustJSON(map[string]any{"status": map[string]any{"traffic": []any{map[string]any{"revisionName": "evil-1", "percent": 100}}}}), "", 0, nil
 		}
 		return "", "", 0, nil
-	}); err == nil {
-		t.Error("invalid revision name should fail ScanDeployedRevisions")
+	}); err == nil || !strings.Contains(err.Error(), "does not match service pattern") {
+		t.Errorf("invalid revision name = %v, want service pattern error", err)
 	}
 	if err := ScanDeployedRevisions(t.Context(), target, outDir, func(_ context.Context, args []string, _ bool, _ []string) (string, string, int, error) {
 		switch {
@@ -171,8 +176,8 @@ esac
 		default:
 			return "", "", 0, nil
 		}
-	}); err == nil {
-		t.Error("trivy rc=1 should fail ScanDeployedRevisions")
+	}); err == nil || !strings.Contains(err.Error(), "trivy failed") {
+		t.Errorf("trivy rc=1 = %v, want trivy failed", err)
 	}
 	// SmokeImage with fake docker runner failing at container run.
 	archive := filepath.Join(t.TempDir(), "www.tar")
@@ -180,8 +185,8 @@ esac
 		t.Fatal(err)
 	}
 	t.Setenv("IMAGE_PLATFORM", "linux/arm64")
-	if err := SmokeImage(t.Context(), archive); err == nil {
-		t.Error("SmokeImage with fake docker should fail closed on invalid output")
+	if err := SmokeImage(t.Context(), archive); err == nil || !strings.Contains(err.Error(), "loaded image reference") {
+		t.Errorf("SmokeImage fake docker = %v, want loaded image reference error", err)
 	}
 	// defaultCaptureRunner without capture.
 	if _, _, rc, err := defaultCaptureRunner(t.Context(), []string{"true"}, true, []string{"FOO=bar"}); err != nil || rc != 0 {
@@ -194,16 +199,16 @@ esac
 	if _, _, _, err := loadExistingEditionState(imgRoot, "2099-01-01"); err != nil {
 		t.Errorf("missing edition should return empty state: %v", err)
 	}
-	if _, err := resolveLocalArchiveImageID(t.Context(), "", nil, func(string) string { return "" }); err == nil {
-		t.Error("missing default archive should fail")
+	if _, err := resolveLocalArchiveImageID(t.Context(), "", nil, func(string) string { return "" }); err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Errorf("missing default archive = %v, want missing error", err)
 	}
-	if err := ParseConfiguredUser(`"65532:root"`); err == nil {
-		t.Error("non-numeric gid should fail ParseConfiguredUser")
+	if err := ParseConfiguredUser(`"65532:root"`); err == nil || !strings.Contains(err.Error(), "65532:65532") {
+		t.Errorf("non-numeric gid = %v, want 65532:65532 error", err)
 	}
-	if _, err := ParsePublishedPort("127.0.0.1:0"); err == nil {
-		t.Error("port 0 should fail ParsePublishedPort")
+	if _, err := ParsePublishedPort("127.0.0.1:0"); err == nil || !strings.Contains(err.Error(), "between 1 and 65535") {
+		t.Errorf("port 0 = %v, want range error", err)
 	}
-	if err := ProbeMCP(t.Context(), healthy.URL, 2*time.Second); err == nil {
-		t.Error("ProbeMCP on non-MCP JSON should fail")
+	if err := ProbeMCP(t.Context(), healthy.URL, 2*time.Second); err == nil || !strings.Contains(err.Error(), "www server") {
+		t.Errorf("ProbeMCP non-MCP JSON = %v, want www server error", err)
 	}
 }

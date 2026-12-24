@@ -31,6 +31,15 @@ func TestCompareHostingDefaultsAndValidation(t *testing.T) {
 		t.Fatal("expected advanced preset+demand conflict error")
 	}
 
+	autoAdv, errs := ParseInputs(Query{"replicas": {"2"}})
+	if autoAdv.Mode != "advanced" || len(errs) != 0 {
+		t.Fatalf("expected auto-advanced inference for replicas=2, got mode=%q errs=%v", autoAdv.Mode, errs)
+	}
+	simpleReject, simpleErrs := ParseInputs(Query{"mode": {"simple"}, "replicas": {"2"}})
+	if simpleReject.Mode != "simple" || !strings.Contains(strings.Join(simpleErrs, " "), "Advanced parameters require advanced mode") {
+		t.Fatalf("expected simple mode rejection warning for replicas=2, got mode=%q errs=%v", simpleReject.Mode, simpleErrs)
+	}
+
 	batch, err := CompareHosting(map[string]string{"preset": "document-pipeline", "mode": "simple", "requests": "2000"})
 	if err != nil {
 		t.Fatalf("simple batch preset failed: %v", err)

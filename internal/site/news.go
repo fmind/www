@@ -9,10 +9,10 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
+	"golang.org/x/sync/errgroup"
 )
 
 const (
@@ -479,33 +479,26 @@ func loadNewsFiles(root *os.Root, directory string, entries []os.DirEntry) ([]Ne
 		}
 	}
 	editions := make([]NewsEdition, len(entries))
-	errs := make([]error, len(entries))
 	workers := max(1, min(runtime.GOMAXPROCS(0), 4))
-	sem := make(chan struct{}, workers)
-	var wg sync.WaitGroup
+	var g errgroup.Group
+	g.SetLimit(workers)
 	for i, entry := range entries {
 		name := entry.Name()
-		wg.Go(func() {
-			sem <- struct{}{}
-			defer func() { <-sem }()
+		g.Go(func() error {
 			data, readErr := root.ReadFile(name)
 			if readErr != nil {
-				errs[i] = fmt.Errorf("%s: cannot read edition: %w", filepath.Join(directory, name), readErr)
-				return
+				return fmt.Errorf("%s: cannot read edition: %w", filepath.Join(directory, name), readErr)
 			}
 			ed, parseErr := ParseEdition(strings.TrimSuffix(name, ".md"), string(data))
 			if parseErr != nil {
-				errs[i] = parseErr
-				return
+				return parseErr
 			}
 			editions[i] = ed
+			return nil
 		})
 	}
-	wg.Wait()
-	for _, parseErr := range errs {
-		if parseErr != nil {
-			return nil, parseErr
-		}
+	if err := g.Wait(); err != nil {
+		return nil, err
 	}
 	return editions, nil
 }

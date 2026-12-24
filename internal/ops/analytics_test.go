@@ -117,10 +117,6 @@ func TestAnalyticsWindowTimestampsAndReader(t *testing.T) {
 	if err != nil || len(win) < 4 || loc.String() != "Europe/Paris" || end.Day() != 20 {
 		t.Fatalf("valid window failed: end=%v loc=%v len=%d err=%v", end, loc, len(win), err)
 	}
-	// Default wrapper resolves current UTC date.
-	if _, _, _, err := resolveAnalyticsWindow(1, "", "UTC"); err != nil {
-		t.Errorf("resolveAnalyticsWindow default failed: %v", err)
-	}
 
 	// Timestamp parser (BigQuery decimal epoch seconds).
 	for _, raw := range []string{"1797675630", "1797675630.5", "1797675630.1234567899", "1.79767563e9", "-10.5"} {

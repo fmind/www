@@ -87,47 +87,84 @@ func TestRunNewsWriterWithFakeAgy(t *testing.T) {
 		}
 	}
 
-	// Happy path.
-	writeFake(`echo '{"status":"SUCCESS","structured_output":{"items":[],"unverified":[]}}'`)
+	// Happy path: verifies stream-json flags, no -p arg, and prompt sent on stdin.
+	writeFake(`
+for arg in "$@"; do
+  case "$arg" in
+    -p|-p=*|--print|--print=*|--prompt|--prompt=*) echo "unexpected argv prompt flag: $arg" >&2; exit 2 ;;
+  esac
+done
+case " $* " in
+  *" --disable-slash-commands "*) ;;
+  *) echo "missing --disable-slash-commands" >&2; exit 2 ;;
+esac
+case " $* " in
+  *" --input-format stream-json "*) ;;
+  *) echo "missing --input-format stream-json" >&2; exit 2 ;;
+esac
+case " $* " in
+  *" --output-format stream-json "*) ;;
+  *) echo "missing --output-format stream-json" >&2; exit 2 ;;
+esac
+stdin_data="$(cat)"
+case "$stdin_data" in
+  *'"event":"user"'*'"content":"prompt"'*) ;;
+  *) echo "prompt missing from stdin: $stdin_data" >&2; exit 2 ;;
+esac
+printf '%s\n' '{"event":"init","conversation_id":"c1"}'
+printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","structured_output":{"items":[],"unverified":[]}}}'
+`)
 	out, err := runNewsWriter(t.Context(), "prompt")
 	if err != nil || out == nil {
 		t.Fatalf("fake agy happy path failed: %v %v", out, err)
 	}
 
+	// Missing status rejected (fail closed).
+	writeFake(`printf '%s\n' '{"event":"result","result":{"structured_output":{"items":[],"unverified":[]}}}'`)
+	if _, err := runNewsWriter(t.Context(), "prompt"); err == nil || !strings.Contains(err.Error(), `status="<missing>"`) {
+		t.Errorf("expected missing status rejection, got %v", err)
+	}
+
 	// Denied tool action rejected.
-	writeFake(`echo '{"status":"SUCCESS","denied_actions":["read_file"],"structured_output":{}}'`)
+	writeFake(`printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","denied_actions":["read_file"],"structured_output":{}}}'`)
 	if _, err := runNewsWriter(t.Context(), "prompt"); err == nil || !strings.Contains(err.Error(), "denied tool action") {
 		t.Errorf("expected denied action rejection, got %v", err)
 	}
 
 	// Non-SUCCESS status rejected.
-	writeFake(`echo '{"status":"ERROR","structured_output":{}}'`)
-	if _, err := runNewsWriter(t.Context(), "prompt"); err == nil {
-		t.Error("expected non-SUCCESS rejection")
+	writeFake(`printf '%s\n' '{"event":"result","result":{"status":"ERROR","structured_output":{}}}'`)
+	if _, err := runNewsWriter(t.Context(), "prompt"); err == nil || !strings.Contains(err.Error(), `status="ERROR"`) {
+		t.Errorf("expected non-SUCCESS rejection, got %v", err)
 	}
 
 	// Finished reason rejected.
-	writeFake(`echo '{"status":"SUCCESS","finished_reason":"length","structured_output":{}}'`)
-	if _, err := runNewsWriter(t.Context(), "prompt"); err == nil {
-		t.Error("expected finished_reason rejection")
+	writeFake(`printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","finished_reason":"length","structured_output":{}}}'`)
+	if _, err := runNewsWriter(t.Context(), "prompt"); err == nil || !strings.Contains(err.Error(), "finished_reason") {
+		t.Errorf("expected finished_reason rejection, got %v", err)
 	}
 
 	// Missing structured output rejected.
-	writeFake(`echo '{"status":"SUCCESS"}'`)
-	if _, err := runNewsWriter(t.Context(), "prompt"); err == nil {
-		t.Error("expected missing structured_output rejection")
+	writeFake(`printf '%s\n' '{"event":"result","result":{"status":"SUCCESS"}}'`)
+	if _, err := runNewsWriter(t.Context(), "prompt"); err == nil || !strings.Contains(err.Error(), "no structured output") {
+		t.Errorf("expected missing structured_output rejection, got %v", err)
+	}
+
+	// Missing result event rejected.
+	writeFake(`printf '%s\n' '{"event":"init","conversation_id":"c1"}'`)
+	if _, err := runNewsWriter(t.Context(), "prompt"); err == nil || !strings.Contains(err.Error(), "no result event") {
+		t.Errorf("expected missing result event rejection, got %v", err)
 	}
 
 	// Invalid JSON rejected.
 	writeFake(`echo 'not json'`)
-	if _, err := runNewsWriter(t.Context(), "prompt"); err == nil {
-		t.Error("expected invalid JSON rejection")
+	if _, err := runNewsWriter(t.Context(), "prompt"); err == nil || !strings.Contains(err.Error(), "invalid stream JSON") {
+		t.Errorf("expected invalid JSON rejection, got %v", err)
 	}
 
 	// Non-zero exit rejected.
 	writeFake(`exit 1`)
-	if _, err := runNewsWriter(t.Context(), "prompt"); err == nil {
-		t.Error("expected non-zero exit rejection")
+	if _, err := runNewsWriter(t.Context(), "prompt"); err == nil || !strings.Contains(err.Error(), "agy writer failed") {
+		t.Errorf("expected non-zero exit rejection, got %v", err)
 	}
 }
 

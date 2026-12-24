@@ -617,11 +617,8 @@ func RenderMarkdown(markdown string, mediaOpts *MediaOptions) (RenderedMarkdown,
 	if err := articleMD.Renderer().Render(&buf, source, doc); err != nil {
 		return RenderedMarkdown{}, fmt.Errorf("render markdown: %w", err)
 	}
-	rendered := strings.ReplaceAll(buf.String(), "<s>", "<del>")
-	rendered = strings.ReplaceAll(rendered, "</s>", "</del>")
-
 	return RenderedMarkdown{
-		HTML:       rendered,
+		HTML:       buf.String(),
 		Headings:   headings,
 		Sections:   sections,
 		Media:      media,
@@ -652,7 +649,7 @@ func RewriteMarkdownLinks(text, siteURL string) string {
 					inFence = true
 					fenceChar = ch
 					fenceLen = n
-				} else if ch == fenceChar && n >= fenceLen {
+				} else if ch == fenceChar && n >= fenceLen && strings.TrimSpace(trimmed[n:]) == "" {
 					inFence = false
 				}
 				continue

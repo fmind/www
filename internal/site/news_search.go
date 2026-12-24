@@ -104,7 +104,11 @@ func scoreNewsEdition(ed NewsEdition, pos int, terms []string, category, medium 
 // SearchNewsPage searches or filters news editions with pagination.
 func SearchNewsPage(editions []NewsEdition, query *string, category, medium string, offset, limit int) ([]NewsEditionSummary, int) {
 	if query == nil {
-		var matched []NewsEditionSummary
+		type filteredEdition struct {
+			edition NewsEdition
+			items   []NewsItem
+		}
+		var matched []filteredEdition
 		for _, ed := range editions {
 			var items []NewsItem
 			for _, item := range ed.Items {
@@ -113,10 +117,15 @@ func SearchNewsPage(editions []NewsEdition, query *string, category, medium stri
 				}
 			}
 			if len(items) > 0 {
-				matched = append(matched, ed.Summary(items))
+				matched = append(matched, filteredEdition{edition: ed, items: items})
 			}
 		}
-		return sliceWindow(matched, offset, limit), len(matched)
+		page := sliceWindow(matched, offset, limit)
+		summaries := make([]NewsEditionSummary, len(page))
+		for i, m := range page {
+			summaries[i] = m.edition.Summary(m.items)
+		}
+		return summaries, len(matched)
 	}
 	terms := uniqueQueryTerms(*query)
 	if len(terms) == 0 || len(editions) == 0 {
@@ -135,14 +144,18 @@ func SearchNewsPage(editions []NewsEdition, query *string, category, medium stri
 		}
 		return cmp.Compare(a.pos, b.pos)
 	})
-	summaries := make([]NewsEditionSummary, len(hits))
-	for i, h := range hits {
+	page := sliceWindow(hits, offset, limit)
+	summaries := make([]NewsEditionSummary, len(page))
+	for i, h := range page {
 		summaries[i] = h.edition.Summary(h.selected)
 	}
-	return sliceWindow(summaries, offset, limit), len(hits)
+	return summaries, len(hits)
 }
 
 func sliceWindow[T any](items []T, offset, limit int) []T {
+	if offset < 0 {
+		offset = 0
+	}
 	if offset >= len(items) {
 		return []T{}
 	}

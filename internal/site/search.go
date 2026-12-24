@@ -48,7 +48,7 @@ func FoldPlural(term string) string {
 
 // Tokenize normalizes text with NFKC + Unicode case folding, splits on non-word runes/underscores, and folds plurals.
 func Tokenize(text string) []string {
-	folded := strings.ReplaceAll(cases.Fold().String(norm.NFKC.String(text)), "_", " ")
+	folded := cases.Fold().String(norm.NFKC.String(text))
 	var tokens []string
 	var cur strings.Builder
 	flush := func() {

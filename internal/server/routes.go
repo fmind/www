@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"net/http"
 	"net/url"
 	"strings"
@@ -73,7 +72,7 @@ func (a *App) handleStaticInfoPage(w http.ResponseWriter, r *http.Request, meta 
 	switch base {
 	case "/agents", "/privacy", "/connect", "/scan":
 		if strings.HasSuffix(p, "/") || meta.encodedSlash {
-			redirect301(w, r, base)
+			redirectKeepingQuery(w, r, base, meta.rawQuery)
 			return true
 		}
 	default:
@@ -81,15 +80,15 @@ func (a *App) handleStaticInfoPage(w http.ResponseWriter, r *http.Request, meta 
 	}
 	switch base {
 	case "/agents":
-		a.renderPage(w, r, meta, a.pages.agents, http.StatusOK, templates.AgentsPage, "", nil)
+		a.renderPage(w, r, meta, a.pages.agents, a.pages.agentsSD, http.StatusOK, templates.AgentsPage, "", nil)
 	case "/privacy":
-		a.renderPage(w, r, meta, a.pages.privacy, http.StatusOK, templates.PrivacyPage, "", nil)
+		a.renderPage(w, r, meta, a.pages.privacy, a.pages.privacySD, http.StatusOK, templates.PrivacyPage, "", nil)
 	case "/connect":
-		a.renderPage(w, r, meta, a.pages.connect, http.StatusOK, func(props templates.PageProps) templ.Component {
+		a.renderPage(w, r, meta, a.pages.connect, a.pages.connectSD, http.StatusOK, func(props templates.PageProps) templ.Component {
 			return templates.ConnectPage(props, site.LinkedInURL)
 		}, "", nil)
 	case "/scan":
-		a.renderPage(w, r, meta, a.pages.scan, http.StatusOK, func(props templates.PageProps) templ.Component {
+		a.renderPage(w, r, meta, a.pages.scan, a.pages.scanSD, http.StatusOK, func(props templates.PageProps) templ.Component {
 			return templates.ScanPage(props, site.ConnectURL)
 		}, "", nil)
 	}
@@ -103,14 +102,16 @@ func (a *App) routeRequest(w http.ResponseWriter, r *http.Request, meta requestM
 		return
 	}
 	if !isReadMethod(r.Method) {
-		a.renderNotFound(w, r, meta)
+		w.Header().Set("Allow", "GET, HEAD")
+		w.Header().Set("X-Robots-Tag", "noindex")
+		writeStaticBytes(w, r, []byte("Method Not Allowed\n"), "text/plain; charset=utf-8", noCache, http.StatusMethodNotAllowed, false)
 		return
 	}
 	if a.handleInfraRoute(w, r, meta) || a.handleSnapshotRoute(w, r, p) {
 		return
 	}
 	if target, ok := legacyRedirects[strings.TrimSuffix(p, "/")]; ok {
-		redirect301(w, r, target)
+		redirectKeepingQuery(w, r, target, meta.rawQuery)
 		return
 	}
 	if a.handleStaticInfoPage(w, r, meta) || a.handleContentRoute(w, r, meta) {
@@ -129,15 +130,15 @@ func (a *App) handleContentRoute(w http.ResponseWriter, r *http.Request, meta re
 		}
 		q := r.URL.Query()
 		view := site.ArticleIndexData(a.pageArticles, a.pageSearch, q.Get("tag"), q.Get("q"))
-		pageMeta := site.ArticleIndexMetadata(view, a.pages.articlesStructuredData)
-		a.renderPage(w, r, meta, pageMeta, http.StatusOK, func(props templates.PageProps) templ.Component {
+		pageMeta := site.ArticleIndexMetadata(view, "")
+		a.renderPage(w, r, meta, pageMeta, a.pages.articlesSD, http.StatusOK, func(props templates.PageProps) templ.Component {
 			return templates.ArticlesIndexPage(props, view)
 		}, "", nil)
 	case strings.HasPrefix(p, "/articles/"):
 		a.handleArticle(w, r, meta, strings.TrimPrefix(p, "/articles/"))
 	case p == "/news" || p == "/news/":
 		if !strings.HasSuffix(p, "/") || meta.encodedSlash {
-			redirect301(w, r, "/news/")
+			redirectKeepingQuery(w, r, "/news/", meta.rawQuery)
 			return true
 		}
 		if site.PrefersMarkdown(r.Header.Get("Accept")) {
@@ -148,17 +149,17 @@ func (a *App) handleContentRoute(w http.ResponseWriter, r *http.Request, meta re
 			"Vary": "Accept",
 			"Link": `<` + site.NewsFeedPath + `>; rel="alternate"; type="application/atom+xml", </api/news>; rel="alternate"; type="application/json"`,
 		}
-		a.renderPage(w, r, meta, a.pages.news, http.StatusOK, func(props templates.PageProps) templ.Component {
+		a.renderPage(w, r, meta, a.pages.news, a.pages.newsSD, http.StatusOK, func(props templates.PageProps) templ.Component {
 			return templates.NewsIndexPage(props, a.pages.newsIndex, site.NewsFeedPath)
 		}, "", extra)
 	case strings.HasPrefix(p, "/news/"):
 		a.handleNewsEdition(w, r, meta, strings.TrimPrefix(p, "/news/"))
 	case p == "/sites" || p == "/sites/":
 		if !strings.HasSuffix(p, "/") || meta.encodedSlash {
-			redirect301(w, r, "/sites/")
+			redirectKeepingQuery(w, r, "/sites/", meta.rawQuery)
 			return true
 		}
-		a.renderPage(w, r, meta, a.pages.sitesIndex, http.StatusOK, func(props templates.PageProps) templ.Component {
+		a.renderPage(w, r, meta, a.pages.sitesIndex, a.pages.sitesIndexSD, http.StatusOK, func(props templates.PageProps) templ.Component {
 			return templates.SitesIndexPage(props, site.SitePages)
 		}, "", nil)
 	case strings.HasPrefix(p, "/sites/"):
@@ -226,7 +227,7 @@ func (a *App) handleHome(w http.ResponseWriter, r *http.Request, meta requestMet
 		"Vary": "Accept",
 		"Link": site.AgentLinks,
 	}
-	a.renderPage(w, r, meta, a.pages.home, http.StatusOK, func(props templates.PageProps) templ.Component {
+	a.renderPage(w, r, meta, a.pages.home, a.pages.homeSD, http.StatusOK, func(props templates.PageProps) templ.Component {
 		return templates.HomePage(props, a.pages.bioHTML)
 	}, templates.SectionScript, extra)
 }
@@ -257,7 +258,7 @@ func (a *App) handleArticle(w http.ResponseWriter, r *http.Request, meta request
 			"Vary": "Accept",
 			"Link": `<` + article.MarkdownPath() + `>; rel="alternate"; type="text/markdown"`,
 		}
-		a.renderPage(w, r, meta, a.pages.articleMeta[slug], http.StatusOK, func(props templates.PageProps) templ.Component {
+		a.renderPage(w, r, meta, a.pages.articleMeta[slug], a.pages.articleSD[slug], http.StatusOK, func(props templates.PageProps) templ.Component {
 			return templates.ArticlePage(props, article, a.pages.articleHTML[slug], a.pub.related[slug], relatedSites)
 		}, templates.ArticleScript, extra)
 		return
@@ -270,7 +271,7 @@ func (a *App) handleArticle(w http.ResponseWriter, r *http.Request, meta request
 			return
 		}
 		if meta.encodedSlash {
-			redirect301(w, r, article.MarkdownPath())
+			redirectKeepingQuery(w, r, article.MarkdownPath(), meta.rawQuery)
 			return
 		}
 		serveMarkdownSnapshot(w, r, a.pub.markdownSnapshots[article.Slug], article.URL, false, false)
@@ -304,7 +305,7 @@ func (a *App) handleNewsEdition(w http.ResponseWriter, r *http.Request, meta req
 			"Vary": "Accept",
 			"Link": `<` + ed.MarkdownPath() + `>; rel="alternate"; type="text/markdown"`,
 		}
-		a.renderPage(w, r, meta, a.pages.editionMeta[slug], http.StatusOK, func(props templates.PageProps) templ.Component {
+		a.renderPage(w, r, meta, a.pages.editionMeta[slug], a.pages.editionSD[slug], http.StatusOK, func(props templates.PageProps) templ.Component {
 			return templates.NewsEditionPage(props, ed, neighbours.Older, neighbours.Newer, site.NewsFeedPath)
 		}, "", extra)
 		return
@@ -317,7 +318,7 @@ func (a *App) handleNewsEdition(w http.ResponseWriter, r *http.Request, meta req
 			return
 		}
 		if meta.encodedSlash {
-			redirect301(w, r, ed.MarkdownPath())
+			redirectKeepingQuery(w, r, ed.MarkdownPath(), meta.rawQuery)
 			return
 		}
 		serveMarkdownSnapshot(w, r, a.pub.newsMarkdown[ed.Slug], ed.URL(), false, true)
@@ -327,7 +328,7 @@ func (a *App) handleNewsEdition(w http.ResponseWriter, r *http.Request, meta req
 		a.renderNotFound(w, r, meta)
 		return
 	}
-	redirect301(w, r, "/news/"+url.PathEscape(slug)+"/")
+	redirectKeepingQuery(w, r, "/news/"+url.PathEscape(slug)+"/", meta.rawQuery)
 }
 
 func (a *App) handleSitePage(w http.ResponseWriter, r *http.Request, meta requestMeta, rest string) {
@@ -349,12 +350,12 @@ func (a *App) handleSitePage(w http.ResponseWriter, r *http.Request, meta reques
 	switch slug {
 	case "llm-self-hosting":
 		view := sites.BuildLLMSelfHostingView(q, time.Now().UTC())
-		a.renderPage(w, r, meta, pageMeta, http.StatusOK, func(props templates.PageProps) templ.Component {
+		a.renderPage(w, r, meta, pageMeta, a.pages.siteSD[slug], http.StatusOK, func(props templates.PageProps) templ.Component {
 			return templates.LLMSelfHostingPage(props, view)
 		}, templates.CalculatorScript, nil)
 	case "mcp-context-cost":
 		view := sites.ContextViewFromQuery(q)
-		a.renderPage(w, r, meta, pageMeta, http.StatusOK, func(props templates.PageProps) templ.Component {
+		a.renderPage(w, r, meta, pageMeta, a.pages.siteSD[slug], http.StatusOK, func(props templates.PageProps) templ.Component {
 			return templates.MCPContextCostPage(props, view)
 		}, templates.CalculatorScript, nil)
 	default:
@@ -367,19 +368,21 @@ func (a *App) renderPage(
 	r *http.Request,
 	meta requestMeta,
 	page site.PageMetadata,
+	safeLD templates.SafeJSONLD,
 	status int,
 	build func(templates.PageProps) templ.Component,
 	inlineScript string,
 	extra map[string]string,
 ) {
-	props, err := a.renderer.BuildPageProps(page, meta.nonce, inlineScript)
+	props, err := a.renderer.BuildPagePropsWithJSONLD(page, safeLD, meta.nonce, inlineScript)
 	if err != nil {
 		a.logger.ErrorContext(r.Context(), "build page props failed", "path", logPath(meta.path), "error", err)
 		writeStaticBytes(w, r, []byte("Internal Server Error\n"), "text/plain; charset=utf-8", noCache, http.StatusInternalServerError, false)
 		return
 	}
-	var buf bytes.Buffer
-	if err := templates.RenderComponent(r.Context(), &buf, build(props)); err != nil {
+	buf := templ.GetBuffer()
+	defer templ.ReleaseBuffer(buf)
+	if err := templates.RenderComponent(r.Context(), buf, build(props)); err != nil {
 		a.logger.ErrorContext(r.Context(), "render template failed", "path", logPath(meta.path), "error", err)
 		writeStaticBytes(w, r, []byte("Internal Server Error\n"), "text/plain; charset=utf-8", noCache, http.StatusInternalServerError, false)
 		return
@@ -391,7 +394,7 @@ func (a *App) renderPage(
 }
 
 func (a *App) renderNotFound(w http.ResponseWriter, r *http.Request, meta requestMeta) {
-	a.renderPage(w, r, meta, a.pages.notFound, http.StatusNotFound, templates.NotFoundPage, "", nil)
+	a.renderPage(w, r, meta, a.pages.notFound, templates.SafeJSONLD{}, http.StatusNotFound, templates.NotFoundPage, "", nil)
 }
 
 func redirect301(w http.ResponseWriter, _ *http.Request, target string) {

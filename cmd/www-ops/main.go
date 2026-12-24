@@ -151,20 +151,6 @@ func repoCheckCommands() []*cli.Command {
 			},
 		},
 		{
-			Name:         "upgrade-mise",
-			Usage:        "Lock bumped project mise tools before installing them under locked mode",
-			OnUsageError: usageError,
-			Flags: []cli.Flag{
-				&cli.StringSliceFlag{Name: "exclude", Usage: "Tool name to hold back from upgrading (repeatable)"},
-			},
-			Action: func(ctx context.Context, c *cli.Command) error {
-				if err := requireNoArgs(c); err != nil {
-					return err
-				}
-				return ops.UpgradeMiseTools(ctx, c.StringSlice("exclude"), c.Root().Writer)
-			},
-		},
-		{
 			Name:         "version",
 			Usage:        "Print the canonical application version from server.json",
 			ArgsUsage:    "[server-json-path]",
@@ -262,6 +248,7 @@ func signalContext() (context.Context, func(), func() int) {
 	go func() {
 		select {
 		case sig := <-sigCh:
+			signal.Stop(sigCh)
 			if sig == syscall.SIGTERM {
 				code.Store(143)
 			} else {
@@ -279,18 +266,15 @@ func signalContext() (context.Context, func(), func() int) {
 	return ctx, stop, func() int { return int(code.Load()) }
 }
 
-func run(args []string, stdout, stderr io.Writer) int {
-	cmd := newCommand()
-	cmd.Writer = stdout
-	cmd.ErrWriter = stderr
-	ctx, stop, sigCode := signalContext()
-	err := cmd.Run(ctx, args)
-	stop()
+func resolveExit(err error, sigCode int, stderr io.Writer) int {
 	if errors.Is(err, syscall.EPIPE) {
 		return 0
 	}
-	if code := sigCode(); code != 0 {
-		return code
+	if sigCode != 0 {
+		if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			_, _ = fmt.Fprintf(stderr, "www-ops: %v\n", err)
+		}
+		return sigCode
 	}
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "www-ops: %v\n", err)
@@ -300,6 +284,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func run(args []string, stdout, stderr io.Writer) int {
+	cmd := newCommand()
+	cmd.Writer = stdout
+	cmd.ErrWriter = stderr
+	ctx, stop, sigCode := signalContext()
+	err := cmd.Run(ctx, args)
+	stop()
+	return resolveExit(err, sigCode(), stderr)
 }
 
 func main() {

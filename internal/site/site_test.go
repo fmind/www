@@ -90,6 +90,20 @@ func TestProductionJSONLogPreservesMsgKey(t *testing.T) {
 	if entry[CloudTraceLogKey] != "projects/www-fmind-dev/traces/0123456789abcdef0123456789abcdef" {
 		t.Fatalf("missing trace correlation field: %s", buf.String())
 	}
+
+	buf.Reset()
+	logger.WithGroup("nested").Warn("warn_msg", "level", "custom", "time", "keep-me")
+	entry = nil
+	if err := json.Unmarshal(buf.Bytes(), &entry); err != nil {
+		t.Fatalf("invalid grouped warn JSON log %q: %v", buf.String(), err)
+	}
+	if entry["severity"] != "WARNING" {
+		t.Fatalf("expected severity=WARNING, got %v (full=%s)", entry["severity"], buf.String())
+	}
+	nested, ok := entry["nested"].(map[string]any)
+	if !ok || nested["level"] != "custom" || nested["time"] != "keep-me" {
+		t.Fatalf("grouped level/time keys were rewritten: %s", buf.String())
+	}
 }
 
 func TestSearchBM25AndPluralFolding(t *testing.T) {
@@ -246,6 +260,12 @@ func TestPublicationsAndSchemaValidation(t *testing.T) {
 	assets, err := LoadApplicationAssets(staticDir)
 	if err != nil {
 		t.Fatalf("LoadApplicationAssets: %v", err)
+	}
+	if _, exposed := assets.Hashes["/static/dist/styles.css"]; exposed {
+		t.Fatalf("LoadApplicationAssets exposed /static/dist/styles.css in Hashes")
+	}
+	if _, exposed := assets.Files["/static/dist/styles.css"]; exposed {
+		t.Fatalf("LoadApplicationAssets exposed /static/dist/styles.css in Files")
 	}
 	col, err := LoadArticles(filepath.Join(root, "content/articles"), staticDir, assets.ImageSizes, assets.Files)
 	if err != nil {

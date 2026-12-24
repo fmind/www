@@ -102,7 +102,7 @@ var (
 )
 
 func tokenClass(tt chroma.TokenType) string {
-	for _, candidate := range []chroma.TokenType{tt, tt.Category(), tt.SubCategory()} {
+	for _, candidate := range [3]chroma.TokenType{tt, tt.SubCategory(), tt.Category()} {
 		if cls, ok := chroma.StandardTypes[candidate]; ok {
 			if _, styled := styledClasses[cls]; styled {
 				return cls
@@ -179,12 +179,11 @@ func HighlightCode(code, language string) string {
 	return b.String()
 }
 
+var codeTextReplacer = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
 func escapeCodeText(s string) string {
 	// Escape &, <, and > for text nodes inside highlighted <code> spans.
-	s = strings.ReplaceAll(s, "&", "&amp;")
-	s = strings.ReplaceAll(s, "<", "&lt;")
-	s = strings.ReplaceAll(s, ">", "&gt;")
-	return s
+	return codeTextReplacer.Replace(s)
 }
 
 // HighlightCSS returns the static Fmind light-palette .chroma stylesheet.

@@ -5,16 +5,17 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
-	"html"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
-	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	xhtml "golang.org/x/net/html"
 
 	"github.com/fmind/www/internal/site"
 )
@@ -26,12 +27,7 @@ const (
 )
 
 var (
-	newsTitlePat = regexp.MustCompile(`(?is)<title\b[^>]*>(.*?)</title>`)
-	ogTitlePat   = regexp.MustCompile(`(?is)<meta\b[^>]*property=["']og:title["'][^>]*content=(?:"([^"]+)"|'([^']+)')`)
-	ogDescPat    = regexp.MustCompile(`(?is)<meta\b[^>]*property=["']og:description["'][^>]*content=(?:"([^"]+)"|'([^']+)')`)
-	metaDescPat  = regexp.MustCompile(`(?is)<meta\b[^>]*name=["']description["'][^>]*content=(?:"([^"]+)"|'([^']+)')`)
-	stripTagsPat = regexp.MustCompile(`(?is)<script\b[^>]*>.*?</script>|<style\b[^>]*>.*?</style>|<[^>]+>`)
-	sharedHosts  = map[string]struct{}{
+	sharedHosts = map[string]struct{}{
 		"docs.google.com": {}, "drive.google.com": {}, "dropbox.com": {},
 		"www.dropbox.com": {}, "notion.so": {}, "www.notion.so": {},
 	}
@@ -178,6 +174,12 @@ func fetchNewsText(ctx context.Context, client *http.Client, rawURL string) (fin
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return resp.Request.URL.String(), "", fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
+	if ct := strings.TrimSpace(resp.Header.Get("Content-Type")); ct != "" {
+		mt, _, parseErr := mime.ParseMediaType(ct)
+		if parseErr != nil || !isAllowedNewsContentType(mt) {
+			return resp.Request.URL.String(), "", fmt.Errorf("unsupported content type %q", ct)
+		}
+	}
 	rawBody, err := io.ReadAll(io.LimitReader(resp.Body, newsMaxBytes))
 	if err != nil {
 		return "", "", err
@@ -185,8 +187,21 @@ func fetchNewsText(ctx context.Context, client *http.Client, rawURL string) (fin
 	return resp.Request.URL.String(), string(rawBody), nil
 }
 
+func isAllowedNewsContentType(mediaType string) bool {
+	mt := strings.ToLower(strings.TrimSpace(mediaType))
+	if strings.HasPrefix(mt, "text/") {
+		return true
+	}
+	switch mt {
+	case "application/xhtml+xml", "application/xml", "application/json", "application/atom+xml", "application/rss+xml":
+		return true
+	default:
+		return false
+	}
+}
+
 func cleanHTMLText(s string) string {
-	return strings.Join(strings.Fields(html.UnescapeString(s)), " ")
+	return strings.Join(strings.Fields(s), " ")
 }
 
 func truncateRunes(s string, maxRunes int) string {
@@ -197,27 +212,101 @@ func truncateRunes(s string, maxRunes int) string {
 	return string(r[:maxRunes])
 }
 
-func firstSubmatch(pat *regexp.Regexp, body string) string {
-	m := pat.FindStringSubmatch(body)
-	for i := 1; i < len(m); i++ {
-		if v := cleanHTMLText(m[i]); v != "" {
-			return v
+type newsHTMLFacts struct {
+	ogTitle    string
+	firstTitle string
+	ogDesc     string
+	metaDesc   string
+	sawTitle   bool
+	inTitle    bool
+	titleBuf   strings.Builder
+	plainBuf   strings.Builder
+}
+
+func (f *newsHTMLFacts) visitMeta(n *xhtml.Node) {
+	var prop, name, content string
+	for _, attr := range n.Attr {
+		switch strings.ToLower(attr.Key) {
+		case "property":
+			prop = strings.ToLower(strings.TrimSpace(attr.Val))
+		case "name":
+			name = strings.ToLower(strings.TrimSpace(attr.Val))
+		case "content":
+			content = attr.Val
 		}
 	}
-	return ""
+	cleaned := cleanHTMLText(content)
+	if cleaned == "" {
+		return
+	}
+	if prop == "og:title" && f.ogTitle == "" {
+		f.ogTitle = cleaned
+	}
+	if prop == "og:description" && f.ogDesc == "" {
+		f.ogDesc = cleaned
+	}
+	if name == "description" && f.metaDesc == "" {
+		f.metaDesc = cleaned
+	}
+}
+
+func (f *newsHTMLFacts) walk(n *xhtml.Node) {
+	if n == nil {
+		return
+	}
+	if n.Type == xhtml.ElementNode {
+		tag := strings.ToLower(n.Data)
+		switch tag {
+		case "script", "style", "noscript":
+			return
+		case "meta":
+			f.visitMeta(n)
+			return
+		case "title":
+			captureTitle := !f.sawTitle && !f.inTitle
+			if captureTitle {
+				f.inTitle = true
+			}
+			for c := n.FirstChild; c != nil; c = c.NextSibling {
+				f.walk(c)
+			}
+			if captureTitle {
+				f.inTitle = false
+				f.sawTitle = true
+				f.firstTitle = cleanHTMLText(f.titleBuf.String())
+			}
+			return
+		}
+	}
+	if n.Type == xhtml.TextNode {
+		if f.inTitle {
+			f.titleBuf.WriteString(n.Data)
+		}
+		f.plainBuf.WriteString(n.Data)
+		f.plainBuf.WriteByte(' ')
+		return
+	}
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		f.walk(c)
+	}
 }
 
 // ExtractNewsFacts extracts title, description, and rune-bounded excerpt from fetched HTML.
 func ExtractNewsFacts(rawURL, finalURL, body string) map[string]string {
-	title := firstSubmatch(ogTitlePat, body)
-	if title == "" {
-		title = firstSubmatch(newsTitlePat, body)
+	var title, desc, plain string
+	if root, err := xhtml.Parse(strings.NewReader(body)); err == nil {
+		var facts newsHTMLFacts
+		facts.walk(root)
+		title = facts.ogTitle
+		if title == "" {
+			title = facts.firstTitle
+		}
+		desc = facts.ogDesc
+		if desc == "" {
+			desc = facts.metaDesc
+		}
+		plain = truncateRunes(cleanHTMLText(facts.plainBuf.String()), newsExcerptMax)
 	}
-	desc := firstSubmatch(ogDescPat, body)
-	if desc == "" {
-		desc = firstSubmatch(metaDescPat, body)
-	}
-	plain := truncateRunes(cleanHTMLText(stripTagsPat.ReplaceAllString(body, " ")), newsExcerptMax)
 	status := "fetch_error"
 	if title != "" && (desc != "" || plain != "") {
 		status = "ok"

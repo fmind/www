@@ -302,7 +302,7 @@ run = [
   "uv lock --upgrade --script scripts/build_fonts.py",
   "uv lock --upgrade --script scripts/build_images.py",
   "uv lock --upgrade --script scripts/build_portrait.py",
-  "go run ./cmd/www-ops upgrade-mise --exclude npm:lighthouse",
+  "dot tool mise upgrade --exclude npm:lighthouse",
   "arbitre update --apply",
   "dprint config update --minimum-dependency-age P2D --yes",
 ]

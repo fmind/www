@@ -63,6 +63,28 @@ func TestNewsURLAndFetchHelpers(t *testing.T) {
 				}
 			case "missing.example":
 				rec.WriteHeader(http.StatusNotFound)
+			case "binary.example":
+				switch r.URL.Path {
+				case "/pdf":
+					rec.Header().Set("Content-Type", "application/pdf")
+				case "/png":
+					rec.Header().Set("Content-Type", "image/png")
+				default:
+					rec.Header().Set("Content-Type", "application/octet-stream")
+				}
+				_, _ = rec.WriteString("binary-data")
+			case "allowed.example":
+				switch r.URL.Path {
+				case "/html":
+					rec.Header().Set("Content-Type", "text/html; charset=utf-8")
+				case "/xhtml":
+					rec.Header().Set("Content-Type", "application/xhtml+xml")
+				case "/plain":
+					rec.Header().Set("Content-Type", "text/plain")
+				case "/json":
+					rec.Header().Set("Content-Type", "application/json")
+				}
+				_, _ = rec.WriteString(`<html><head><title>Allowed</title></head><body>ok</body></html>`)
 			default:
 				_, _ = rec.WriteString(`<html><head><title>Example</title><meta name="description" content="Desc"></head><body>Hello world</body></html>`)
 			}
@@ -75,6 +97,26 @@ func TestNewsURLAndFetchHelpers(t *testing.T) {
 	finalURL, body, err := fetchNewsText(t.Context(), client, "https://example.org/post")
 	if err != nil || !strings.Contains(body, "Example") || finalURL != "https://example.org/post" {
 		t.Fatalf("fetchNewsText failed: url=%q err=%v", finalURL, err)
+	}
+	for _, allowed := range []string{
+		"https://allowed.example/html",
+		"https://allowed.example/xhtml",
+		"https://allowed.example/plain",
+		"https://allowed.example/json",
+		"https://allowed.example/empty",
+	} {
+		if _, _, err := fetchNewsText(t.Context(), client, allowed); err != nil {
+			t.Errorf("fetchNewsText(%s) unexpected error: %v", allowed, err)
+		}
+	}
+	for _, rejected := range []string{
+		"https://binary.example/pdf",
+		"https://binary.example/png",
+		"https://binary.example/octet",
+	} {
+		if _, _, err := fetchNewsText(t.Context(), client, rejected); err == nil || !strings.Contains(err.Error(), "content type") {
+			t.Errorf("fetchNewsText(%s) = %v, want unsupported content type error", rejected, err)
+		}
 	}
 	if _, _, err := fetchNewsText(t.Context(), client, "https://missing.example/404"); err == nil {
 		t.Error("fetchNewsText 404 should fail")
@@ -207,12 +249,14 @@ func TestNewsDraftAndPublishFlows(t *testing.T) {
 		t.Fatal(err)
 	}
 	newCommit := strings.Repeat("c", 40)
+	var sawSignFlag bool
 	pubMsg, err := publishNewsWithDeps(t.Context(), draftID, newsPublishDeps{
 		draftsDir: draftsDir,
 		snapshotFn: func(context.Context, string, string) (string, error) {
 			return pubSnap, nil
 		},
 		webURLFn: func(context.Context) string { return "https://github.com/fmind/www" },
+		typosFn:  func(context.Context, string) error { return nil },
 		gitFn: func(_ context.Context, _ []byte, _ []string, args ...string) ([]byte, error) {
 			switch args[0] {
 			case "rev-parse":
@@ -221,7 +265,14 @@ func TestNewsDraftAndPublishFlows(t *testing.T) {
 				return []byte(strings.Repeat("d", 40) + "\n"), nil
 			case "write-tree":
 				return []byte(strings.Repeat("e", 40) + "\n"), nil
+			case "config":
+				return []byte("true\n"), nil
 			case "commit-tree":
+				for _, a := range args {
+					if a == "-S" {
+						sawSignFlag = true
+					}
+				}
 				return []byte(newCommit + "\n"), nil
 			case "diff-tree":
 				return []byte("content/news/2026-12-22.md\n"), nil
@@ -230,8 +281,51 @@ func TestNewsDraftAndPublishFlows(t *testing.T) {
 			}
 		},
 	})
-	if err != nil || !strings.Contains(pubMsg, "Published the 2026-12-22 edition") {
-		t.Fatalf("publishNewsWithDeps failed: err=%v msg=%q", err, pubMsg)
+	if err != nil || !strings.Contains(pubMsg, "Published the 2026-12-22 edition") || !sawSignFlag {
+		t.Fatalf("publishNewsWithDeps failed: err=%v msg=%q signed=%v", err, pubMsg, sawSignFlag)
+	}
+
+	// commitAndPushNewsEditionWithGit omits -S when commit.gpgSign is false.
+	var sawUnsignedFlag bool
+	if _, err := commitAndPushNewsEditionWithGit(t.Context(), t.TempDir(), strings.Repeat("a", 40), "content/news/2026-12-22.md", "msg", "body", func(_ context.Context, _ []byte, _ []string, args ...string) ([]byte, error) {
+		switch args[0] {
+		case "config":
+			return []byte("false\n"), nil
+		case "commit-tree":
+			for _, a := range args {
+				if a == "-S" {
+					sawUnsignedFlag = true
+				}
+			}
+			return []byte(newCommit + "\n"), nil
+		case "diff-tree":
+			return []byte("content/news/2026-12-22.md\n"), nil
+		default:
+			return []byte(strings.Repeat("b", 40) + "\n"), nil
+		}
+	}); err != nil || sawUnsignedFlag {
+		t.Fatalf("unsigned commit-tree check failed: err=%v sawSign=%v", err, sawUnsignedFlag)
+	}
+
+	// PublishNews rejects drafts failing typos check.
+	typoMD := "- [Example Release](https://example.org/release): Releases a teh typo.\n"
+	typoID := computeDraftID("2026-12-22", "", typoMD)
+	if err := os.WriteFile(filepath.Join(draftsDir, typoID+".json"), []byte(mustJSON(map[string]string{"id": typoID, "slug": "2026-12-22", "base": "", "markdown": typoMD})), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := publishNewsWithDeps(t.Context(), typoID, newsPublishDeps{
+		draftsDir:  draftsDir,
+		snapshotFn: func(context.Context, string, string) (string, error) { return t.TempDir(), nil },
+		webURLFn:   func(context.Context) string { return "" },
+		typosFn:    func(context.Context, string) error { return errors.New("typo: teh -> the") },
+		gitFn: func(_ context.Context, _ []byte, _ []string, args ...string) ([]byte, error) {
+			if args[0] == "rev-parse" {
+				return []byte(strings.Repeat("a", 40) + "\n"), nil
+			}
+			return nil, nil
+		},
+	}); err == nil || !strings.Contains(err.Error(), "typos check") {
+		t.Fatalf("expected typos rejection on publish, got %v", err)
 	}
 
 	// Integrity mismatch rejected.
@@ -296,13 +390,33 @@ func TestNewsDraftAndPublishFlows(t *testing.T) {
 			Items:      []NewsWriterItem{{URL: new(targetURL), Title: new("Example Release"), Description: new("Releases a clean example update.")}},
 			Unverified: []NewsWriterUnverified{},
 		}, nil
-	})
+	}, nil)
 	if err != nil || attempt != 2 || noNewOut || mdOut == "" {
 		t.Fatalf("draftNewsWithRetriesFn expected retry success: attempt=%d md=%d noNew=%t err=%v", attempt, len(mdOut), noNewOut, err)
 	}
+	typoAttempt := 0
+	var typoNoNew bool
+	typoMD, _, _, typoNoNew, err = draftNewsWithRetriesFn(t.Context(), retryRoot, retryDir, "2026-12-22", rules, "", "", nil, facts, []string{targetURL}, func(_ context.Context, prompt string) (*NewsWriterOutput, error) {
+		typoAttempt++
+		if typoAttempt == 2 && !strings.Contains(prompt, "teh") {
+			return nil, errors.New("typo feedback missing on retry")
+		}
+		return &NewsWriterOutput{
+			Items:      []NewsWriterItem{{URL: new(targetURL), Title: new("Example Release"), Description: new("Releases a clean example update.")}},
+			Unverified: []NewsWriterUnverified{},
+		}, nil
+	}, func(context.Context, string) error {
+		if typoAttempt == 1 {
+			return errors.New("typo: teh -> the")
+		}
+		return nil
+	})
+	if err != nil || typoAttempt != 2 || typoMD == "" || typoNoNew {
+		t.Fatalf("draftNewsWithRetriesFn expected typo retry success: attempt=%d md=%d noNew=%t err=%v", typoAttempt, len(typoMD), typoNoNew, err)
+	}
 	mdOut, _, _, noNewOut, err = draftNewsWithRetriesFn(t.Context(), retryRoot, retryDir, "2026-12-22", rules, "", "", nil, facts, []string{targetURL}, func(context.Context, string) (*NewsWriterOutput, error) {
 		return &NewsWriterOutput{}, nil
-	})
+	}, nil)
 	if err == nil || !strings.Contains(err.Error(), "failed validation twice") || mdOut != "" || noNewOut {
 		t.Fatalf("expected double-validation failure, got %v", err)
 	}

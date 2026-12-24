@@ -159,7 +159,7 @@ func verifyOneLockSource(imgRoot *os.Root, rootDir, name, full string, entry loc
 	if hex.EncodeToString(sum[:]) != entry.SHA256 {
 		return fmt.Errorf("source digest differs from lock for %q; run `mise run build:images`", full)
 	}
-	size, err := site.ImageDimensions(full)
+	size, err := site.ImageDimensionsFromReader(bytes.NewReader(data), full)
 	if err != nil {
 		return fmt.Errorf("inspect dimensions of %q: %w", full, err)
 	}

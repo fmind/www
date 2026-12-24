@@ -233,7 +233,22 @@ func loadExistingEditionState(newsRoot *os.Root, slug string) (base string, exis
 	return base, current.Items, fmt.Sprintf("+++\nupdated = %q\n+++\n\n", site.UTCStamp(stamp)), nil
 }
 
-func validateDraftCandidate(newsRoot *os.Root, newsDir, slug, frontMatter string, existing []site.NewsItem, allowedNewURLs []string, output *NewsWriterOutput) (markdown string, edition site.NewsEdition, held [][2]string, noNew bool, err error) {
+func checkNewsTypos(ctx context.Context, filePath string) error {
+	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, "typos", filePath) //nolint:gosec // validated local edition path
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		detail := strings.TrimSpace(string(out))
+		if detail != "" {
+			return fmt.Errorf("typos check failed: %s", safePreviewText(detail, 200))
+		}
+		return fmt.Errorf("typos check failed: %w", err)
+	}
+	return nil
+}
+
+func validateDraftCandidate(ctx context.Context, newsRoot *os.Root, newsDir, slug, frontMatter string, existing []site.NewsItem, allowedNewURLs []string, output *NewsWriterOutput, typosFn func(context.Context, string) error) (markdown string, edition site.NewsEdition, held [][2]string, noNew bool, err error) {
 	items, parsedHeld, verr := orderedNewsItems(output, existing, allowedNewURLs)
 	if verr != nil {
 		return "", site.NewsEdition{}, nil, false, verr
@@ -251,6 +266,11 @@ func validateDraftCandidate(newsRoot *os.Root, newsDir, slug, frontMatter string
 	}
 	if werr := newsRoot.WriteFile(slug+".md", []byte(markdown), 0o600); werr != nil {
 		return "", site.NewsEdition{}, nil, false, werr
+	}
+	if typosFn != nil {
+		if terr := typosFn(ctx, filepath.Join(newsDir, slug+".md")); terr != nil {
+			return "", site.NewsEdition{}, nil, false, terr
+		}
 	}
 	all, lerr := site.LoadNews(newsDir)
 	if lerr != nil {
@@ -273,6 +293,7 @@ func draftNewsWithRetriesFn(
 	facts []map[string]string,
 	allowedNewURLs []string,
 	writerFn func(context.Context, string) (*NewsWriterOutput, error),
+	typosFn func(context.Context, string) error,
 ) (markdown string, edition site.NewsEdition, held [][2]string, noNew bool, err error) {
 	rejection := ""
 	for attempt := 1; attempt <= newsWriterAttempts; attempt++ {
@@ -282,7 +303,7 @@ func draftNewsWithRetriesFn(
 			return "", site.NewsEdition{}, nil, false, werr
 		}
 		var verr error
-		markdown, edition, held, noNew, verr = validateDraftCandidate(newsRoot, newsDir, slug, frontMatter, existing, allowedNewURLs, output)
+		markdown, edition, held, noNew, verr = validateDraftCandidate(ctx, newsRoot, newsDir, slug, frontMatter, existing, allowedNewURLs, output, typosFn)
 		if verr == nil || noNew {
 			return markdown, edition, held, noNew, nil
 		}
@@ -302,6 +323,7 @@ type newsDraftDeps struct {
 	snapshotFn func(context.Context, string, string) (string, error)
 	prepareFn  func(context.Context, []string, string) ([]map[string]string, error)
 	writerFn   func(context.Context, string) (*NewsWriterOutput, error)
+	typosFn    func(context.Context, string) error
 }
 
 // DraftNews prepares URLs against origin/main, invokes the tool-less agy writer, validates provenance, and prints a preview.
@@ -313,6 +335,7 @@ func DraftNews(ctx context.Context, urls []string, feedback, dayStr string) (str
 		snapshotFn: extractOriginNewsSnapshot,
 		prepareFn:  PrepareNews,
 		writerFn:   runNewsWriter,
+		typosFn:    checkNewsTypos,
 	})
 }
 
@@ -372,7 +395,7 @@ func draftNewsWithDeps(ctx context.Context, urls []string, feedback, dayStr stri
 	if err != nil {
 		return "", err
 	}
-	markdown, edition, held, noNew, err := draftNewsWithRetriesFn(ctx, newsRoot, newsDir, slug, rules, frontMatter, feedback, existing, facts, allowedNewURLs, deps.writerFn)
+	markdown, edition, held, noNew, err := draftNewsWithRetriesFn(ctx, newsRoot, newsDir, slug, rules, frontMatter, feedback, existing, facts, allowedNewURLs, deps.writerFn, deps.typosFn)
 	if err != nil {
 		return "", err
 	}
@@ -449,6 +472,14 @@ func loadAndVerifyDraftRecordFrom(draftsDir, draftID string) (recPath string, re
 	return recPath, rec, nil
 }
 
+func shouldSignCommit(ctx context.Context, gitFn func(context.Context, []byte, []string, ...string) ([]byte, error)) (bool, error) {
+	out, err := gitFn(ctx, nil, nil, "config", "--type=bool", "--default=false", "--get", "commit.gpgSign")
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(string(out)) == "true", nil
+}
+
 func commitAndPushNewsEditionWithGit(ctx context.Context, scratch, commit, target, msg, markdown string, gitFn func(context.Context, []byte, []string, ...string) ([]byte, error)) (string, error) {
 	blobRaw, err := gitFn(ctx, []byte(markdown), nil, "hash-object", "-w", "--stdin")
 	if err != nil {
@@ -465,7 +496,16 @@ func commitAndPushNewsEditionWithGit(ctx context.Context, scratch, commit, targe
 	if err != nil {
 		return "", err
 	}
-	newCommitRaw, err := gitFn(ctx, nil, nil, "commit-tree", strings.TrimSpace(string(treeRaw)), "-p", commit, "-m", msg)
+	sign, err := shouldSignCommit(ctx, gitFn)
+	if err != nil {
+		return "", err
+	}
+	commitArgs := []string{"commit-tree", strings.TrimSpace(string(treeRaw)), "-p", commit}
+	if sign {
+		commitArgs = append(commitArgs, "-S")
+	}
+	commitArgs = append(commitArgs, "-m", msg)
+	newCommitRaw, err := gitFn(ctx, nil, nil, commitArgs...)
 	if err != nil {
 		return "", err
 	}
@@ -489,6 +529,7 @@ type newsPublishDeps struct {
 	gitFn      func(context.Context, []byte, []string, ...string) ([]byte, error)
 	snapshotFn func(context.Context, string, string) (string, error)
 	webURLFn   func(context.Context) string
+	typosFn    func(context.Context, string) error
 }
 
 // PublishNews validates and commits one drafted edition directly on top of origin/main and pushes it.
@@ -498,6 +539,7 @@ func PublishNews(ctx context.Context, draftID string) (string, error) {
 		gitFn:      gitBytes,
 		snapshotFn: extractOriginNewsSnapshot,
 		webURLFn:   githubWebURL,
+		typosFn:    checkNewsTypos,
 	})
 }
 
@@ -546,6 +588,11 @@ func publishNewsWithDeps(ctx context.Context, draftID string, deps newsPublishDe
 	}
 	if err := newsRoot.WriteFile(rec.Slug+".md", []byte(rec.Markdown), 0o600); err != nil {
 		return "", err
+	}
+	if deps.typosFn != nil {
+		if err := deps.typosFn(ctx, filepath.Join(newsDir, rec.Slug+".md")); err != nil {
+			return "", fmt.Errorf("draft %s failed typos check: %w", draftID, err)
+		}
 	}
 	if _, err := site.LoadNews(newsDir); err != nil {
 		return "", fmt.Errorf("draft %s failed archive validation: %w", draftID, err)

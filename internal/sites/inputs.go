@@ -254,7 +254,9 @@ func ParseInputs(query Query) (HostingInputs, []string) {
 			}
 		}
 	}
-	advKeys := ScenarioParameters(defaults)
+	advDefaults := defaults
+	advDefaults.Mode = "advanced"
+	advKeys := ScenarioParameters(advDefaults)
 	advKeys["pilot"] = ""
 	advKeys["confirm-pilot"] = ""
 	delete(advKeys, "model")

@@ -115,17 +115,18 @@ func TestOpsEdgeCasesForCriticalContracts(t *testing.T) {
 		t.Error("wrong tag must fail VerifyCandidate")
 	}
 	// deployWithDeps gate failure, candidate deploy failure, promotion failure, and describe error.
-	if err := deployWithDeps(t.Context(), img, commit, target, func(context.Context, []string) int { return 2 }, nil, nil, nil, nil); err == nil {
+	noopSmoke := func(context.Context, string) error { return nil }
+	if err := deployWithDeps(t.Context(), img, commit, target, func(context.Context, []string) int { return 2 }, noopSmoke, nil, nil, nil, nil); err == nil {
 		t.Error("gate failure should return error")
 	}
 	calls := 0
 	if err := deployWithDeps(t.Context(), img, commit, target, func(_ context.Context, _ []string) int {
 		calls++
-		if calls == 3 { // candidate deploy after 2 gates
+		if calls == 2 { // candidate deploy after 1 external gate command
 			return 1
 		}
 		return 0
-	}, nil, nil, nil, nil); err == nil {
+	}, noopSmoke, nil, nil, nil, nil); err == nil {
 		t.Error("candidate deploy failure should return error")
 	}
 	descErr := func(context.Context, DeploymentTarget) (*CloudRunService, error) {
@@ -185,7 +186,7 @@ func TestOpsEdgeCasesForCriticalContracts(t *testing.T) {
 			return 0
 		}
 		return 0
-	}, func(context.Context, DeploymentTarget) (*CloudRunService, error) {
+	}, noopSmoke, func(context.Context, DeploymentTarget) (*CloudRunService, error) {
 		promoCalls++
 		return sampleServiceDoc(img, commit, promoRev, promoTag, promoCalls > 2), nil
 	}, func(context.Context, string, time.Duration) error { return nil }, func(context.Context) error { return nil }, nil); err == nil || !promoCleaned {
@@ -200,7 +201,7 @@ func TestOpsEdgeCasesForCriticalContracts(t *testing.T) {
 			}
 		}
 		return 0
-	}, func(context.Context, DeploymentTarget) (*CloudRunService, error) {
+	}, noopSmoke, func(context.Context, DeploymentTarget) (*CloudRunService, error) {
 		repCalls++
 		rev := promoRev
 		if repCalls > 2 {
@@ -231,7 +232,7 @@ func TestOpsEdgeCasesForCriticalContracts(t *testing.T) {
 	smokeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/":
-			_, _ = w.Write([]byte(`<title>Médéric Hurier (Fmind)</title><link rel="stylesheet" href="/styles.css?v=abc">`))
+			_, _ = w.Write([]byte(`<title>Médéric Hurier (Fmind)</title><link rel="stylesheet" href="/styles.css?v=12345678">`))
 		case "/styles.css":
 			if smokeMode == "bad-css" {
 				w.Header().Set("Content-Type", "text/plain")

@@ -223,4 +223,9 @@ func TestHeadingSlugAndRewriteMarkdownLinks(t *testing.T) {
 	if got := RewriteMarkdownLinks(in, "https://www.fmind.dev"); got != want {
 		t.Fatalf("RewriteMarkdownLinks:\ngot:  %q\nwant: %q", got, want)
 	}
+	nested := "```\n```go\n[stay](/relative)\n```\n[out](/outside)"
+	wantNested := "```\n```go\n[stay](/relative)\n```\n[out](https://www.fmind.dev/outside)"
+	if got := RewriteMarkdownLinks(nested, "https://www.fmind.dev"); got != wantNested {
+		t.Fatalf("RewriteMarkdownLinks closed fence on info-string line:\ngot:  %q\nwant: %q", got, wantNested)
+	}
 }

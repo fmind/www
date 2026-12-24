@@ -29,9 +29,10 @@ const (
 )
 
 var (
-	imagePlatformPat = regexp.MustCompile(`^linux/(amd64|arm64)$`)
-	imageRefCharsPat = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_./:@-]*$`)
-	containerIDPat   = regexp.MustCompile(`^[0-9a-f]{12,64}$`)
+	imagePlatformPat   = regexp.MustCompile(`^linux/(amd64|arm64)$`)
+	imageRefCharsPat   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_./:@-]*$`)
+	containerIDPat     = regexp.MustCompile(`^[0-9a-f]{12,64}$`)
+	smokeStylesheetPat = regexp.MustCompile(`^/styles\.css\?v=[0-9a-f]{8}$`)
 )
 
 // ImagePlatform returns IMAGE_PLATFORM or linux/amd64.
@@ -249,10 +250,6 @@ func smokeImageWithDeps(
 	return verifyFn(ctx, origin, name)
 }
 
-func waitHealth(ctx context.Context, origin, name string, timeout time.Duration) error {
-	return waitHealthWithDocker(ctx, origin, name, timeout, runDocker)
-}
-
 func waitHealthWithDocker(ctx context.Context, origin, name string, timeout time.Duration, dockerFn dockerExecFn) error {
 	deadline := time.Now().Add(timeout)
 	client := &http.Client{Timeout: 5 * time.Second}
@@ -304,18 +301,7 @@ func smokeGet(ctx context.Context, client *http.Client, origin, path string, hdr
 	return resp.StatusCode, resp.Header.Clone(), body, err
 }
 
-func assertSmokeHTTPContracts(ctx context.Context, origin string) error {
-	client := &http.Client{Timeout: 10 * time.Second}
-	status, _, body, err := smokeGet(ctx, client, origin, "/", nil)
-	if err != nil {
-		return fmt.Errorf("homepage request failed: %w", err)
-	}
-	if status != http.StatusOK {
-		return fmt.Errorf("homepage contract failed: status=%d, want 200", status)
-	}
-	if !bytes.Contains(body, []byte("<title>Médéric Hurier (Fmind)")) {
-		return errors.New("homepage contract failed: expected title missing")
-	}
+func assertSmokeStylesheet(ctx context.Context, client *http.Client, origin string, body []byte) error {
 	marker := []byte(`<link rel="stylesheet" href="`)
 	_, after, ok := bytes.Cut(body, marker)
 	if !ok {
@@ -326,9 +312,35 @@ func assertSmokeHTTPContracts(ctx context.Context, origin string) error {
 		return errors.New("homepage stylesheet link is malformed")
 	}
 	cssURL := string(cssBytes)
+	if !smokeStylesheetPat.MatchString(cssURL) {
+		return fmt.Errorf("homepage stylesheet URL %q does not match /styles.css?v=<8 hex>", cssURL)
+	}
 	cssStatus, cssHdr, cssBody, err := smokeGet(ctx, client, origin, cssURL, nil)
 	if err != nil || cssStatus != http.StatusOK || !strings.HasPrefix(cssHdr.Get("Content-Type"), "text/css") || !bytes.HasPrefix(cssBody, []byte("/*! tailwindcss")) || !strings.Contains(cssHdr.Get("Cache-Control"), "immutable") {
 		return errors.New("linked stylesheet contract failed")
+	}
+	return nil
+}
+
+func assertSmokeHTTPContracts(ctx context.Context, origin string) error {
+	client := &http.Client{
+		Timeout: 10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	status, _, body, err := smokeGet(ctx, client, origin, "/", nil)
+	if err != nil {
+		return fmt.Errorf("homepage request failed: %w", err)
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("homepage contract failed: status=%d, want 200", status)
+	}
+	if !bytes.Contains(body, []byte("<title>Médéric Hurier (Fmind)")) {
+		return errors.New("homepage contract failed: expected title missing")
+	}
+	if err := assertSmokeStylesheet(ctx, client, origin, body); err != nil {
+		return err
 	}
 	for _, p := range []string{"/logo.png", "/banner.png"} {
 		st, hdr, b, err := smokeGet(ctx, client, origin, p, map[string]string{"Accept-Encoding": "br, gzip"})

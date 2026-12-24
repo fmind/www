@@ -59,10 +59,16 @@ func ConfigureLogging(cfg Config, out io.Writer) *slog.Logger {
 	if cfg.Environment == EnvProduction {
 		base := slog.NewJSONHandler(out, &slog.HandlerOptions{
 			Level: slog.LevelInfo,
-			ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+			ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+				if len(groups) > 0 {
+					return a
+				}
 				switch a.Key {
 				case slog.LevelKey:
 					a.Key = "severity"
+					if lvl, ok := a.Value.Any().(slog.Level); ok && lvl == slog.LevelWarn {
+						a.Value = slog.StringValue("WARNING")
+					}
 				case slog.TimeKey:
 					if t, ok := a.Value.Any().(time.Time); ok {
 						a.Value = slog.StringValue(UTCStamp(t))

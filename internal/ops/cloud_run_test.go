@@ -168,15 +168,28 @@ func TestDeployAndVerifyDeploymentFlows(t *testing.T) {
 	}
 	noopProbe := func(context.Context, string, time.Duration) error { return nil }
 	noopPublic := func(context.Context) error { return nil }
+	var smokedRef string
+	okSmoke := func(_ context.Context, ref string) error {
+		smokedRef = ref
+		return nil
+	}
 
-	// Happy path.
-	if err := deployWithDeps(t.Context(), img, commit, target, runner, describe, noopProbe, noopPublic, nil); err != nil {
+	// Happy path calls SmokeImage directly instead of shelling out to mise run test:image.
+	if err := deployWithDeps(t.Context(), img, commit, target, runner, okSmoke, describe, noopProbe, noopPublic, nil); err != nil {
 		t.Fatalf("deploy happy path failed: %v", err)
+	}
+	if smokedRef != img {
+		t.Fatalf("expected smokeFn(%q), got %q", img, smokedRef)
+	}
+	if err := deployWithDeps(t.Context(), img, commit, target, runner, func(context.Context, string) error {
+		return errors.New("container crashed")
+	}, describe, noopProbe, noopPublic, nil); err == nil || !strings.Contains(err.Error(), "test:image failed") {
+		t.Fatalf("expected smoke failure error, got %v", err)
 	}
 
 	// Post-promotion public probe failure surfaces rollback hint with prior revision.
 	calls = 0
-	if err := deployWithDeps(t.Context(), img, commit, target, runner, describe, noopProbe, func(context.Context) error {
+	if err := deployWithDeps(t.Context(), img, commit, target, runner, okSmoke, describe, noopProbe, func(context.Context) error {
 		return errors.New("public health failed")
 	}, nil); err == nil || !strings.Contains(err.Error(), "mise run rollback www-prior") {
 		t.Fatalf("expected rollback hint for www-prior, got %v", err)
@@ -197,7 +210,7 @@ func TestDeployAndVerifyDeploymentFlows(t *testing.T) {
 		}
 		return 0
 	}
-	if err := deployWithDeps(t.Context(), img, commit, target, failRunner, describe, func(context.Context, string, time.Duration) error {
+	if err := deployWithDeps(t.Context(), img, commit, target, failRunner, okSmoke, describe, func(context.Context, string, time.Duration) error {
 		return errors.New("probe down")
 	}, noopPublic, nil); err == nil || !cleaned {
 		t.Fatalf("expected rollback cleanup on candidate failure, err=%v cleaned=%v", err, cleaned)
@@ -222,7 +235,7 @@ func TestDeployAndVerifyDeploymentFlows(t *testing.T) {
 		}
 		return 0
 	}
-	if err := deployWithDeps(cancelCtx, img, commit, target, cancelRunner, describe, func(context.Context, string, time.Duration) error {
+	if err := deployWithDeps(cancelCtx, img, commit, target, cancelRunner, okSmoke, describe, func(context.Context, string, time.Duration) error {
 		cancel()
 		return errors.New("canceled mid-verify")
 	}, noopPublic, nil); err == nil || !cleanupCalled || cleanupCtxErr != nil {

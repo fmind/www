@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -284,6 +285,56 @@ func buildNewsWriterPrompt(rules string, existing []site.NewsItem, facts []map[s
 	return strings.Join(parts, "\n\n")
 }
 
+type agyWriterResult struct {
+	Status           *string           `json:"status"`
+	FinishedReason   *string           `json:"finished_reason"`
+	DeniedActions    []any             `json:"denied_actions"`
+	StructuredOutput *NewsWriterOutput `json:"structured_output"`
+}
+
+func parseAgyStreamResult(output []byte) (*NewsWriterOutput, error) {
+	var result *agyWriterResult
+	for line := range bytes.SplitSeq(output, []byte("\n")) {
+		trimmed := bytes.TrimSpace(line)
+		if len(trimmed) == 0 {
+			continue
+		}
+		var evt struct {
+			Event  string           `json:"event"`
+			Result *agyWriterResult `json:"result"`
+		}
+		if err := json.Unmarshal(trimmed, &evt); err != nil {
+			return nil, errors.New("the agy writer printed invalid stream JSON")
+		}
+		if evt.Event == "result" {
+			if result != nil || evt.Result == nil {
+				return nil, errors.New("the agy writer returned an invalid result event")
+			}
+			result = evt.Result
+		}
+	}
+	if result == nil {
+		return nil, errors.New("the agy writer printed no result event")
+	}
+	if result.Status == nil || *result.Status != "SUCCESS" {
+		status := "<missing>"
+		if result.Status != nil {
+			status = *result.Status
+		}
+		return nil, fmt.Errorf("the agy writer did not succeed (status=%q)", status)
+	}
+	if result.FinishedReason != nil {
+		return nil, fmt.Errorf("the agy writer stopped early (finished_reason=%q)", *result.FinishedReason)
+	}
+	if len(result.DeniedActions) > 0 {
+		return nil, errors.New("the agy writer attempted a denied tool action; refusing untrusted output")
+	}
+	if result.StructuredOutput == nil {
+		return nil, errors.New("the agy writer returned no structured output")
+	}
+	return result.StructuredOutput, nil
+}
+
 func runNewsWriter(ctx context.Context, prompt string) (*NewsWriterOutput, error) {
 	if len(prompt) > newsPromptLimit {
 		return nil, errors.New("the writer prompt is too long; draft fewer links at once")
@@ -293,36 +344,33 @@ func runNewsWriter(ctx context.Context, prompt string) (*NewsWriterOutput, error
 		return nil, fmt.Errorf("create writer sandbox dir: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(emptyDir) }()
+	inputMsg, err := json.Marshal(map[string]any{
+		"event":   "user",
+		"message": map[string]string{"content": prompt},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("encode writer prompt: %w", err)
+	}
+	inputMsg = append(inputMsg, '\n')
 	settings := `{"allowNonWorkspaceAccess":false,"permissions":{"deny":["read_file(*)","write_file(*)","command(*)","read_url(*)","execute_url(*)","mcp(*)"]}}`
 	cctx, cancel := context.WithTimeout(ctx, 360*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, "agy", "--sandbox", "--model", newsWriterModel, "--output-format", "json", "--print-timeout", "5m", "--settings", settings, "--json-schema", newsWriterSchema, "-p="+prompt) //nolint:gosec // sandboxed tool-less agy invocation
+	cmd := exec.CommandContext(
+		cctx, "agy",
+		"--sandbox",
+		"--disable-slash-commands",
+		"--model", newsWriterModel,
+		"--input-format", "stream-json",
+		"--output-format", "stream-json",
+		"--print-timeout", "5m",
+		"--settings", settings,
+		"--json-schema", newsWriterSchema,
+	)
 	cmd.Dir = emptyDir
-	cmd.Stdin = nil
+	cmd.Stdin = bytes.NewReader(inputMsg)
 	agyOut, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("agy writer failed: %w", err)
 	}
-	var env struct {
-		Status           *string           `json:"status"`
-		FinishedReason   *string           `json:"finished_reason"`
-		DeniedActions    []any             `json:"denied_actions"`
-		StructuredOutput *NewsWriterOutput `json:"structured_output"`
-	}
-	if err := json.Unmarshal(agyOut, &env); err != nil {
-		return nil, errors.New("the agy writer printed no JSON result")
-	}
-	if env.Status != nil && *env.Status != "SUCCESS" {
-		return nil, fmt.Errorf("the agy writer did not succeed (status=%q)", *env.Status)
-	}
-	if env.FinishedReason != nil {
-		return nil, fmt.Errorf("the agy writer stopped early (finished_reason=%q)", *env.FinishedReason)
-	}
-	if len(env.DeniedActions) > 0 {
-		return nil, errors.New("the agy writer attempted a denied tool action; refusing untrusted output")
-	}
-	if env.StructuredOutput == nil {
-		return nil, errors.New("the agy writer returned no structured output")
-	}
-	return env.StructuredOutput, nil
+	return parseAgyStreamResult(agyOut)
 }

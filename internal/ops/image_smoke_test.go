@@ -133,4 +133,35 @@ func TestImageSmokeParsersAndDeps(t *testing.T) {
 	if err := waitHealthWithDocker(cctx, srv.URL, "test", 5*time.Second, runningDocker); err == nil {
 		t.Error("waitHealthWithDocker should fail on canceled context")
 	}
+
+	// assertSmokeHTTPContracts rejects redirects and unsafe stylesheet hrefs.
+	redirectSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/other", http.StatusFound)
+	}))
+	defer redirectSrv.Close()
+	if err := assertSmokeHTTPContracts(t.Context(), redirectSrv.URL); err == nil || !strings.Contains(err.Error(), "status=302") {
+		t.Errorf("expected redirect rejection status=302, got %v", err)
+	}
+	for _, href := range []string{
+		"https://evil.test/styles.css?v=12345678",
+		"//evil.test/styles.css?v=12345678",
+		"@evil.test/styles.css?v=12345678",
+		"/other.css?v=12345678",
+		"/styles.css?v=nothex",
+	} {
+		cssSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/" {
+				_, _ = w.Write([]byte(`<title>Médéric Hurier (Fmind)</title><link rel="stylesheet" href="` + href + `">`))
+				return
+			}
+			w.Header().Set("Content-Type", "text/css; charset=utf-8")
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			_, _ = w.Write([]byte("/*! tailwindcss */"))
+		}))
+		err := assertSmokeHTTPContracts(t.Context(), cssSrv.URL)
+		cssSrv.Close()
+		if err == nil || !strings.Contains(err.Error(), "stylesheet") {
+			t.Errorf("unsafe cssURL %q should be rejected, got %v", href, err)
+		}
+	}
 }

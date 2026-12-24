@@ -56,7 +56,6 @@ type ApplicationAssets struct {
 	StylesheetDigest string
 	ImageSizes       map[string]ImageSize
 	Files            map[string]string
-	FileSizes        map[string]int64
 }
 
 // StylesheetURL returns the versioned immutable URL for /styles.css.
@@ -112,6 +111,18 @@ func validateRequiredFonts(staticRoot *os.Root, staticDir string) error {
 	return nil
 }
 
+// ImageDimensionsFromReader returns pixel dimensions from an already-read image stream.
+func ImageDimensionsFromReader(r io.Reader, name string) (ImageSize, error) {
+	cfg, _, err := image.DecodeConfig(r)
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+		if err == nil {
+			err = errors.New("non-positive dimensions")
+		}
+		return ImageSize{}, fmt.Errorf("cannot identify image file %s: %w", name, err)
+	}
+	return ImageSize{Width: cfg.Width, Height: cfg.Height}, nil
+}
+
 // ImageDimensions returns pixel dimensions using pure-Go decoders (PNG, GIF, JPEG, WebP).
 func ImageDimensions(path string) (ImageSize, error) {
 	f, err := os.Open(path) //nolint:gosec // G304: caller provides validated static path
@@ -119,14 +130,7 @@ func ImageDimensions(path string) (ImageSize, error) {
 		return ImageSize{}, err
 	}
 	defer func() { _ = f.Close() }()
-	cfg, _, err := image.DecodeConfig(f)
-	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
-		if err == nil {
-			err = errors.New("non-positive dimensions")
-		}
-		return ImageSize{}, fmt.Errorf("cannot identify image file %s: %w", path, err)
-	}
-	return ImageSize{Width: cfg.Width, Height: cfg.Height}, nil
+	return ImageDimensionsFromReader(f, path)
 }
 
 type mp4Box struct {
@@ -247,12 +251,16 @@ func listStaticFiles(staticDir string) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	distDir := filepath.Join(root, "dist")
 	files := make(map[string]string)
 	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
 		if d.IsDir() {
+			if p == distDir {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		resolved, resErr := filepath.EvalSymlinks(p)
@@ -284,6 +292,10 @@ func HashStaticFiles(staticDir string) (map[string]ManifestEntry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("hash static assets under %s: %w", staticDir, err)
 	}
+	return hashStaticFilesMap(staticDir, files)
+}
+
+func hashStaticFilesMap(staticDir string, files map[string]string) (map[string]ManifestEntry, error) {
 	absStatic, err := filepath.Abs(staticDir)
 	if err != nil {
 		return nil, fmt.Errorf("hash static assets under %s: %w", staticDir, err)
@@ -401,41 +413,39 @@ func validateStaticManifest(manifestPath, staticDir string, entries map[string]M
 	return nil
 }
 
-func loadStaticInventory(staticDir, manifestPath string) (map[string]string, map[string]ImageSize, map[string]string, map[string]int64, error) {
+func loadStaticInventory(staticDir, manifestPath string) (map[string]string, map[string]ImageSize, map[string]string, error) {
 	files, err := listStaticFiles(staticDir)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, err
 	}
 	var entries map[string]ManifestEntry
 	raw, readErr := os.ReadFile(manifestPath) //nolint:gosec // G304: trusted startup manifest path
 	switch {
 	case errors.Is(readErr, os.ErrNotExist):
-		entries, err = HashStaticFiles(staticDir)
+		entries, err = hashStaticFilesMap(staticDir, files)
 		if err != nil {
-			return nil, nil, nil, nil, err
+			return nil, nil, nil, err
 		}
 	case readErr != nil:
-		return nil, nil, nil, nil, fmt.Errorf("read static manifest %s: %w", manifestPath, readErr)
+		return nil, nil, nil, fmt.Errorf("read static manifest %s: %w", manifestPath, readErr)
 	default:
 		if err := json.Unmarshal(raw, &entries); err != nil {
-			return nil, nil, nil, nil, fmt.Errorf("read static manifest %s: %w", manifestPath, err)
+			return nil, nil, nil, fmt.Errorf("read static manifest %s: %w", manifestPath, err)
 		}
 		if err := validateStaticManifest(manifestPath, staticDir, entries, files); err != nil {
-			return nil, nil, nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
 
 	hashes := make(map[string]string, len(entries))
 	dims := make(map[string]ImageSize)
-	sizes := make(map[string]int64, len(entries))
 	for route, entry := range entries {
 		hashes[route] = entry.Hash
-		sizes[route] = entry.Size
 		if entry.Width > 0 && entry.Height > 0 {
 			dims[route] = ImageSize{Width: entry.Width, Height: entry.Height}
 		}
 	}
-	return hashes, dims, files, sizes, nil
+	return hashes, dims, files, nil
 }
 
 func versionFontURLs(stylesheet string, hashes map[string]string) (string, error) {
@@ -486,7 +496,7 @@ func LoadApplicationAssets(staticDir string) (*ApplicationAssets, error) {
 		return nil, err
 	}
 	manifestPath := filepath.Join(filepath.Dir(filepath.Clean(staticDir)), StaticManifest)
-	hashes, imageSizes, files, fileSizes, err := loadStaticInventory(staticDir, manifestPath)
+	hashes, imageSizes, files, err := loadStaticInventory(staticDir, manifestPath)
 	if err != nil {
 		return nil, err
 	}
@@ -511,6 +521,5 @@ func LoadApplicationAssets(staticDir string) (*ApplicationAssets, error) {
 		StylesheetDigest: hex.EncodeToString(sum[:])[:8],
 		ImageSizes:       imageSizes,
 		Files:            files,
-		FileSizes:        fileSizes,
 	}, nil
 }

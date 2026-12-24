@@ -156,7 +156,7 @@ func TestProbeAndSmokeContracts(t *testing.T) {
 	badMCPSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/":
-			_, _ = w.Write([]byte(`<title>Médéric Hurier (Fmind)</title><link rel="stylesheet" href="/styles.css?v=1">`))
+			_, _ = w.Write([]byte(`<title>Médéric Hurier (Fmind)</title><link rel="stylesheet" href="/styles.css?v=12345678">`))
 		case "/styles.css":
 			w.Header().Set("Content-Type", "text/css")
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
@@ -248,6 +248,22 @@ func TestSSRFAndNewsProvenance(t *testing.T) {
 	facts := ExtractNewsFacts("https://example.org", "https://example.org", "<title>Test</title><p>"+strings.Repeat("é", 2000)+"</p>")
 	if !utf8.ValidString(facts["excerpt"]) {
 		t.Fatal("excerpt contains invalid UTF-8 after truncation")
+	}
+	swappedHTML := `<html><head><title>Fallback &amp; Title</title><meta content="OG &amp; Title &amp;amp; Co" property="og:title"><meta content="Meta Desc" name="description"><meta content="OG Desc" property="og:description"><style>.x{color:red}</style><script>alert(1)</script></head><body><p>Hello</p><p>World</p><noscript>Skip</noscript></body></html>`
+	swapped := ExtractNewsFacts("https://example.org/a", "https://example.org/a", swappedHTML)
+	if swapped["status"] != "ok" || swapped["title"] != "OG & Title &amp; Co" || swapped["description"] != "OG Desc" {
+		t.Fatalf("unexpected swapped meta extraction: %+v", swapped)
+	}
+	fallbackHTML := `<html><head><title>Fallback Title</title><meta name="description" content="Meta Desc"></head><body>Body</body></html>`
+	fb := ExtractNewsFacts("https://example.org/b", "https://example.org/b", fallbackHTML)
+	if fb["title"] != "Fallback Title" || fb["description"] != "Meta Desc" {
+		t.Fatalf("unexpected fallback meta extraction: %+v", fb)
+	}
+	if strings.Contains(swapped["excerpt"], "alert(1)") || strings.Contains(swapped["excerpt"], "color:red") || strings.Contains(swapped["excerpt"], "Skip") {
+		t.Fatalf("excerpt leaked script/style/noscript: %q", swapped["excerpt"])
+	}
+	if !strings.Contains(swapped["excerpt"], "Hello World") {
+		t.Fatalf("excerpt did not preserve block spacing: %q", swapped["excerpt"])
 	}
 	if !hasControlChars("bad\u202etext") || strings.ContainsRune(safePreviewText("bad\u202etext\u009b", 50), '\u202e') {
 		t.Fatal("unicode bidi/C1 control chars must be detected and scrubbed")

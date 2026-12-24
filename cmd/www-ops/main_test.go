@@ -2,9 +2,12 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -42,7 +45,6 @@ func TestOpsCommandDispatch(t *testing.T) {
 	// Usage validation fails closed with exit code 2 on missing/conflicting/stray args.
 	badInvocations := [][]string{
 		{"www-ops", "version", "a", "b"},
-		{"www-ops", "upgrade-mise", "extra"},
 		{"www-ops", "check-templ", "a", "b"},
 		{"www-ops", "check-images", "extra"},
 		{"www-ops", "verify-deployment", "extra"},
@@ -125,5 +127,28 @@ func TestOpsRepoChecksAndOfflineFailures(t *testing.T) {
 		if code := run(argv, &out, &errBuf); code != 1 {
 			t.Errorf("run(%v) exit = %d, want 1 (stderr=%q)", argv, code, errBuf.String())
 		}
+	}
+}
+
+func TestResolveExitAndSignalStop(t *testing.T) {
+	t.Parallel()
+	var stderr bytes.Buffer
+	if code := resolveExit(syscall.EPIPE, 143, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("EPIPE exit = %d stderr=%q, want 0 empty", code, stderr.String())
+	}
+	if code := resolveExit(context.Canceled, 130, &stderr); code != 130 || stderr.Len() != 0 {
+		t.Fatalf("canceled on SIGINT exit = %d stderr=%q, want 130 empty", code, stderr.String())
+	}
+	if code := resolveExit(errors.New("cleanup boom"), 143, &stderr); code != 143 || !strings.Contains(stderr.String(), "cleanup boom") {
+		t.Fatalf("non-cancel error on SIGTERM exit = %d stderr=%q, want 143 with error", code, stderr.String())
+	}
+	stderr.Reset()
+	if code := resolveExit(context.DeadlineExceeded, 0, &stderr); code != 1 || !strings.Contains(stderr.String(), "deadline exceeded") {
+		t.Fatalf("deadline without signal exit = %d stderr=%q, want 1 with error", code, stderr.String())
+	}
+	ctx, stop, sigCode := signalContext()
+	stop()
+	if sigCode() != 0 || ctx.Err() == nil {
+		t.Fatalf("stop() state mismatch: sigCode=%d err=%v", sigCode(), ctx.Err())
 	}
 }

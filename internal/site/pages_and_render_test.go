@@ -290,6 +290,9 @@ func TestNewsIndexNeighborsMarkdownAndSearch(t *testing.T) {
 	if filtered, n := SearchNewsPage(editions, nil, "agents", "video", 0, 5); n != 0 || len(filtered) != 0 {
 		t.Fatalf("expected 0 video matches, got (%+v, %d)", filtered, n)
 	}
+	if neg, n := SearchNewsPage(editions, &q, "agents", "article", -5, 5); n != 1 || len(neg) != 1 || neg[0].Slug != "2026-06-15" {
+		t.Fatalf("SearchNewsPage negative offset = (%+v, %d), want 1 match", neg, n)
+	}
 }
 
 func TestValidateStaticManifestCases(t *testing.T) {

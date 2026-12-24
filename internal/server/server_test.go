@@ -358,18 +358,53 @@ func TestContentRoutesDiscoveryAndDevMode(t *testing.T) {
 		t.Errorf("GET %s = %d ct=%q", art.MarkdownPath(), rec.Code, rec.Header().Get("Content-Type"))
 	}
 
-	// HEAD returns no body; non-read method on non-MCP returns 404; /static bare returns 404.
+	// HEAD returns no body with matching compression headers; non-read methods on non-MCP return 405; /static bare returns 404.
 	rec = doReq(t, h, http.MethodHead, "/health", "www.fmind.dev", nil)
 	if rec.Code != 200 || rec.Body.Len() != 0 {
 		t.Errorf("HEAD /health = %d bodyLen=%d", rec.Code, rec.Body.Len())
 	}
-	rec = doReq(t, h, http.MethodPost, "/articles/", "www.fmind.dev", nil)
-	if rec.Code != 404 {
-		t.Errorf("POST /articles/ = %d, want 404", rec.Code)
+	getHome := doReq(t, h, http.MethodGet, "/", "www.fmind.dev", map[string]string{"Accept-Encoding": "br, gzip"})
+	headHome := doReq(t, h, http.MethodHead, "/", "www.fmind.dev", map[string]string{"Accept-Encoding": "br, gzip"})
+	if headHome.Code != 200 || headHome.Body.Len() != 0 || headHome.Header().Get("Content-Encoding") != "gzip" || getHome.Header().Get("Content-Encoding") != "gzip" {
+		t.Errorf("HEAD / compression mismatch: head=%d enc=%q len=%d, get enc=%q", headHome.Code, headHome.Header().Get("Content-Encoding"), headHome.Body.Len(), getHome.Header().Get("Content-Encoding"))
+	}
+	getMD := doReq(t, h, http.MethodGet, art.MarkdownPath(), "www.fmind.dev", map[string]string{"Accept-Encoding": "gzip"})
+	headMD := doReq(t, h, http.MethodHead, art.MarkdownPath(), "www.fmind.dev", map[string]string{"Accept-Encoding": "gzip"})
+	if headMD.Header().Get("Content-Encoding") != "gzip" || headMD.Header().Get("Content-Length") != getMD.Header().Get("Content-Length") {
+		t.Errorf("HEAD %s mismatch: head=(%q,%q) get=(%q,%q)", art.MarkdownPath(),
+			headMD.Header().Get("Content-Encoding"), headMD.Header().Get("Content-Length"),
+			getMD.Header().Get("Content-Encoding"), getMD.Header().Get("Content-Length"))
+	}
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodPost, "/articles/"},
+		{http.MethodDelete, "/"},
+		{http.MethodPut, "/health"},
+	} {
+		rec = doReq(t, h, tc.method, tc.path, "www.fmind.dev", nil)
+		if rec.Code != http.StatusMethodNotAllowed ||
+			rec.Header().Get("Allow") != "GET, HEAD" ||
+			rec.Header().Get("Content-Type") != "text/plain; charset=utf-8" ||
+			rec.Header().Get("Cache-Control") != "no-cache" ||
+			rec.Header().Get("X-Robots-Tag") != "noindex" {
+			t.Errorf("%s %s = %d Allow=%q CT=%q CC=%q XRT=%q, want 405 GET,HEAD plain no-cache noindex",
+				tc.method, tc.path, rec.Code, rec.Header().Get("Allow"), rec.Header().Get("Content-Type"), rec.Header().Get("Cache-Control"), rec.Header().Get("X-Robots-Tag"))
+		}
 	}
 	rec = doReq(t, h, http.MethodGet, "/static", "www.fmind.dev", nil)
 	if rec.Code != 404 {
 		t.Errorf("GET /static = %d, want 404", rec.Code)
+	}
+	rec = doReq(t, h, http.MethodGet, "/static/dist/styles.css", "www.fmind.dev", nil)
+	if rec.Code != 404 {
+		t.Errorf("GET /static/dist/styles.css = %d, want 404", rec.Code)
+	}
+	// 405 responses must not emit analytics_pageview.
+	noLogApp, noLogBuf := getTestApp(t, site.EnvProduction)
+	if r405 := doReq(t, noLogApp.Handler(), http.MethodPost, "/", "www.fmind.dev", map[string]string{"Accept": "text/html"}); r405.Code != http.StatusMethodNotAllowed {
+		t.Errorf("POST / = %d, want 405", r405.Code)
+	}
+	if strings.Contains(noLogBuf.String(), "analytics_pageview") {
+		t.Errorf("405 response emitted analytics_pageview: %s", noLogBuf.String())
 	}
 
 	// Panic recovery returns 500 without leaking panic value, while http.ErrAbortHandler re-panics silently.
@@ -447,6 +482,23 @@ func TestDynamicCompressionAndHelpers(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Header().Get("Content-Encoding") != "" {
 		t.Fatalf("expected identity for gzip;q=0, got %q", rec.Header().Get("Content-Encoding"))
+	}
+
+	// HEAD matches GET Content-Encoding and Content-Length with empty body.
+	getReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	getReq.Header.Set("Accept-Encoding", "gzip")
+	getRec := httptest.NewRecorder()
+	h.ServeHTTP(getRec, getReq)
+	headReq := httptest.NewRequestWithContext(t.Context(), http.MethodHead, "/", nil)
+	headReq.Header.Set("Accept-Encoding", "gzip")
+	headRec := httptest.NewRecorder()
+	h.ServeHTTP(headRec, headReq)
+	if headRec.Header().Get("Content-Encoding") != "gzip" ||
+		headRec.Header().Get("Content-Length") != getRec.Header().Get("Content-Length") ||
+		headRec.Body.Len() != 0 {
+		t.Fatalf("dynamic HEAD mismatch: head=(%q,%q,body=%d) get=(%q,%q)",
+			headRec.Header().Get("Content-Encoding"), headRec.Header().Get("Content-Length"), headRec.Body.Len(),
+			getRec.Header().Get("Content-Encoding"), getRec.Header().Get("Content-Length"))
 	}
 
 	// Concurrent pooled gzip safety under -race.
@@ -652,9 +704,25 @@ func TestNewsArticlesSitesStaticAndMiddlewareEdgeCases(t *testing.T) {
 			t.Errorf("GET %s = %d, want 404", missing, r.Code)
 		}
 	}
-	for _, redir := range []string{"/agents/", "/privacy/", "/connect/", "/scan/", "/news", "/sites"} {
-		if r := doReq(t, h, http.MethodGet, redir, "www.fmind.dev", nil); r.Code != 301 {
-			t.Errorf("GET %s = %d, want 301", redir, r.Code)
+	for _, tc := range []struct {
+		src  string
+		want string
+	}{
+		{"/agents/?utm_source=test&utm_medium=social", "/agents?utm_source=test&utm_medium=social"},
+		{"/privacy/?utm_source=test&utm_medium=social", "/privacy?utm_source=test&utm_medium=social"},
+		{"/connect/?utm_source=test&utm_medium=social", "/connect?utm_source=test&utm_medium=social"},
+		{"/scan/?utm_source=test&utm_medium=social", "/scan?utm_source=test&utm_medium=social"},
+		{"/contact?utm_source=test&utm_medium=social", "/connect?utm_source=test&utm_medium=social"},
+		{"/about?utm_source=test&utm_medium=social", "/?utm_source=test&utm_medium=social"},
+		{"/news?utm_source=test&utm_medium=social", "/news/?utm_source=test&utm_medium=social"},
+		{"/sites?utm_source=test&utm_medium=social", "/sites/?utm_source=test&utm_medium=social"},
+		{"/news/" + edSlug + "?utm_source=test&utm_medium=social", "/news/" + edSlug + "/?utm_source=test&utm_medium=social"},
+		{"/articles/" + art.Slug + ".md%2F?utm_source=test&utm_medium=social", art.MarkdownPath() + "?utm_source=test&utm_medium=social"},
+		{"/news/" + edSlug + ".md%2F?utm_source=test&utm_medium=social", "/news/" + edSlug + ".md?utm_source=test&utm_medium=social"},
+	} {
+		r := doReq(t, h, http.MethodGet, tc.src, "www.fmind.dev", nil)
+		if r.Code != 301 || r.Header().Get("Location") != tc.want {
+			t.Errorf("GET %s = %d Location=%q, want 301 %q", tc.src, r.Code, r.Header().Get("Location"), tc.want)
 		}
 	}
 
@@ -715,6 +783,10 @@ func TestNewsArticlesSitesStaticAndMiddlewareEdgeCases(t *testing.T) {
 	sr := &statusRecorder{ResponseWriter: httptest.NewRecorder()}
 	if sr.Unwrap() == nil {
 		t.Error("statusRecorder.Unwrap returned nil")
+	}
+	cw := &compressWriter{ResponseWriter: httptest.NewRecorder()}
+	if cw.Unwrap() == nil {
+		t.Error("compressWriter.Unwrap returned nil")
 	}
 	if got := sanitizeURIBytes("a b"); got != "a%20b" {
 		t.Errorf("sanitizeURIBytes = %q, want a%%20b", got)

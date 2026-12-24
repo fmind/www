@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"regexp"
 	"strconv"
 	"strings"
@@ -72,55 +71,39 @@ var (
 	}
 )
 
-// Renderer holds immutable startup assets and pre-validated trusted HTML/JSON-LD caches.
+// SafeJSONLD wraps JSON-LD validated and escaped at startup for safe <script> embedding.
+type SafeJSONLD struct {
+	escaped string
+}
+
+// ParseSafeJSONLD validates raw JSON-LD and escapes '<' as `\u003c`.
+func ParseSafeJSONLD(value string) (SafeJSONLD, error) {
+	escaped, err := ValidateJSONLD(value)
+	if err != nil {
+		return SafeJSONLD{}, err
+	}
+	return SafeJSONLD{escaped: escaped}, nil
+}
+
+// Renderer holds immutable startup assets for template rendering.
 type Renderer struct {
 	assetHashes   map[string]string
 	imageSizes    map[string]site.ImageSize
 	stylesheetURL string
 	clock         func() time.Time
-	trustedHTML   map[string]string
-	trustedJSONLD map[string]string
 }
 
-// NewRenderer validates startup-owned HTML and JSON-LD snapshots once before serving.
-func NewRenderer(
-	assets *site.ApplicationAssets,
-	articleHTML []string,
-	biographyHTML []string,
-	structuredData []string,
-	clock func() time.Time,
-) (*Renderer, error) {
+// NewRenderer builds a Renderer over immutable startup assets.
+func NewRenderer(assets *site.ApplicationAssets, clock func() time.Time) *Renderer {
 	if clock == nil {
 		clock = func() time.Time { return time.Now().UTC() }
 	}
-	r := &Renderer{
-		assetHashes:   maps.Clone(assets.Hashes),
-		imageSizes:    maps.Clone(assets.ImageSizes),
+	return &Renderer{
+		assetHashes:   assets.Hashes,
+		imageSizes:    assets.ImageSizes,
 		stylesheetURL: assets.StylesheetURL(),
 		clock:         clock,
-		trustedHTML:   make(map[string]string, len(articleHTML)+len(biographyHTML)),
-		trustedJSONLD: make(map[string]string, len(structuredData)),
 	}
-	for _, frag := range articleHTML {
-		if err := ValidateFragmentHTML(frag, "article_html"); err != nil {
-			return nil, err
-		}
-		r.trustedHTML[frag] = frag
-	}
-	for _, frag := range biographyHTML {
-		if err := ValidateFragmentHTML(frag, "biography_html"); err != nil {
-			return nil, err
-		}
-		r.trustedHTML[frag] = frag
-	}
-	for _, ld := range structuredData {
-		escaped, err := ValidateJSONLD(ld)
-		if err != nil {
-			return nil, err
-		}
-		r.trustedJSONLD[ld] = escaped
-	}
-	return r, nil
 }
 
 // CurrentYear returns the renderer clock's calendar year.
@@ -176,23 +159,12 @@ func (r *Renderer) ImageMIMEType(urlOrPath string) string {
 	return imageMIMETypes[strings.ToLower(route[dot:])]
 }
 
-// TrustedHTML returns a validated raw HTML component for article or biography fragments.
-func (r *Renderer) TrustedHTML(value, boundary string) (templ.Component, error) {
-	if known, ok := r.trustedHTML[value]; ok {
-		return templ.Raw(known), nil
-	}
+// ValidateHTMLComponent validates an HTML fragment and wraps it as a raw templ component.
+func ValidateHTMLComponent(value, boundary string) (templ.Component, error) {
 	if err := ValidateFragmentHTML(value, boundary); err != nil {
 		return nil, err
 	}
 	return templ.Raw(value), nil
-}
-
-// TrustedJSONLD validates and escapes JSON-LD so it cannot break out of <script>.
-func (r *Renderer) TrustedJSONLD(value string) (string, error) {
-	if known, ok := r.trustedJSONLD[value]; ok {
-		return known, nil
-	}
-	return ValidateJSONLD(value)
 }
 
 func isUnsafeURL(value string) bool {
@@ -288,20 +260,16 @@ type PageProps struct {
 	StylesheetURL string
 }
 
-// BuildPageProps prepares shared page shell props and validates nonce and JSON-LD.
-func (r *Renderer) BuildPageProps(page site.PageMetadata, nonce, inlineScript string) (PageProps, error) {
+// BuildPagePropsWithJSONLD prepares shared page shell props using startup-validated JSON-LD.
+func (r *Renderer) BuildPagePropsWithJSONLD(page site.PageMetadata, safeLD SafeJSONLD, nonce, inlineScript string) (PageProps, error) {
 	if nonce == "" {
 		return PageProps{}, errors.New("nonce must not be empty")
-	}
-	ld, err := r.TrustedJSONLD(page.StructuredData)
-	if err != nil {
-		return PageProps{}, err
 	}
 	return PageProps{
 		Renderer:      r,
 		Page:          page,
 		Nonce:         nonce,
-		JSONLDScript:  ld,
+		JSONLDScript:  safeLD.escaped,
 		InlineScript:  inlineScript,
 		CurrentYear:   r.CurrentYear(),
 		Metadata:      site.SiteMetadata,
@@ -314,12 +282,21 @@ func RenderComponent(ctx context.Context, w io.Writer, c templ.Component) error 
 	return c.Render(ctx, w)
 }
 
-func consentScript(gaID string) string {
+var defaultConsentScript = buildConsentScript(site.SiteMetadata.GoogleAnalyticsID)
+
+func buildConsentScript(gaID string) string {
 	encoded, err := json.Marshal(gaID, jsontext.EscapeForHTML(true))
 	if err != nil {
 		panic(fmt.Errorf("marshal GA ID: %w", err))
 	}
 	return strings.Replace(consentScriptTemplate, "__GA_ID__", string(encoded), 1)
+}
+
+func consentScript(gaID string) string {
+	if gaID == site.SiteMetadata.GoogleAnalyticsID {
+		return defaultConsentScript
+	}
+	return buildConsentScript(gaID)
 }
 
 func jsonLDScriptTag(escapedJSON string) templ.Component {

@@ -27,6 +27,7 @@ const (
 	precompressMinBytes          = 500
 	compressionQualityBrotli     = 4
 	compressionLevelGzip         = 4
+	maxPooledBufferCap           = 256 << 10
 )
 
 var (
@@ -40,7 +41,29 @@ var (
 			return w
 		},
 	}
+	gzipBufPool = sync.Pool{
+		New: func() any {
+			return new(bytes.Buffer)
+		},
+	}
 )
+
+func acquireGzipBuf() *bytes.Buffer {
+	buf, ok := gzipBufPool.Get().(*bytes.Buffer)
+	if !ok {
+		return new(bytes.Buffer)
+	}
+	buf.Reset()
+	return buf
+}
+
+func releaseGzipBuf(buf *bytes.Buffer) {
+	if buf == nil || buf.Cap() > maxPooledBufferCap {
+		return
+	}
+	buf.Reset()
+	gzipBufPool.Put(buf)
+}
 
 // Snapshot holds an immutable startup body, weak ETag, and optional precompressed variants.
 type Snapshot struct {
@@ -50,46 +73,62 @@ type Snapshot struct {
 	Gzip   []byte
 }
 
-// NewSnapshot constructs a Snapshot, precompressing Brotli q4 and Gzip l4 for bodies >= 500 bytes.
-func NewSnapshot(body []byte, etag string, precompress bool) Snapshot {
+func newSnapshotWithBrotli(body []byte, etag string, precompress bool, bw *brotli.Writer) Snapshot {
 	if etag == "" {
 		sum := sha256.Sum256(body)
 		etag = `W/"` + hex.EncodeToString(sum[:]) + `"`
 	}
 	s := Snapshot{Body: body, ETag: etag}
 	if precompress && len(body) >= precompressMinBytes {
-		s.Brotli = compressBrotli(body)
+		if bw != nil {
+			s.Brotli = compressBrotliWith(body, bw)
+		}
 		s.Gzip = compressGzip(body)
 	}
 	return s
 }
 
-func compressBrotli(body []byte) []byte {
+func compressBrotliWith(body []byte, bw *brotli.Writer) []byte {
 	var buf bytes.Buffer
-	w := brotli.NewWriterLevel(&buf, compressionQualityBrotli)
-	_, _ = w.Write(body)
-	_ = w.Close()
-	return buf.Bytes()
-}
-
-func compressGzip(body []byte) []byte {
-	var buf bytes.Buffer
-	w, ok := gzipWriterPool.Get().(*gzip.Writer)
-	if !ok {
+	bw.Reset(&buf)
+	if _, err := bw.Write(body); err != nil {
 		return nil
 	}
-	w.Reset(&buf)
+	if err := bw.Close(); err != nil {
+		return nil
+	}
+	if buf.Len() == 0 || buf.Len() >= len(body) {
+		return nil
+	}
+	return bytes.Clone(buf.Bytes())
+}
+
+func compressGzipInto(dst *bytes.Buffer, body []byte) bool {
+	w, ok := gzipWriterPool.Get().(*gzip.Writer)
+	if !ok {
+		return false
+	}
+	w.Reset(dst)
 	defer func() {
 		w.Reset(io.Discard)
 		gzipWriterPool.Put(w)
 	}()
 	if _, err := w.Write(body); err != nil {
-		return nil
+		return false
 	}
 	if err := w.Close(); err != nil {
+		return false
+	}
+	return dst.Len() > 0 && dst.Len() < len(body)
+}
+
+func compressGzip(body []byte) []byte {
+	buf := acquireGzipBuf()
+	defer releaseGzipBuf(buf)
+	if !compressGzipInto(buf, body) {
 		return nil
 	}
-	return buf.Bytes()
+	return bytes.Clone(buf.Bytes())
 }
 
 func parseAcceptEncodingEntry(rawEntry string) (coding string, quality float64, ok bool) {
@@ -328,13 +367,21 @@ func writeCompressed(w http.ResponseWriter, r *http.Request, body []byte, conten
 	h.Set("Cache-Control", cacheControl)
 	h.Set("Content-Type", contentType)
 	out := body
-	if len(body) >= precompressMinBytes && r.Method != http.MethodHead && h.Get("Content-Encoding") == "" {
+	var gzBuf *bytes.Buffer
+	if len(body) >= precompressMinBytes && h.Get("Content-Encoding") == "" {
 		if PreferredDynamicEncoding(r.Header.Get("Accept-Encoding")) == "gzip" {
-			if compressed := compressGzip(body); len(compressed) > 0 {
-				out = compressed
+			cand := acquireGzipBuf()
+			if compressGzipInto(cand, body) {
+				gzBuf = cand
+				out = cand.Bytes()
 				h.Set("Content-Encoding", "gzip")
+			} else {
+				releaseGzipBuf(cand)
 			}
 		}
+	}
+	if gzBuf != nil {
+		defer releaseGzipBuf(gzBuf)
 	}
 	h.Set("Content-Length", strconv.Itoa(len(out)))
 	w.WriteHeader(status)
@@ -352,6 +399,10 @@ type compressWriter struct {
 	buf         bytes.Buffer
 	wroteHead   bool
 	passthrough bool
+}
+
+func (cw *compressWriter) Unwrap() http.ResponseWriter {
+	return cw.ResponseWriter
 }
 
 func (cw *compressWriter) WriteHeader(code int) {
@@ -385,13 +436,21 @@ func (cw *compressWriter) finish() {
 	}
 	body := cw.buf.Bytes()
 	h := cw.Header()
-	if len(body) >= precompressMinBytes && cw.req.Method != http.MethodHead && h.Get("Content-Encoding") == "" {
+	var gzBuf *bytes.Buffer
+	if len(body) >= precompressMinBytes && h.Get("Content-Encoding") == "" {
 		if PreferredDynamicEncoding(cw.req.Header.Get("Accept-Encoding")) == "gzip" {
-			if compressed := compressGzip(body); len(compressed) > 0 {
-				body = compressed
+			cand := acquireGzipBuf()
+			if compressGzipInto(cand, body) {
+				gzBuf = cand
+				body = cand.Bytes()
 				h.Set("Content-Encoding", "gzip")
+			} else {
+				releaseGzipBuf(cand)
 			}
 		}
+	}
+	if gzBuf != nil {
+		defer releaseGzipBuf(gzBuf)
 	}
 	h.Set("Content-Length", strconv.Itoa(len(body)))
 	cw.ResponseWriter.WriteHeader(cw.status)

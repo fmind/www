@@ -11,10 +11,10 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
+	"golang.org/x/sync/errgroup"
 )
 
 // WordsPerMinute estimates article reading duration.
@@ -30,8 +30,7 @@ var (
 
 // ArticleCollection holds all loaded articles in reverse-chronological order.
 type ArticleCollection struct {
-	All    []Article
-	BySlug map[string]Article
+	All []Article
 }
 
 // SplitFrontmatter splits a TOML +++ header from the Markdown body.
@@ -334,9 +333,16 @@ func LoadArticles(contentDir, staticDir string, imageSizes map[string]ImageSize,
 	if staticDir == "" {
 		staticDir = "static"
 	}
-	matches, err := filepath.Glob(filepath.Join(contentDir, "*.md"))
+	dirEntries, err := os.ReadDir(contentDir)
 	if err != nil {
 		return ArticleCollection{}, fmt.Errorf("list articles: %w", err)
+	}
+	var matches []string
+	for _, entry := range dirEntries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
+			continue
+		}
+		matches = append(matches, filepath.Join(contentDir, entry.Name()))
 	}
 	slices.Sort(matches)
 	if len(matches) == 0 {
@@ -354,36 +360,25 @@ func LoadArticles(contentDir, staticDir string, imageSizes map[string]ImageSize,
 	}
 	defer func() { _ = root.Close() }()
 	articles := make([]Article, len(matches))
-	errs := make([]error, len(matches))
 	workers := max(1, min(runtime.GOMAXPROCS(0), 4))
-	sem := make(chan struct{}, workers)
-	var wg sync.WaitGroup
+	var g errgroup.Group
+	g.SetLimit(workers)
 	for i, p := range matches {
-		wg.Go(func() {
-			sem <- struct{}{}
-			defer func() { <-sem }()
+		g.Go(func() error {
 			data, readErr := root.ReadFile(filepath.Base(p))
 			if readErr != nil {
-				errs[i] = fmt.Errorf("read article %q: %w", p, readErr)
-				return
+				return fmt.Errorf("read article %q: %w", p, readErr)
 			}
 			a, parseErr := ParseArticle(filepath.ToSlash(p), data, staticDir, imageSizes, staticFiles)
 			if parseErr != nil {
-				errs[i] = parseErr
-				return
+				return parseErr
 			}
 			articles[i] = a
+			return nil
 		})
 	}
-	wg.Wait()
-	for _, parseErr := range errs {
-		if parseErr != nil {
-			return ArticleCollection{}, parseErr
-		}
-	}
-	bySlug := make(map[string]Article, len(articles))
-	for _, a := range articles {
-		bySlug[a.Slug] = a
+	if err := g.Wait(); err != nil {
+		return ArticleCollection{}, err
 	}
 	slices.SortFunc(articles, func(a, b Article) int {
 		if a.Date.After(b.Date) {
@@ -394,7 +389,7 @@ func LoadArticles(contentDir, staticDir string, imageSizes map[string]ImageSize,
 		}
 		return strings.Compare(a.Slug, b.Slug)
 	})
-	return ArticleCollection{All: articles, BySlug: bySlug}, nil
+	return ArticleCollection{All: articles}, nil
 }
 
 // VisibleArticles filters out draft articles unless includeDrafts is true.

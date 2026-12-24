@@ -3,11 +3,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -186,5 +189,127 @@ func TestRunServerLifecycle(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("timed out waiting for graceful shutdown")
+	}
+}
+
+func TestRunGracefulSIGTERMReturnsZero(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen ephemeral port: %v", err)
+	}
+	tcpAddr, ok := ln.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatalf("unexpected listener addr type %T", ln.Addr())
+	}
+	port := tcpAddr.Port
+	_ = ln.Close()
+
+	var stdout, stderr bytes.Buffer
+	done := make(chan int, 1)
+	go func() {
+		done <- run([]string{
+			"www",
+			"--host", "127.0.0.1",
+			"--port", strconv.Itoa(port),
+			"--environment", "development",
+		}, &stdout, &stderr)
+	}()
+
+	healthURL := "http://127.0.0.1:" + strconv.Itoa(port) + "/health"
+	client := &http.Client{Timeout: 2 * time.Second}
+	deadline := time.Now().Add(30 * time.Second)
+	ready := false
+	for time.Now().Before(deadline) {
+		select {
+		case code := <-done:
+			t.Fatalf("run exited before ready: code=%d stderr=%q", code, stderr.String())
+		default:
+		}
+		req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, healthURL, nil)
+		if reqErr != nil {
+			t.Fatal(reqErr)
+		}
+		resp, getErr := client.Do(req)
+		if getErr == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				ready = true
+				break
+			}
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !ready {
+		t.Fatalf("server did not respond 200 OK on %s", healthURL)
+	}
+
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatalf("send SIGTERM: %v", err)
+	}
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("run exit on clean SIGTERM = %d, want 0 (stderr=%q)", code, stderr.String())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for SIGTERM shutdown")
+	}
+}
+
+func TestShutdownServerLogsErrorAndCloses(t *testing.T) {
+	t.Parallel()
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	defer close(release)
+	srv := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			close(started)
+			<-release
+			w.WriteHeader(http.StatusOK)
+		}),
+	}
+	errCh := make(chan error, 1)
+	go func() {
+		if serr := srv.Serve(ln); serr != nil && serr != http.ErrServerClosed {
+			errCh <- serr
+		}
+		close(errCh)
+	}()
+	reqDone := make(chan struct{})
+	go func() {
+		defer close(reqDone)
+		req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+ln.Addr().String()+"/", nil)
+		if reqErr != nil {
+			return
+		}
+		resp, getErr := http.DefaultClient.Do(req)
+		if getErr == nil {
+			_ = resp.Body.Close()
+		}
+	}()
+	<-started
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	err = shutdownServer(t.Context(), srv, errCh, logger, 5*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "graceful shutdown") {
+		t.Fatalf("expected graceful shutdown error, got %v", err)
+	}
+	if !strings.Contains(logs.String(), "graceful shutdown failed") {
+		t.Fatalf("expected logged shutdown error, got %q", logs.String())
+	}
+	select {
+	case <-reqDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("hanging request was not closed on shutdown timeout")
 	}
 }

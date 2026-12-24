@@ -6,13 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"runtime/debug"
 	"strconv"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -108,44 +108,17 @@ func newCommand(action cli.ActionFunc) *cli.Command {
 	}
 }
 
-func signalContext() (context.Context, func(), func() int) {
-	ctx, cancel := context.WithCancel(context.Background())
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
-	var code atomic.Int32
-	done := make(chan struct{})
-	go func() {
-		select {
-		case sig := <-sigCh:
-			if sig == syscall.SIGTERM {
-				code.Store(143)
-			} else {
-				code.Store(130)
-			}
-			cancel()
-		case <-done:
-		}
-	}()
-	stop := func() {
-		signal.Stop(sigCh)
-		close(done)
-		cancel()
-	}
-	return ctx, stop, func() int { return int(code.Load()) }
-}
+const shutdownTimeout = 8 * time.Second
 
 func run(args []string, stdout, stderr io.Writer) int {
 	cmd := newCommand(runServer)
 	cmd.Writer = stdout
 	cmd.ErrWriter = stderr
-	ctx, stop, sigCode := signalContext()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	err := cmd.Run(ctx, args)
-	stop()
 	if errors.Is(err, syscall.EPIPE) {
 		return 0
-	}
-	if code := sigCode(); code != 0 {
-		return code
 	}
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "www: %v\n", err)
@@ -207,11 +180,24 @@ func runServer(ctx context.Context, c *cli.Command) error {
 	case err := <-errCh:
 		return err
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer cancel()
-		if err := srv.Shutdown(shutdownCtx); err != nil {
-			return fmt.Errorf("graceful shutdown: %w", err)
-		}
-		return nil
+		return shutdownServer(ctx, srv, errCh, logger, shutdownTimeout)
 	}
+}
+
+func shutdownServer(ctx context.Context, srv *http.Server, errCh <-chan error, logger *slog.Logger, timeout time.Duration) error {
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer cancel()
+	err := srv.Shutdown(shutdownCtx)
+	if err != nil {
+		_ = srv.Close()
+		if srvErr := <-errCh; srvErr != nil {
+			logger.ErrorContext(shutdownCtx, "server error during shutdown", "error", srvErr)
+		}
+		logger.ErrorContext(shutdownCtx, "graceful shutdown failed", "error", err)
+		return fmt.Errorf("graceful shutdown: %w", err)
+	}
+	if srvErr := <-errCh; srvErr != nil {
+		return srvErr
+	}
+	return nil
 }
