@@ -42,6 +42,7 @@ func TestOpsCommandDispatch(t *testing.T) {
 	// Usage validation fails closed with exit code 2 on missing/conflicting/stray args.
 	badInvocations := [][]string{
 		{"www-ops", "version", "a", "b"},
+		{"www-ops", "upgrade-mise", "extra"},
 		{"www-ops", "check-templ", "a", "b"},
 		{"www-ops", "check-images", "extra"},
 		{"www-ops", "verify-deployment", "extra"},

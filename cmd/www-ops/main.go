@@ -151,6 +151,20 @@ func repoCheckCommands() []*cli.Command {
 			},
 		},
 		{
+			Name:         "upgrade-mise",
+			Usage:        "Lock bumped project mise tools before installing them under locked mode",
+			OnUsageError: usageError,
+			Flags: []cli.Flag{
+				&cli.StringSliceFlag{Name: "exclude", Usage: "Tool name to hold back from upgrading (repeatable)"},
+			},
+			Action: func(ctx context.Context, c *cli.Command) error {
+				if err := requireNoArgs(c); err != nil {
+					return err
+				}
+				return ops.UpgradeMiseTools(ctx, c.StringSlice("exclude"), c.Root().Writer)
+			},
+		},
+		{
 			Name:         "version",
 			Usage:        "Print the canonical application version from server.json",
 			ArgsUsage:    "[server-json-path]",
