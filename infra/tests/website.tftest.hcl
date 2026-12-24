@@ -415,9 +415,19 @@ run "elec_service_contract" {
       google_firestore_database.default.location_id == "europe-west1" &&
       google_firestore_database.default.type == "FIRESTORE_NATIVE" &&
       google_firestore_database.default.delete_protection_state == "DELETE_PROTECTION_ENABLED" &&
-      google_firestore_database.default.deletion_policy == "ABANDON"
+      google_firestore_database.default.deletion_policy == "ABANDON" &&
+      google_firestore_field.consents_purge_at_ttl.collection == "consents" &&
+      google_firestore_field.consents_purge_at_ttl.field == "purge_at" &&
+      length(google_firestore_field.consents_purge_at_ttl.ttl_config) == 1
     )
-    error_message = "Firestore must be native in europe-west1 with delete protection enabled."
+    error_message = "Firestore must be native in europe-west1 with delete protection and consents.purge_at TTL enabled."
+  }
+
+  assert {
+    condition = contains([for env in google_cloud_run_v2_service.elec.template[0].containers[0].env :
+      env.value != null ? "${env.name}=${env.value}" : env.name
+    ], "ENEDIS_ENV=sandbox")
+    error_message = "elec must default ENEDIS_ENV to sandbox until production approval."
   }
 
   assert {

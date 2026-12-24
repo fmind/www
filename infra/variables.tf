@@ -89,6 +89,17 @@ variable "elec_image_uri" {
   default     = "us-docker.pkg.dev/cloudrun/container/hello"
 }
 
+variable "elec_enedis_env" {
+  description = "Enedis environment for elec.fmind.dev (sandbox or production)."
+  type        = string
+  default     = "sandbox"
+
+  validation {
+    condition     = contains(["sandbox", "production"], var.elec_enedis_env)
+    error_message = "elec_enedis_env must be either sandbox or production."
+  }
+}
+
 variable "monthly_budget_eur" {
   description = "Monthly gross-cost alert threshold for this project in EUR"
   type        = number

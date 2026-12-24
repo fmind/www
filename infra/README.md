@@ -40,6 +40,7 @@
 | [google_cloud_run_v2_service_iam_member.noauth](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/cloud_run_v2_service_iam_member) | resource |
 | [google_cloud_run_v2_service_iam_member.security_run_viewer](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/cloud_run_v2_service_iam_member) | resource |
 | [google_firestore_database.default](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/firestore_database) | resource |
+| [google_firestore_field.consents_purge_at_ttl](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/firestore_field) | resource |
 | [google_iam_workload_identity_pool.github_pool](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/iam_workload_identity_pool) | resource |
 | [google_iam_workload_identity_pool_provider.github_provider](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/iam_workload_identity_pool_provider) | resource |
 | [google_logging_project_bucket_config.default](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/logging_project_bucket_config) | resource |
@@ -89,6 +90,7 @@
 | <a name="input_apex_domain"></a> [apex\_domain](#input\_apex\_domain) | The registered domain; Cloud Run serves it, its www host, and its mta-sts host | `string` | `"fmind.dev"` | no |
 | <a name="input_billing_account"></a> [billing\_account](#input\_billing\_account) | Cloud Billing account ID that pays for the project (supplied at plan/apply via TF\_VAR\_billing\_account, never committed) | `string` | n/a | yes |
 | <a name="input_budget_shared_project_numbers"></a> [budget\_shared\_project\_numbers](#input\_budget\_shared\_project\_numbers) | Numeric project IDs of companion projects sharing this gross-cost budget (supplied at plan/apply via TF\_VAR\_budget\_shared\_project\_numbers, never committed) | `list(string)` | n/a | yes |
+| <a name="input_elec_enedis_env"></a> [elec\_enedis\_env](#input\_elec\_enedis\_env) | Enedis environment for elec.fmind.dev (sandbox or production). | `string` | `"sandbox"` | no |
 | <a name="input_elec_image_uri"></a> [elec\_image\_uri](#input\_elec\_image\_uri) | The Docker image URI for the elec.fmind.dev Cloud Run service (initial create; subsequent rollouts are managed out-of-band). | `string` | `"us-docker.pkg.dev/cloudrun/container/hello"` | no |
 | <a name="input_github_owner_numeric_id"></a> [github\_owner\_numeric\_id](#input\_github\_owner\_numeric\_id) | Immutable GitHub owner ID used by Workload Identity Federation | `string` | `"3929438"` | no |
 | <a name="input_github_repository"></a> [github\_repository](#input\_github\_repository) | The GitHub repository in the format owner/repo | `string` | `"fmind/www"` | no |

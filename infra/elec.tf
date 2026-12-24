@@ -31,6 +31,15 @@ resource "google_firestore_database" "default" {
   depends_on              = [time_sleep.wait_for_apis]
 }
 
+resource "google_firestore_field" "consents_purge_at_ttl" {
+  project    = var.project_id
+  database   = google_firestore_database.default.name
+  collection = "consents"
+  field      = "purge_at"
+  ttl_config {}
+  depends_on = [google_firestore_database.default]
+}
+
 resource "google_project_iam_member" "elec_firestore_user" {
   project = var.project_id
   role    = "roles/datastore.user"
@@ -112,7 +121,7 @@ resource "google_cloud_run_v2_service" "elec" {
       }
       env {
         name  = "ENEDIS_ENV"
-        value = "sandbox"
+        value = var.elec_enedis_env
       }
       env {
         name  = "DAILY_QUOTA"
