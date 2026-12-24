@@ -13,7 +13,7 @@ Agreed defaults, non-goals, and operational budgets for `www` that sit alongside
 | MCP transport             | POST-only Streamable HTTP at `/mcp`, 1 MiB body cap, strict arg decoding   | Claims (`MCP-TRANSPORT`, `MCP-STRICT`, `MCP-TOOLS`)                           |
 | Static asset confinement  | `os.Root` anchored under `static/`; versioned `/styles.css?v=<hash>`       | Claim (`HTTP-POLICY`), unit (`internal/server/server_test.go`)                |
 | Cloud Run runtime budget  | `min=0`, `max=5`, `1` CPU, `256 MiB`, concurrency `64`, `30s` timeout      | OpenTofu (`infra/`), `mise run check:tofu`                                    |
-| Lighthouse portfolio gate | `100` (`1.0`) in all four categories across 9 core pages (desktop/mobile)  | Qualification (`mise run test:lighthouse:local`, `quality.yml`)               |
+| Lighthouse portfolio gate | `100` (`1.0`) in all five categories across 9 core pages (desktop/mobile)  | Qualification (`mise run test:lighthouse:local`, `quality.yml`)               |
 | Go runtime floor          | `>= 1.27` (single binary with precompiled `templ` + self-hosted assets)    | Module metadata (`go.mod`, `Dockerfile`, `mise.toml`)                         |
 
 ## Scope & Non-Goals

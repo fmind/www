@@ -5,12 +5,41 @@ description: Publish, revise, or retire www.fmind.dev articles under content/art
 
 # Articles
 
-`content/articles/<slug>.md` is authoritative. Publish, revise, or retire articles only with owner authorization.
+`content/articles/<slug>.md` is authoritative.
 
-1. **Validate frontmatter**: match filename and `slug`, require quoted ISO string dates (`YYYY-MM-DD`) and boolean `draft`, and reject unknown keys (including retired `canonical` and `syndicated`). Start the body with the cover image and descriptive alt text (reused for social cards and JSON-LD captions).
-1. **Check tags and code fences**: use unique tags from `internal/site/tags.go` (new tags need a matching CSS rule and ≥1 article) and language-tagged code fences.
-1. **Build and verify media**: keep source images near 2.4MP, upright without EXIF rotation, with case-insensitively unique stems per folder (`<stem>-<width>.webp`). Covers are static `cover.{webp,gif,png,jpg,jpeg}`. Other animated sources are ≤800px wide. Body images and MP4s live under `/static/img/articles/` with non-empty alt text. Run `mise run build:images` and commit derivatives plus `assets/image-derivatives.json` (`mise run check` verifies hashes and recipes read-only).
-1. **Inspect layout and diagrams**: check desktop and mobile. Figures must fit the 1280px column without horizontal scroll, with diagram labels ≥12px and height ≤1300px (fix unreadable diagrams at source).
-1. **Run gates**: pass `mise run qualify`, `mise run check:links`, and `vale content/articles/<slug>.md` locally (only legitimate exceptions in `.typos.toml`). Follow [release](../release/SKILL.md) when authorized.
+Publish, revise, or retire articles only with owner authorization.
 
-`internal/site/markdown.go` disables raw HTML, normalizes section anchors, folds a following paragraph into `<figcaption>` only when it matches image alt text, keeps `FigureSizes` aligned with CSS, and exposes H2 rail navigation at ≥1920px when ≥2 H2s exist (verify long labels and no-JS links).
+## Workflow
+
+### 1. Validate frontmatter and markdown
+
+- Match the filename and `slug`.
+- Require quoted ISO string dates (`YYYY-MM-DD`) and boolean `draft`.
+- Reject unknown keys, including retired `canonical` and `syndicated`.
+- Start the body with the cover image and descriptive alt text (reused for social cards and JSON-LD captions).
+- Use unique tags from `internal/site/tags.go` (new tags need a matching CSS rule and at least 1 article).
+- Use language-tagged code fences.
+
+### 2. Build and verify media
+
+- Keep source images near 2.4MP, upright without EXIF rotation, with case-insensitively unique stems per folder (`<stem>-<width>.webp`).
+- Use static `cover.{webp,gif,png,jpg,jpeg}` for covers and keep other animated sources at most 800px wide.
+- Place body images and MP4s under `/static/img/articles/` with non-empty alt text.
+- Run `mise run build:images` and commit derivatives plus `assets/image-derivatives.json` (`mise run check` verifies hashes and recipes read-only).
+
+### 3. Inspect layout and diagrams
+
+- Check both desktop and mobile viewports.
+- Confirm figures fit the 1280px column without horizontal scroll, with diagram labels at least 12px and height at most 1300px.
+- Fix unreadable diagrams at source.
+
+### 4. Run gates and release
+
+- Pass `mise run qualify`, `mise run check:links`, and `vale content/articles/<slug>.md` locally (add only legitimate exceptions to `.typos.toml`).
+- Follow [release](../release/SKILL.md) when authorized.
+
+## Rendering Behavior
+
+- `internal/site/markdown.go` disables raw HTML and normalizes section anchors.
+- It folds a following paragraph into `<figcaption>` only when it matches image alt text.
+- It keeps `FigureSizes` aligned with CSS and exposes H2 rail navigation at `>=1920px` when at least 2 H2s exist (verify long labels and no-JS links).

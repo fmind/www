@@ -7,7 +7,7 @@ Personal website and portfolio for [Médéric Hurier (Fmind)](https://www.fmind.
 ### Safety and markup trust
 
 - **Validate at boundaries**: Parse external inputs with wrapped errors and assemble the immutable startup snapshot before serving.
-- **Keep autoescaping**: Use `templ` autoescaping everywhere. Only validated startup HTML and guarded JSON-LD bypass escaping.
+- **Keep autoescaping**: Use `templ` autoescaping everywhere, bypassing it only for validated startup HTML and guarded JSON-LD.
 - **Keep MCP strict**: Reject unknown keys and invalid types on `/mcp` with no fallback defaults.
 
 ### Visual assets and design
@@ -19,23 +19,24 @@ Personal website and portfolio for [Médéric Hurier (Fmind)](https://www.fmind.
 ### Content, contracts, and operations
 
 - **Validate authored content**: Publish only validated `content/articles/<slug>.md` ([article](.agents/skills/article/SKILL.md)) and register decision tools in `internal/site/data.go:SitePages` ([site](.agents/skills/site/SKILL.md)).
-- **Preserve CLI consumer endpoints**: `fmind` (`github.com/fmind/cli`) consumes `/api/profile`, `/api/news`, `/articles/<slug>.md`, and `/mcp`. Update and release `fmind` before renaming or removing them.
-- **Keep analytics cookieless**: Emit aggregate cookieless pageviews only, and load GA4 exclusively on `www.fmind.dev` after explicit consent while keeping `/privacy` and CSP aligned.
+- **Preserve CLI consumer endpoints**: `fmind` (`github.com/fmind/cli`) consumes `/api/profile`, `/api/news`, `/articles/<slug>.md`, and `/mcp`, so update and release `fmind` before renaming or removing them.
+- **Keep analytics cookieless**: Emit aggregate cookieless pageviews only, and load GA4 exclusively on `www.fmind.dev` after explicit consent with aligned `/privacy` and CSP.
 - **Respect production controls**: Keep the scheduled scanner read-only ([SECURITY.md](SECURITY.md)), keep Cloud Run scale-to-zero unless authorized, and require deploy authority before pushing `main` (tags are immutable).
-- **Keep scratch isolated**: Tasks write only to ignored paths (`tmp/`, `static/dist/`, `coverage.out`). Place ad hoc files in OS temp dirs.
+- **Keep scratch isolated**: Write task outputs only to ignored paths (`tmp/`, `static/dist/`, `coverage.out`) and place ad hoc files in OS temp dirs.
 
 ## Commands
 
-- **Fast loop**: `mise run build:css` once, then `go test -race ./internal/<pkg>`.
-- **Format and offline checks**: `mise run format`, `mise run claims` (when changing specs under `claims/`), and `mise run check` (online scans run via `mise run vuln` and `mise run check:network`).
-- **Targeted suites**: `mise run check:links`, `mise run test:browser:cross`, or `mise run test:lighthouse:local` when affected.
-- **Offline gate**: `mise run all` (offline checks, CSS build, Go tests, and local binary build).
-- **Full pre-deploy gate**: `mise run qualify` in the foreground with zero warnings (copy `mise.local.toml` with `IMAGE_PLATFORM = "linux/arm64"` into ARM64 worktrees so `build:image` avoids QEMU crashes).
+- **Fast loop**: Run `mise run build:css` once, then `go test -race ./internal/<pkg>`.
+- **Format and offline checks**: Run `mise run format`, `mise run claims` (when changing `claims/`), and `mise run check`.
+- **Online scans**: Run `mise run vuln` and `mise run check:network`.
+- **Targeted suites**: Run `mise run check:links`, `mise run test:browser:cross`, or `mise run test:lighthouse:local` when affected.
+- **Offline gate**: `mise run all` runs offline checks, CSS build, Go tests, and local binary build.
+- **Full pre-deploy gate**: Run `mise run qualify` in the foreground with zero warnings (copy `mise.local.toml` with `IMAGE_PLATFORM = "linux/arm64"` into ARM64 worktrees).
 - **Deploy**: Pushing `main` deploys production ([README](README.md#deployment)).
 
 ## Layout
 
-- **`cmd/` & `internal/`**: HTTP server (`cmd/www`), ops CLI (`cmd/www-ops`), site content/news/discovery (`internal/site/`), decision tools (`internal/sites/`), `templ` views (`internal/templates/`), MCP server (`internal/mcpserver/`), HTTP routing/middleware (`internal/server/`), and ops checks (`internal/ops/`).
-- **`claims/`, `tests/`, `content/`, & `assets/`**: Executable living specifications (`go-claims`), Playwright browser tests, authoritative articles and daily news, and source CSS/media locks.
-- **`scripts/` & `infra/`**: Offline PEP 723 font/image builders (`scripts/build_*.py`, excluded from the runtime image) and OpenTofu GCP configuration.
-- **`.agents/skills/` & policies**: Repo workflows (`article`, `news`, `site`, `www-infra`, `release`, `website-analytics`, `finops-analytics`), [README.md](README.md), and [SECURITY.md](SECURITY.md).
+- **Core server**: `cmd/www`, `cmd/www-ops`, `internal/site/`, `internal/sites/`, `internal/templates/`, `internal/mcpserver/`, `internal/server/`, and `internal/ops/`.
+- **Specs, tests, and content**: `claims/` (`go-claims`), `tests/` (Playwright), `content/` (articles and daily news), and `assets/` (source CSS and media locks).
+- **Scripts and infra**: `scripts/build_*.py` (offline PEP 723 font/image builders) and `infra/` (OpenTofu GCP config).
+- **Skills and policies**: `.agents/skills/` (`article`, `news`, `site`, `www-infra`, `release`, `website-analytics`, `finops-analytics`), [README.md](README.md), and [SECURITY.md](SECURITY.md).
