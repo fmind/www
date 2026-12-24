@@ -1,0 +1,159 @@
+{
+  "claims": [
+    {
+      "cases": [
+        {
+          "params": {
+            "tool": "delete_everything"
+          },
+          "reason": null,
+          "records": [
+            {
+              "key": "rejected_via",
+              "value": "jsonrpc_error"
+            }
+          ],
+          "status": "implemented",
+          "steps": []
+        },
+        {
+          "params": {
+            "tool": "get_profile"
+          },
+          "reason": null,
+          "records": [
+            {
+              "key": "rejected_via",
+              "value": "tool_error"
+            }
+          ],
+          "status": "implemented",
+          "steps": []
+        },
+        {
+          "params": {
+            "tool": "search_articles"
+          },
+          "reason": null,
+          "records": [
+            {
+              "key": "rejected_via",
+              "value": "tool_error"
+            }
+          ],
+          "status": "implemented",
+          "steps": []
+        }
+      ],
+      "declared_status": "implemented",
+      "id": "MCP-STRICT",
+      "id_explicit": true,
+      "qualname": "TestClaimMCPStrictArguments",
+      "section": null,
+      "source": {
+        "path": "claim_mcp_test.go"
+      },
+      "status": "implemented",
+      "summary": "Calling any MCP tool with unexpected argument fields or wrong JSON types returns an explicit tool error rather than silently falling back to defaults.",
+      "tags": [
+        "mcp",
+        "validation"
+      ],
+      "title": "MCP tools reject unknown keys, invalid types, and unknown tool names"
+    },
+    {
+      "cases": [
+        {
+          "params": {},
+          "reason": null,
+          "records": [
+            {
+              "key": "tools_verified",
+              "value": 5
+            }
+          ],
+          "status": "implemented",
+          "steps": [
+            {
+              "status": "passed",
+              "title": "Invoke each core read-only tool and verify structured output"
+            }
+          ]
+        }
+      ],
+      "declared_status": "implemented",
+      "id": "MCP-TOOLS",
+      "id_explicit": true,
+      "qualname": "TestClaimMCPReadOnlyTools",
+      "section": null,
+      "source": {
+        "path": "claim_mcp_test.go"
+      },
+      "status": "implemented",
+      "summary": "Calling get_profile, search_articles, search_news, compare_llm_hosting, and compare_mcp_context_cost succeeds with structured JSON results.",
+      "tags": [
+        "mcp"
+      ],
+      "title": "Portfolio, news, and cost-calculator MCP tools return grounded structured data"
+    },
+    {
+      "cases": [
+        {
+          "params": {},
+          "reason": null,
+          "records": [
+            {
+              "key": "non_post_status",
+              "value": 405
+            },
+            {
+              "key": "untrusted_origin_status",
+              "value": 403
+            },
+            {
+              "key": "server_card_tools",
+              "value": 12
+            }
+          ],
+          "status": "implemented",
+          "steps": [
+            {
+              "status": "passed",
+              "title": "Reject non-POST methods and untrusted browser origins on /mcp"
+            },
+            {
+              "status": "passed",
+              "title": "Initialize MCP without browser Origin and inspect server-card discovery"
+            }
+          ]
+        }
+      ],
+      "declared_status": "implemented",
+      "id": "MCP-TRANSPORT",
+      "id_explicit": true,
+      "qualname": "TestClaimMCPTransportAndDiscovery",
+      "section": null,
+      "source": {
+        "path": "claim_mcp_test.go"
+      },
+      "status": "implemented",
+      "summary": "GET and DELETE against /mcp return 405, untrusted Origin headers are rejected with 403, valid initialize requests succeed, and /.well-known/mcp/server-card.json advertises the server catalog.",
+      "tags": [
+        "mcp",
+        "security"
+      ],
+      "title": "MCP endpoint enforces POST-only Streamable HTTP, cross-origin protection, and server card discovery"
+    }
+  ],
+  "counts": {
+    "broken": 0,
+    "implemented": 3,
+    "skipped": 0,
+    "todo": 0,
+    "total": 3
+  },
+  "description": "POST-only Streamable HTTP transport, cross-origin protection, strict argument validation, and read-only portfolio tools.",
+  "schema_version": 1,
+  "slug": "mcp",
+  "title": "MCP Server & Discovery"
+}

@@ -282,11 +282,12 @@ func ParseArticle(name string, data []byte, staticDir string, imageSizes map[str
 		return wrap(err)
 	}
 	md := string(mdBytes)
-	rendered, err := RenderMarkdown(md)
+	rendered, err := RenderMarkdown(md, &MediaOptions{
+		StaticDir:   staticDir,
+		ImageSizes:  imageSizes,
+		StaticFiles: staticFiles,
+	})
 	if err != nil {
-		return wrap(err)
-	}
-	if err := ValidateBodyMedia(staticDir, rendered.Media, staticFiles); err != nil {
 		return wrap(err)
 	}
 	coverPrefix := MediaPrefix + slug + "/cover."
@@ -300,10 +301,7 @@ func ParseArticle(name string, data []byte, staticDir string, imageSizes map[str
 	if coverAlt == "" {
 		coverAlt = title
 	}
-	body, err := EnhanceBodyImages(rendered.HTML, staticDir, imageSizes, staticFiles)
-	if err != nil {
-		return wrap(err)
-	}
+	body := rendered.HTML
 	words := len(strings.Fields(md))
 	mins := max(1, (words+WordsPerMinute-1)/WordsPerMinute)
 	return Article{

@@ -1,10 +1,11 @@
 package sites
 
 import (
-	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/go-cmp/cmp"
 )
 
 func TestCompareHostingDefaultsAndValidation(t *testing.T) {
@@ -61,8 +62,12 @@ func TestCompareMCPContextCost(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CompareContext subset: %v", err)
 	}
-	if len(subset.Servers) != 2 || !slices.Equal([]string{subset.Servers[0].ID, subset.Servers[1].ID}, []string{"github", "playwright"}) {
-		t.Fatalf("unexpected subset servers: %+v", subset.Servers)
+	gotIDs := make([]string, len(subset.Servers))
+	for i, srv := range subset.Servers {
+		gotIDs[i] = srv.ID
+	}
+	if diff := cmp.Diff([]string{"github", "playwright"}, gotIDs); diff != "" {
+		t.Fatalf("subset servers mismatch (-want +got):\n%s", diff)
 	}
 
 	if _, err := CompareContext([]string{"github", "github"}, 100); err == nil {

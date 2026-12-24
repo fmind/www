@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/v2"
-	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -322,6 +320,4 @@ func TestReadPartitionRowsAndRunAnalyticsWithDeps(t *testing.T) {
 	if len(changes) != 3 {
 		t.Errorf("expected 3 page changes, got %d", len(changes))
 	}
-	// Validate gcloudValue error wrapping.
-	_ = fmt.Sprintf("%v", errors.New("ok"))
 }

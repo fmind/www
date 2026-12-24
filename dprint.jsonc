@@ -5,6 +5,7 @@
   "excludes": [
     "**/*-lock.json",
     ".mise/locks/**",
+    "claims/",
     "infra/README.md",
     "tmp/"
   ],

@@ -47,7 +47,7 @@ The retained captures negotiated protocol `2025-11-25`; no tool calls or browser
 
 ## Prices
 
-Input prices, input limits and review dates come from the managed API snapshot shared with the LLM hosting comparison (`internal/sites/data.go:APIBaselines`, provenance in [`../sources.md`](../sources.md)), so both pages quote the same dated rates. The calculator applies that snapshot's announced date-based changes and flags prices whose review date has passed. Tool definitions are a short prompt prefix, so standard short-prompt rates apply; long-prompt tiers depend on the rest of the request and are excluded.
+Input prices, input limits and review dates come from the managed API snapshot shared with the LLM hosting comparison (`internal/sites/catalog_apis.go:APIBaselines`, provenance in [`../sources.md`](../sources.md)), so both pages quote the same dated rates. The calculator applies that snapshot's announced date-based changes and flags prices whose review date has passed. Tool definitions are a short prompt prefix, so standard short-prompt rates apply; long-prompt tiers depend on the rest of the request and are excluded.
 
 ## Formulas and precedence
 

@@ -365,25 +365,25 @@ func TestOpsEdgeCasesForCriticalContracts(t *testing.T) {
 	if _, err := PrepareNews(t.Context(), nil, t.TempDir()); err != nil {
 		t.Errorf("PrepareNews empty list failed: %v", err)
 	}
-	if _, err := DraftNews(t.Context(), nil, "", "invalid-date"); err == nil {
-		t.Error("DraftNews bad date should fail")
+	if _, err := DraftNews(t.Context(), nil, "", "invalid-date"); err == nil || !strings.Contains(err.Error(), "invalid date") {
+		t.Errorf("DraftNews bad date got %v, want invalid date", err)
 	}
-	if _, err := PublishNews(t.Context(), "bad-id"); err == nil {
-		t.Error("PublishNews bad id should fail")
+	if _, err := PublishNews(t.Context(), "bad-id"); err == nil || !strings.Contains(err.Error(), "12-char draft ID") {
+		t.Errorf("PublishNews bad id got %v, want 12-char draft ID", err)
 	}
-	if err := VerifyDeployment(t.Context(), func(string) string { return "" }); err == nil {
-		t.Error("VerifyDeployment empty env should fail")
+	if err := VerifyDeployment(t.Context(), func(string) string { return "" }); err == nil || !strings.Contains(err.Error(), "REGION") {
+		t.Errorf("VerifyDeployment empty env got %v, want REGION error", err)
 	}
-	if err := CheckMainHead(t.Context(), func(string) string { return "" }); err == nil {
-		t.Error("CheckMainHead empty env should fail")
+	if err := CheckMainHead(t.Context(), func(string) string { return "" }); err == nil || !strings.Contains(err.Error(), "40-character") {
+		t.Errorf("CheckMainHead empty env got %v, want commit SHA error", err)
 	}
-	if err := RunLighthouse(t.Context(), "ftp://bad", false); err == nil {
-		t.Error("RunLighthouse bad URL should fail")
+	if err := RunLighthouse(t.Context(), "ftp://bad", false); err == nil || !strings.Contains(err.Error(), "invalid base URL") {
+		t.Errorf("RunLighthouse bad URL got %v, want invalid base URL", err)
 	}
-	if err := RunAnalytics(t.Context(), 0, "", "UTC"); err == nil {
-		t.Error("RunAnalytics days=0 should fail")
+	if _, _, _, err := resolveAnalyticsWindowAt(0, "", "UTC", time.Now().UTC()); err == nil || !strings.Contains(err.Error(), "days must be between 1 and 89") {
+		t.Errorf("resolveAnalyticsWindowAt days=0 got %v, want range error", err)
 	}
-	if err := SmokeImage(t.Context(), t.TempDir()+"/missing.tar"); err == nil {
-		t.Error("SmokeImage missing archive should fail")
+	if err := SmokeImage(t.Context(), t.TempDir()+"/missing.tar"); err == nil || !strings.Contains(err.Error(), "is missing") {
+		t.Errorf("SmokeImage missing archive got %v, want missing error", err)
 	}
 }

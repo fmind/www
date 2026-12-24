@@ -268,19 +268,24 @@ func deployWithDeps(
 			return fmt.Errorf("image gate %s failed (exit %d); nothing was deployed", gate[2], rc)
 		}
 	}
+	runCleanup := func() int {
+		cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
+		defer cancel()
+		return runner(cleanCtx, commands[2])
+	}
 	expectedRevision := target.ServiceName + "-" + suffix
 	if rc := runner(ctx, commands[0]); rc != 0 {
-		_ = runner(ctx, commands[2])
+		_ = runCleanup()
 		return fmt.Errorf("candidate deploy failed (exit %d)", rc)
 	}
 	if err := verifyCandidateLive(ctx, target, imageRef, commit, expectedRevision, suffix, describeFn, probeFn); err != nil {
-		if rrc := runner(ctx, commands[2]); rrc != 0 {
+		if rrc := runCleanup(); rrc != 0 {
 			fmt.Fprintf(os.Stderr, "removing tag %s failed; remove it manually\n", suffix)
 		}
 		return fmt.Errorf("candidate verification failed: %w; traffic was not promoted", err)
 	}
 	if rc := runner(ctx, commands[1]); rc != 0 {
-		if rrc := runner(ctx, commands[2]); rrc != 0 {
+		if rrc := runCleanup(); rrc != 0 {
 			fmt.Fprintf(os.Stderr, "removing tag %s failed; remove it manually\n", suffix)
 		}
 		return fmt.Errorf("traffic promotion failed (exit %d)", rc)

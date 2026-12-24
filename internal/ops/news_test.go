@@ -49,6 +49,18 @@ func TestNewsURLAndFetchHelpers(t *testing.T) {
 			case "t.co":
 				rec.Header().Set("Location", "https://example.org/resolved")
 				rec.WriteHeader(http.StatusFound)
+			case "redirect.example":
+				switch r.URL.Path {
+				case "/to-existing":
+					rec.Header().Set("Location", "https://existing.example/post?utm_source=x")
+					rec.WriteHeader(http.StatusMovedPermanently)
+				case "/to-batch":
+					rec.Header().Set("Location", "https://example.org/post?ref=nav")
+					rec.WriteHeader(http.StatusFound)
+				default:
+					rec.Header().Set("Location", "https://example.org/fresh-target")
+					rec.WriteHeader(http.StatusFound)
+				}
 			case "missing.example":
 				rec.WriteHeader(http.StatusNotFound)
 			default:
@@ -84,12 +96,25 @@ func TestNewsURLAndFetchHelpers(t *testing.T) {
 		"https://missing.example/404",
 		"https://t.co/abc",
 		"https://docs.google.com/document/d/123",
+		"https://redirect.example/to-existing",
+		"https://redirect.example/to-batch",
+		"https://redirect.example/to-fresh",
+		"https://example.org/fresh-target",
 	}, newsDir)
-	if err != nil || len(results) != 7 {
+	if err != nil || len(results) != 11 {
 		t.Fatalf("prepareNewsWithClient len=%d err=%v", len(results), err)
 	}
 	if results[0]["status"] != "invalid" || results[1]["status"] != "duplicate" || results[3]["status"] != "duplicate" || results[4]["status"] != "fetch_error" || results[6]["shared_host"] != "true" {
 		t.Errorf("unexpected prepare results: %+v", results)
+	}
+	if results[7]["status"] != "duplicate" || results[7]["edition"] != "2026-12-20" || results[7]["url"] != "https://existing.example/post" {
+		t.Errorf("non-shortener redirect to published URL should deduplicate: %+v", results[7])
+	}
+	if results[8]["status"] != "duplicate" || results[8]["edition"] != "this batch" || results[8]["url"] != "https://example.org/post" {
+		t.Errorf("non-shortener redirect to batch URL should deduplicate: %+v", results[8])
+	}
+	if results[9]["status"] != "ok" || results[10]["status"] != "duplicate" || results[10]["edition"] != "this batch" {
+		t.Errorf("final URL from non-shortener redirect should deduplicate subsequent batch URL: [9]=%+v [10]=%+v", results[9], results[10])
 	}
 	if newsSkipReason(results[0]) == "" || newsSkipReason(results[2]) != "" || newsSkipReason(results[6]) == "" {
 		t.Errorf("unexpected newsSkipReason: %q %q %q", newsSkipReason(results[0]), newsSkipReason(results[2]), newsSkipReason(results[6]))
@@ -106,9 +131,6 @@ func TestNewsDraftAndPublishFlows(t *testing.T) {
 	}
 	if slug, err := resolveDraftSlug(""); err != nil || slug == "" {
 		t.Fatalf("resolveDraftSlug default = %q %v", slug, err)
-	}
-	if got := (writerInfraError{msg: "down"}).Error(); got != "down" {
-		t.Errorf("writerInfraError = %q", got)
 	}
 	if got := mustJSON(make(chan int)); got != "[]" {
 		t.Errorf("mustJSON unmarshalable = %q, want []", got)
@@ -276,8 +298,8 @@ func TestNewsDraftAndPublishFlows(t *testing.T) {
 			"unverified": []any{},
 		}, nil
 	})
-	if err != nil {
-		t.Fatalf("draftNewsWithRetriesFn should succeed or return noNew: %v (md=%d noNew=%t)", err, len(mdOut), noNewOut)
+	if err != nil || attempt != 2 || noNewOut || mdOut == "" {
+		t.Fatalf("draftNewsWithRetriesFn expected retry success: attempt=%d md=%d noNew=%t err=%v", attempt, len(mdOut), noNewOut, err)
 	}
 	mdOut, _, _, noNewOut, err = draftNewsWithRetriesFn(t.Context(), retryRoot, retryDir, "2026-12-22", rules, "", "", nil, facts, []string{targetURL}, func(context.Context, string) (map[string]any, error) {
 		return map[string]any{"bad": "schema"}, nil

@@ -4,6 +4,7 @@ go 1.27
 
 ignore (
 	assets
+	claims
 	content
 	infra
 	scripts
@@ -16,6 +17,8 @@ require (
 	github.com/a-h/templ v0.3.1118
 	github.com/alecthomas/chroma/v2 v2.27.0
 	github.com/andybalholm/brotli v1.3.0
+	github.com/fmind/go-claims v0.2.3
+	github.com/google/go-cmp v0.7.0
 	github.com/google/jsonschema-go v0.4.4
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/pelletier/go-toml/v2 v2.4.3
@@ -36,3 +39,5 @@ require (
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 )
+
+tool github.com/fmind/go-claims/cmd/go-claims

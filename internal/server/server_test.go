@@ -129,6 +129,17 @@ func TestSecurityHeadersRedirectsAndMTASTS(t *testing.T) {
 	if rec.Code != 308 || rec.Header().Get("Location") != "https://www.fmind.dev/mcp" {
 		t.Fatalf("apex POST got %d Location=%q", rec.Code, rec.Header().Get("Location"))
 	}
+	// Percent-encoded path delimiters must survive apex redirect without decoding into raw URI delimiters.
+	for path, wantLoc := range map[string]string{
+		"/articles/100%25": "https://www.fmind.dev/articles/100%25",
+		"/foo%3Fbar?a=1":   "https://www.fmind.dev/foo%3Fbar?a=1",
+		"/foo%23bar?a=1":   "https://www.fmind.dev/foo%23bar?a=1",
+	} {
+		rec = doReq(t, h, http.MethodGet, path, "fmind.dev", nil)
+		if rec.Code != 301 || rec.Header().Get("Location") != wantLoc {
+			t.Fatalf("apex GET %s got %d Location=%q, want 301 -> %q", path, rec.Code, rec.Header().Get("Location"), wantLoc)
+		}
+	}
 
 	// Homepage security headers + CSP nonce + HSTS + Vary.
 	rec = doReq(t, h, http.MethodGet, "/", "www.fmind.dev", nil)
@@ -157,9 +168,28 @@ func TestSecurityHeadersRedirectsAndMTASTS(t *testing.T) {
 	if rec.Code != 301 || rec.Header().Get("Location") != "/agents" {
 		t.Fatalf("/agents%%2F got %d Location=%q", rec.Code, rec.Header().Get("Location"))
 	}
-	rec = doReq(t, h, http.MethodGet, "/contact", "www.fmind.dev", nil)
-	if rec.Code != 301 || rec.Header().Get("Location") != "/connect" {
-		t.Fatalf("/contact got %d Location=%q", rec.Code, rec.Header().Get("Location"))
+	for path, want := range map[string]string{
+		"/contact":   "/connect",
+		"/contact/":  "/connect",
+		"/support":   "/connect",
+		"/support/":  "/connect",
+		"/about":     "/",
+		"/about/":    "/",
+		"/about-us":  "/",
+		"/about-us/": "/",
+	} {
+		rec = doReq(t, h, http.MethodGet, path, "www.fmind.dev", nil)
+		if rec.Code != 301 || rec.Header().Get("Location") != want {
+			t.Fatalf("%s got %d Location=%q, want 301 -> %q", path, rec.Code, rec.Header().Get("Location"), want)
+		}
+	}
+
+	// /security.txt and /.well-known/security.txt match SECURITY.md contact email.
+	for _, secPath := range []string{"/security.txt", "/.well-known/security.txt"} {
+		rec = doReq(t, h, http.MethodGet, secPath, "www.fmind.dev", nil)
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Contact: mailto:github@fmind.dev\n") {
+			t.Fatalf("%s got %d body=%q, want Contact: mailto:github@fmind.dev", secPath, rec.Code, rec.Body.String())
+		}
 	}
 
 	// IPv6 host extraction.

@@ -118,18 +118,7 @@ func BuildTrivyEvidenceCommand(digest, outputPath string) []string {
 	}
 }
 
-func envWithout(base []string, dropKey string) []string {
-	prefix := dropKey + "="
-	out := make([]string, 0, len(base))
-	for _, entry := range base {
-		if !strings.HasPrefix(entry, prefix) {
-			out = append(out, entry)
-		}
-	}
-	return out
-}
-
-func scanSingleRevision(ctx context.Context, rev, outputDir string, t DeploymentTarget, trivyEnv []string, runner CaptureRunner) (digest string, gateFailed bool, err error) {
+func scanSingleRevision(ctx context.Context, rev, outputDir string, t DeploymentTarget, runner CaptureRunner) (digest string, gateFailed bool, err error) {
 	if !IsValidRevisionName(rev, t.ServiceName) {
 		return "", false, fmt.Errorf("revision name %q does not match service pattern %q", rev, t.ServiceName+"-*")
 	}
@@ -145,14 +134,14 @@ func scanSingleRevision(ctx context.Context, rev, outputDir string, t Deployment
 		return "", false, fmt.Errorf("revision %s serves an unexpected image: %w", rev, err)
 	}
 	evidencePath := filepath.Join(outputDir, rev+".json")
-	_, eErr, eRC, err := runner(ctx, BuildTrivyEvidenceCommand(digest, evidencePath), true, trivyEnv)
+	_, eErr, eRC, err := runner(ctx, BuildTrivyEvidenceCommand(digest, evidencePath), true, nil)
 	if err != nil {
 		return "", false, err
 	}
 	if eRC != 0 {
 		return "", false, fmt.Errorf("failed to generate advisory evidence for %s: %s", digest, strings.TrimSpace(eErr))
 	}
-	_, _, gRC, err := runner(ctx, []string{"mise", "run", "check:image:digest", digest}, false, trivyEnv)
+	_, _, gRC, err := runner(ctx, []string{"mise", "run", "check:image:digest", digest}, false, nil)
 	if err != nil {
 		return "", false, err
 	}
@@ -167,7 +156,6 @@ func ScanDeployedRevisions(ctx context.Context, t DeploymentTarget, outputDir st
 	if err := os.MkdirAll(outputDir, 0o750); err != nil {
 		return err
 	}
-	trivyEnv := envWithout(os.Environ(), "TRIVY_CONFIG")
 
 	stdout, stderr, rc, err := runner(ctx, BuildServiceDescribeCommand(t, "json(status.traffic)", false), true, nil)
 	if err != nil {
@@ -194,7 +182,7 @@ func ScanDeployedRevisions(ctx context.Context, t DeploymentTarget, outputDir st
 	var digestLines []string
 	gateFailed := false
 	for _, rev := range revisions {
-		digest, failed, err := scanSingleRevision(ctx, rev, outputDir, t, trivyEnv, runner)
+		digest, failed, err := scanSingleRevision(ctx, rev, outputDir, t, runner)
 		if err != nil {
 			return err
 		}

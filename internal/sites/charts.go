@@ -160,7 +160,7 @@ func HostingCostPlot(inputs HostingInputs, est HostingEstimate, apis []APICompar
 		available = append(available, indexedAPI{series: i + 1, api: api})
 		maxBreakEven = max(maxBreakEven, api.BreakEvenRequests)
 	}
-	maxDaily := min(10_000_000, max(inputs.requestsOrMin(), maxBreakEven/float64(inputs.ActiveDays)*1.2, capacity/float64(inputs.ActiveDays)*1.2))
+	maxDaily := min(10_000_000, max(inputs.RequestsPerDay*4, maxBreakEven/float64(inputs.ActiveDays)*1.2, capacity/float64(inputs.ActiveDays)*1.2))
 	minRequests := math.Pow(10, math.Floor(math.Log10(float64(inputs.ActiveDays))))
 	maxRequests := math.Pow(10, math.Ceil(math.Log10(max(10, maxDaily)*float64(inputs.ActiveDays))))
 	logSpan := math.Log10(maxRequests / minRequests)
@@ -207,8 +207,4 @@ func HostingCostPlot(inputs HostingInputs, est HostingEstimate, apis []APICompar
 		Lines:         lines, Frames: frames, XTicks: xTicks, YTicks: yTicks,
 		BreakEvens: breakEvens, Selected: selected, Unavailable: unavail,
 	}
-}
-
-func (inputs HostingInputs) requestsOrMin() float64 {
-	return inputs.RequestsPerDay * 4
 }

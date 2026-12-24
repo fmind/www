@@ -10,8 +10,8 @@ import os
 import stat
 import sys
 from argparse import ArgumentParser
-from collections.abc import Generator, Iterable, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Generator, Iterable, Sequence
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from hashlib import sha256
 from io import BytesIO
@@ -33,7 +33,6 @@ GENERATED_FILE_MODE = 0o644
 LOCK_VERSION = 2
 _COVER_STEM = "cover"
 _ENCODER_ALGORITHM = "pillow-webp-bicubic-no-upscale-v1"
-_ARTICLE_MEDIA_EXTENSIONS = (*SOURCE_EXTENSIONS, ".mp4")
 
 
 class ImageDerivativeError(RuntimeError):
@@ -110,14 +109,6 @@ def _set_generated_mode(path: Path) -> bool:
     return True
 
 
-def _require_mode(path: Path) -> None:
-    mode = stat.S_IMODE(path.lstat().st_mode)
-    if mode & 0o444 != 0o444 or mode & 0o111:
-        raise ImageDerivativeError(
-            f'mode for "{path}" must be readable by everyone and not executable (such as 0644), got {mode:04o}'
-        )
-
-
 def _relative_name(root: Path, path: Path) -> str:
     return path.relative_to(root).as_posix()
 
@@ -137,7 +128,7 @@ def _reject_symlink_components(path: Path, *, label: str) -> None:
 
 def _validated_relative_path(value: object, *, field: str) -> str:
     if not isinstance(value, str):
-        raise ValueError(f"{field} must be a string")
+        raise TypeError(f"{field} must be a string")
     path = PurePosixPath(value)
     if path.is_absolute() or len(path.parts) != 2 or path.as_posix() != value or ".." in path.parts:
         raise ValueError(f'{field} must be a two-level relative POSIX path, got "{value}"')
@@ -146,7 +137,7 @@ def _validated_relative_path(value: object, *, field: str) -> str:
 
 def _parse_lock(data: object) -> DerivativeLock:
     if not isinstance(data, dict):
-        raise ValueError("lock root must be an object")
+        raise TypeError("lock root must be an object")
     if set(data.keys()) != {"version", "recipe", "widths", "sources"}:
         raise ValueError("lock keys must be version, recipe, widths, sources")
     if data["version"] != LOCK_VERSION or type(data["version"]) is not int:
@@ -169,7 +160,7 @@ def _parse_lock(data: object) -> DerivativeLock:
     widths = tuple(raw_widths)
     raw_sources = data["sources"]
     if not isinstance(raw_sources, dict):
-        raise ValueError("sources must be an object")
+        raise TypeError("sources must be an object")
     sources: dict[str, LockEntry] = {}
     for source_name, raw_entry in raw_sources.items():
         source_path = PurePosixPath(_validated_relative_path(source_name, field="source path"))
@@ -195,7 +186,7 @@ def _load_lock(path: Path, *, required: bool) -> DerivativeLock:
         return DerivativeLock(recipe=None, widths=(), sources={})
     try:
         return _parse_lock(json.loads(data))
-    except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as error:
+    except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
         raise ImageDerivativeError(f'read derivative lock "{path}": {error}') from error
 
 
@@ -388,13 +379,11 @@ def generate_derivatives(
         finally:
             if decoded is not None:
                 decoded.close()
-        new_entries[source_name] = LockEntry(sha256=source_digest, targets=target_digests)
+        new_entries[source_name] = LockEntry(source_sha256=source_digest, targets=target_digests)
 
     for target_name in sorted(known_targets - current_targets):
-        try:
+        with suppress(FileNotFoundError):
             (root / PurePosixPath(target_name)).unlink()
-        except FileNotFoundError:
-            pass
     _write_lock(lock_path, DerivativeLock(recipe=recipe, widths=tuple(DERIVATIVE_WIDTHS), sources=new_entries))
     widths = " ".join(str(w) for w in DERIVATIVE_WIDTHS)
     (sys.stdout if output is None else output).write(

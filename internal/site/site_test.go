@@ -220,7 +220,7 @@ func TestVersionAlignment(t *testing.T) {
 		t.Fatalf("read mise.toml: %v", err)
 	}
 	if !strings.Contains(string(miseRaw), "./cmd/www-ops version") {
-		t.Fatalf("mise.toml build:binary must derive version via ./cmd/www-ops version")
+		t.Fatalf("mise.toml build must derive version via ./cmd/www-ops version")
 	}
 	if regexp.MustCompile(`main\.version=[0-9]+\.[0-9]+\.[0-9]+`).Match(miseRaw) {
 		t.Fatalf("mise.toml must not hardcode a duplicate main.version")

@@ -1,6 +1,6 @@
 /* https://tailwindcss.com/docs/theme */
 /* Templates are the complete class source. Disable automatic repository scans
-   so Python identifiers such as `rounded` cannot accidentally ship utilities. */
+   so Go or content identifiers such as `rounded` cannot accidentally ship utilities. */
 @import "tailwindcss" source(none);
 /* Structural prose styles (heading margins, list bullets, spacing); daisyUI's
    "typography" include only themes the colors and needs this plugin to work. */
@@ -241,7 +241,7 @@ a.tag:hover {
    negative margin re-centres the widened box on the column without moving a
    single line of prose.
 
-   --figure-max-width must stay in step with FigureSizes in internal/site/content.go: the
+   --figure-max-width must stay in step with FigureSizes in internal/site/markdown.go: the
    srcset is resolved against that declared width, and a `sizes` attribute that
    disagrees with the layout picks the wrong candidate. */
 .article-page {

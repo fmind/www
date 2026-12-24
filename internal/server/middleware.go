@@ -340,10 +340,7 @@ func (a *App) serveMTASTS(w http.ResponseWriter, r *http.Request, nonce string) 
 }
 
 func (a *App) redirectApex(w http.ResponseWriter, r *http.Request, nonce string) {
-	rawTarget := r.URL.RawPath
-	if rawTarget == "" {
-		rawTarget = r.URL.Path
-	}
+	rawTarget := r.URL.EscapedPath()
 	var targetPath string
 	if strings.HasPrefix(rawTarget, "/") {
 		targetPath = leadingSlashes.ReplaceAllString(sanitizeURIBytes(rawTarget), "/")

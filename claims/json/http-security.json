@@ -1,0 +1,203 @@
+{
+  "claims": [
+    {
+      "cases": [
+        {
+          "params": {},
+          "reason": null,
+          "records": [
+            {
+              "key": "response_cookies_emitted",
+              "value": "***"
+            },
+            {
+              "key": "pageview_records",
+              "value": 1
+            }
+          ],
+          "status": "implemented",
+          "steps": [
+            {
+              "status": "passed",
+              "title": "Request an HTML page with visitor headers and verify structured log redaction"
+            }
+          ]
+        }
+      ],
+      "declared_status": "implemented",
+      "id": "HTTP-ANALYTICS",
+      "id_explicit": true,
+      "qualname": "TestClaimCookielessAnalyticsPrivacy",
+      "section": null,
+      "source": {
+        "path": "claim_http_security_test.go"
+      },
+      "status": "implemented",
+      "summary": "HTML GET responses emit one structured aggregate pageview log with referrer host only and never set cookies or log visitor IP addresses, raw user agents, or query paths.",
+      "tags": [
+        "privacy",
+        "security"
+      ],
+      "title": "Cookieless pageview telemetry omits cookies, IPs, raw User-Agents, and full Referers"
+    },
+    {
+      "cases": [
+        {
+          "params": {},
+          "reason": null,
+          "records": [
+            {
+              "key": "nonces_unique",
+              "value": true
+            },
+            {
+              "key": "hsts_preload",
+              "value": true
+            }
+          ],
+          "status": "implemented",
+          "steps": [
+            {
+              "status": "passed",
+              "title": "Request the home page twice and extract per-request CSP nonces"
+            }
+          ]
+        }
+      ],
+      "declared_status": "implemented",
+      "id": "HTTP-HEADERS",
+      "id_explicit": true,
+      "qualname": "TestClaimSecurityHeadersAndCSPNonce",
+      "section": null,
+      "source": {
+        "path": "claim_http_security_test.go"
+      },
+      "status": "implemented",
+      "summary": "Production HTML responses emit a fresh CSP nonce on every request along with HSTS preload, nosniff, DENY framing, and strict referrer and permissions policies.",
+      "tags": [
+        "http",
+        "security"
+      ],
+      "title": "HTML responses carry hardened security headers and unique per-request CSP nonces"
+    },
+    {
+      "cases": [
+        {
+          "params": {
+            "host": "fmind.dev",
+            "path": "/articles/?tag=AI"
+          },
+          "reason": null,
+          "records": [
+            {
+              "key": "status",
+              "value": 301
+            },
+            {
+              "key": "location",
+              "value": "https://www.fmind.dev/articles/?tag=AI"
+            }
+          ],
+          "status": "implemented",
+          "steps": []
+        },
+        {
+          "params": {
+            "host": "mta-sts.fmind.dev"
+          },
+          "reason": null,
+          "records": [
+            {
+              "key": "policy_status",
+              "value": 200
+            },
+            {
+              "key": "other_path_status",
+              "value": 404
+            }
+          ],
+          "status": "implemented",
+          "steps": []
+        }
+      ],
+      "declared_status": "implemented",
+      "id": "HTTP-HOSTS",
+      "id_explicit": true,
+      "qualname": "TestClaimHostCanonicalizationAndMTASTS",
+      "section": null,
+      "source": {
+        "path": "claim_http_security_test.go"
+      },
+      "status": "implemented",
+      "summary": "Requests to fmind.dev permanently redirect to https://www.fmind.dev preserving path and query, while mta-sts.fmind.dev serves only /.well-known/mta-sts.txt.",
+      "tags": [
+        "http",
+        "security"
+      ],
+      "title": "Apex host redirects to canonical www and MTA-STS host serves policy only"
+    },
+    {
+      "cases": [
+        {
+          "params": {},
+          "reason": null,
+          "records": [
+            {
+              "key": "security_contact",
+              "value": "mailto:github@fmind.dev"
+            },
+            {
+              "key": "legacy_redirect_variants",
+              "value": 8
+            },
+            {
+              "key": "traversal_status",
+              "value": 404
+            }
+          ],
+          "status": "implemented",
+          "steps": [
+            {
+              "status": "passed",
+              "title": "Verify security.txt contact on both canonical paths"
+            },
+            {
+              "status": "passed",
+              "title": "Verify legacy redirects normalize trailing slashes"
+            },
+            {
+              "status": "passed",
+              "title": "Verify static confinement blocks traversal and stylesheet supports 304 ETag"
+            }
+          ]
+        }
+      ],
+      "declared_status": "implemented",
+      "id": "HTTP-POLICY",
+      "id_explicit": true,
+      "qualname": "TestClaimSecurityPolicyRedirectsAndStaticConfinement",
+      "section": null,
+      "source": {
+        "path": "claim_http_security_test.go"
+      },
+      "status": "implemented",
+      "summary": "Both security.txt paths advertise github@fmind.dev, legacy paths redirect with or without trailing slashes, and static file lookups reject path traversal while supporting ETag conditional requests.",
+      "tags": [
+        "http",
+        "security"
+      ],
+      "title": "Security contact, legacy redirects, and os.Root static confinement hold"
+    }
+  ],
+  "counts": {
+    "broken": 0,
+    "implemented": 4,
+    "skipped": 0,
+    "todo": 0,
+    "total": 4
+  },
+  "description": "Security headers, host canonicalization, static confinement, policy endpoints, and cookieless telemetry.",
+  "schema_version": 1,
+  "slug": "http-security",
+  "title": "HTTP & Security Contracts"
+}

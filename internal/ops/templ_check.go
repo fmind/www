@@ -127,7 +127,7 @@ func CheckTempl(ctx context.Context, repoRoot, relDir string) error {
 		return err
 	}
 	if len(drifted) > 0 {
-		return fmt.Errorf("generated templ files differ from %s: %s; run `mise run format:templ`", cleanRel, strings.Join(drifted, ", "))
+		return fmt.Errorf("generated templ files differ from %s: %s; run `mise run format`", cleanRel, strings.Join(drifted, ", "))
 	}
 	return nil
 }

@@ -1,6 +1,7 @@
 package site
 
 import (
+	"bufio"
 	"bytes"
 	"fmt"
 	"html"
@@ -13,9 +14,9 @@ import (
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
-	east "github.com/yuin/goldmark/extension/ast"
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/renderer"
+	gmhtml "github.com/yuin/goldmark/renderer/html"
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
 )
@@ -28,19 +29,26 @@ const (
 )
 
 var (
-	videoImgPattern   = regexp.MustCompile(`<img src="(/static/img/articles/[^"]+\.mp4)" alt="([^"]*)"(?: [^>]*)?/?>`)
-	figureImgPattern  = regexp.MustCompile(`<p>(<img src="(/static/img/articles/[^"]+)" alt="([^"]*)"(?: [^>]*)?/?>)</p>`)
-	captionPattern    = regexp.MustCompile(`(?s)<figure><a ([^>]*)><img src="([^"]+)" alt="([^"]*)"([^>]*)/?></a></figure>\s*<p>(.*?)</p>`)
-	articleImgPattern = regexp.MustCompile(`<img src="(/static/img/articles/[^"]+)"`)
-	htmlTagPattern    = regexp.MustCompile(`<[^>]*>`)
-	mdLinkPattern     = regexp.MustCompile(`(!?\[[^\]]*\]\()(\s*<?)(/[^/\s)>][^)\s>]*)(>?)`)
+	mdLinkPattern = regexp.MustCompile(`(!?\[[^\]]*\]\()(\s*<?)(/[^/\s)>][^)\s>]*)(>?)`)
 
 	templateIDs = map[string]struct{}{
 		"article-author": {}, "article-sections": {}, "consent": {}, "copy-link-status": {},
 		"main-content": {}, "related-articles": {}, "section-menu": {}, "section-toolbar": {},
 	}
+
+	kindArticleVideo  = ast.NewNodeKind("ArticleVideo")
+	kindArticleImage  = ast.NewNodeKind("ArticleImage")
+	kindArticleFigure = ast.NewNodeKind("ArticleFigure")
+
 	articleMD = newArticleMarkdown()
 )
+
+// MediaOptions configures article media validation and AST image/video enrichment.
+type MediaOptions struct {
+	StaticDir   string
+	ImageSizes  map[string]ImageSize
+	StaticFiles map[string]string
+}
 
 // RenderedMarkdown holds derived outputs from one Markdown parse.
 type RenderedMarkdown struct {
@@ -52,15 +60,154 @@ type RenderedMarkdown struct {
 	Markdown   string
 }
 
-type chromaRenderer struct{}
+type articleVideoNode struct {
+	ast.BaseInline
 
-func (r *chromaRenderer) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
+	src     string
+	altHTML string
+	width   int
+	height  int
+}
+
+func (n *articleVideoNode) Kind() ast.NodeKind { return kindArticleVideo }
+
+func (n *articleVideoNode) Dump(source []byte, level int) {
+	ast.DumpHelper(n, source, level, map[string]string{"Src": n.src}, nil)
+}
+
+type articleImageNode struct {
+	ast.BaseInline
+
+	src     string
+	altHTML string
+	title   []byte
+	width   int
+	height  int
+	srcset  string
+	sizes   string
+	lazy    bool
+}
+
+func (n *articleImageNode) Kind() ast.NodeKind { return kindArticleImage }
+
+func (n *articleImageNode) Dump(source []byte, level int) {
+	ast.DumpHelper(n, source, level, map[string]string{"Src": n.src}, nil)
+}
+
+type articleFigureNode struct {
+	ast.BaseBlock
+
+	src           string
+	linkLabelHTML string
+	image         *articleImageNode
+	hasCaption    bool
+}
+
+func (n *articleFigureNode) Kind() ast.NodeKind { return kindArticleFigure }
+
+func (n *articleFigureNode) Dump(source []byte, level int) {
+	ast.DumpHelper(n, source, level, map[string]string{"Src": n.src}, nil)
+}
+
+type articleNodeRenderer struct{}
+
+func (r *articleNodeRenderer) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
 	reg.Register(ast.KindFencedCodeBlock, r.renderFenced)
 	reg.Register(ast.KindCodeBlock, r.renderCodeBlock)
 	reg.Register(ast.KindHeading, r.renderHeading)
+	reg.Register(kindArticleVideo, r.renderVideo)
+	reg.Register(kindArticleImage, r.renderImage)
+	reg.Register(kindArticleFigure, r.renderFigure)
 }
 
-func (r *chromaRenderer) renderFenced(w util.BufWriter, source []byte, n ast.Node, entering bool) (ast.WalkStatus, error) {
+func writeEscapedAttr(w util.BufWriter, value string) {
+	_, _ = w.Write(util.EscapeHTML([]byte(value)))
+}
+
+func writeArticleImageHTML(w util.BufWriter, img *articleImageNode) {
+	_, _ = w.WriteString("<img")
+	if img.lazy {
+		_, _ = w.WriteString(` loading="lazy"`)
+	}
+	_, _ = fmt.Fprintf(w, ` decoding="async" width="%d" height="%d"`, img.width, img.height)
+	if img.srcset != "" {
+		_, _ = w.WriteString(` srcset="`)
+		writeEscapedAttr(w, img.srcset)
+		_, _ = w.WriteString(`" sizes="`)
+		writeEscapedAttr(w, img.sizes)
+		_ = w.WriteByte('"')
+	}
+	_, _ = w.WriteString(` src="`)
+	_, _ = w.WriteString(html.EscapeString(img.src))
+	_, _ = w.WriteString(`" alt="`)
+	_, _ = w.WriteString(img.altHTML)
+	_ = w.WriteByte('"')
+	if len(img.title) > 0 {
+		_, _ = w.WriteString(` title="`)
+		gmhtml.DefaultWriter.Write(w, img.title)
+		_ = w.WriteByte('"')
+	}
+	_ = w.WriteByte('>')
+}
+
+func (r *articleNodeRenderer) renderVideo(w util.BufWriter, _ []byte, n ast.Node, entering bool) (ast.WalkStatus, error) {
+	if !entering {
+		return ast.WalkContinue, nil
+	}
+	v, ok := n.(*articleVideoNode)
+	if !ok {
+		return ast.WalkContinue, nil
+	}
+	_, _ = w.WriteString("<video")
+	if v.width > 0 && v.height > 0 {
+		_, _ = fmt.Fprintf(w, ` width="%d" height="%d"`, v.width, v.height)
+	}
+	_, _ = w.WriteString(` muted loop playsinline data-autoplay controls aria-label="`)
+	_, _ = w.WriteString(v.altHTML)
+	_, _ = w.WriteString(`"><source src="`)
+	writeEscapedAttr(w, v.src)
+	_, _ = w.WriteString(`" type="video/mp4">Your browser does not support embedded video.</video>`)
+	return ast.WalkSkipChildren, nil
+}
+
+func (r *articleNodeRenderer) renderImage(w util.BufWriter, _ []byte, n ast.Node, entering bool) (ast.WalkStatus, error) {
+	if !entering {
+		return ast.WalkContinue, nil
+	}
+	img, ok := n.(*articleImageNode)
+	if !ok {
+		return ast.WalkContinue, nil
+	}
+	writeArticleImageHTML(w, img)
+	return ast.WalkSkipChildren, nil
+}
+
+func (r *articleNodeRenderer) renderFigure(w util.BufWriter, _ []byte, n ast.Node, entering bool) (ast.WalkStatus, error) {
+	fig, ok := n.(*articleFigureNode)
+	if !ok {
+		return ast.WalkContinue, nil
+	}
+	if entering {
+		_, _ = w.WriteString(`<figure><a href="`)
+		writeEscapedAttr(w, fig.src)
+		_, _ = w.WriteString(`" target="_blank" rel="noopener" aria-label="`)
+		_, _ = w.WriteString(fig.linkLabelHTML)
+		_, _ = w.WriteString(` (opens the full-resolution image in a new tab)">`)
+		writeArticleImageHTML(w, fig.image)
+		_, _ = w.WriteString(`</a>`)
+		if fig.hasCaption {
+			_, _ = w.WriteString(`<figcaption>`)
+		}
+		return ast.WalkContinue, nil
+	}
+	if fig.hasCaption {
+		_, _ = w.WriteString(`</figcaption>`)
+	}
+	_, _ = w.WriteString("</figure>\n")
+	return ast.WalkContinue, nil
+}
+
+func (r *articleNodeRenderer) renderFenced(w util.BufWriter, source []byte, n ast.Node, entering bool) (ast.WalkStatus, error) {
 	if !entering {
 		return ast.WalkContinue, nil
 	}
@@ -82,7 +229,7 @@ func (r *chromaRenderer) renderFenced(w util.BufWriter, source []byte, n ast.Nod
 	return ast.WalkSkipChildren, nil
 }
 
-func (r *chromaRenderer) renderCodeBlock(w util.BufWriter, source []byte, n ast.Node, entering bool) (ast.WalkStatus, error) {
+func (r *articleNodeRenderer) renderCodeBlock(w util.BufWriter, source []byte, n ast.Node, entering bool) (ast.WalkStatus, error) {
 	if !entering {
 		return ast.WalkContinue, nil
 	}
@@ -100,7 +247,7 @@ func (r *chromaRenderer) renderCodeBlock(w util.BufWriter, source []byte, n ast.
 	return ast.WalkSkipChildren, nil
 }
 
-func (r *chromaRenderer) renderHeading(w util.BufWriter, _ []byte, n ast.Node, entering bool) (ast.WalkStatus, error) {
+func (r *articleNodeRenderer) renderHeading(w util.BufWriter, _ []byte, n ast.Node, entering bool) (ast.WalkStatus, error) {
 	h, ok := n.(*ast.Heading)
 	if !ok {
 		return ast.WalkContinue, nil
@@ -136,7 +283,7 @@ func newArticleMarkdown() goldmark.Markdown {
 			extension.Typographer,
 		),
 		goldmark.WithRendererOptions(
-			renderer.WithNodeRenderers(util.Prioritized(&chromaRenderer{}, 100)),
+			renderer.WithNodeRenderers(util.Prioritized(&articleNodeRenderer{}, 100)),
 		),
 	)
 }
@@ -183,10 +330,57 @@ func nodePlainText(n ast.Node, source []byte) string {
 			return ast.WalkSkipChildren, nil
 		case *ast.String:
 			b.Write(t.Value)
+		case *ast.AutoLink:
+			b.Write(t.Label(source))
+			return ast.WalkSkipChildren, nil
 		}
 		return ast.WalkContinue, nil
 	})
 	return b.String()
+}
+
+func writeInlineHTMLText(w util.BufWriter, n ast.Node, source []byte) {
+	for c := n.FirstChild(); c != nil; c = c.NextSibling() {
+		switch t := c.(type) {
+		case *ast.String:
+			if t.IsCode() {
+				// Preserve typographer HTML entities (e.g. &rsquo;) while blocking attribute/tag breakout.
+				safe := strings.NewReplacer(`"`, "&quot;", "<", "&lt;", ">", "&gt;").Replace(string(t.Value))
+				_, _ = w.WriteString(safe)
+			} else if t.IsRaw() {
+				gmhtml.DefaultWriter.RawWrite(w, t.Value)
+			} else {
+				gmhtml.DefaultWriter.Write(w, t.Value)
+			}
+		case *ast.Text:
+			value := t.Segment.Value(source)
+			if t.IsRaw() {
+				gmhtml.DefaultWriter.RawWrite(w, value)
+			} else {
+				gmhtml.DefaultWriter.Write(w, value)
+				if t.HardLineBreak() || t.SoftLineBreak() {
+					_ = w.WriteByte('\n')
+				}
+			}
+		case *ast.AutoLink:
+			_, _ = w.Write(util.EscapeHTML(t.Label(source)))
+		default:
+			writeInlineHTMLText(w, c, source)
+		}
+	}
+}
+
+func renderInlineHTMLText(n ast.Node, source []byte) string {
+	var buf bytes.Buffer
+	bw := bufio.NewWriter(&buf)
+	writeInlineHTMLText(bw, n, source)
+	_ = bw.Flush()
+	return buf.String()
+}
+
+func normalizedPlainText(n ast.Node, source []byte) string {
+	unescaped := html.UnescapeString(renderInlineHTMLText(n, source))
+	return strings.Join(strings.Fields(strings.ReplaceAll(unescaped, "\ufeff", " ")), " ")
 }
 
 func collectMarkdownElements(doc ast.Node, source []byte) (headingNodes []*ast.Heading, searchParts []string, media [][2]string) {
@@ -209,15 +403,21 @@ func collectMarkdownElements(doc ast.Node, source []byte) (headingNodes []*ast.H
 			headingNodes = append(headingNodes, t)
 		case *ast.Image:
 			src := string(t.Destination)
-			alt := strings.Join(strings.Fields(nodePlainText(t, source)), " ")
+			alt := normalizedPlainText(t, source)
 			media = append(media, [2]string{src, alt})
 			if alt != "" {
 				searchParts = append(searchParts, alt)
 			}
+			return ast.WalkSkipChildren, nil
 		case *ast.Text:
 			searchParts = append(searchParts, string(t.Segment.Value(source)))
+		case *ast.String:
+			if decoded := html.UnescapeString(string(t.Value)); decoded != "" {
+				searchParts = append(searchParts, decoded)
+			}
 		case *ast.CodeSpan:
 			searchParts = append(searchParts, nodePlainText(t, source))
+			return ast.WalkSkipChildren, nil
 		case *ast.FencedCodeBlock:
 			if info := t.Language(source); len(info) > 0 {
 				searchParts = append(searchParts, string(info))
@@ -225,7 +425,6 @@ func collectMarkdownElements(doc ast.Node, source []byte) (headingNodes []*ast.H
 			appendLines(t.Lines())
 		case *ast.CodeBlock:
 			appendLines(t.Lines())
-		case *east.Strikethrough:
 		}
 		return ast.WalkContinue, nil
 	})
@@ -249,8 +448,122 @@ func normalizeHeadingLevels(headingNodes []*ast.Heading) {
 	}
 }
 
+func resolveArticleVideoDimensions(src string, opts MediaOptions) (width, height int) {
+	if dims, ok := opts.ImageSizes[src]; ok && dims.Width > 0 && dims.Height > 0 {
+		return dims.Width, dims.Height
+	}
+	if p, err := assetPathForMedia(opts.StaticDir, src); err == nil {
+		if dims, ok := VideoDimensions(p); ok {
+			return dims.Width, dims.Height
+		}
+	}
+	return 0, 0
+}
+
+func resolveArticleImageDimensions(src string, opts MediaOptions) (ImageSize, error) {
+	if dims, ok := opts.ImageSizes[src]; ok {
+		return dims, nil
+	}
+	p, err := assetPathForMedia(opts.StaticDir, src)
+	if err != nil {
+		return ImageSize{}, err
+	}
+	dims, err := ImageDimensions(p)
+	if err != nil {
+		return ImageSize{}, fmt.Errorf("decode body image %q: %w", strings.TrimPrefix(src, "/"), err)
+	}
+	return dims, nil
+}
+
+func replaceImageInAST(img *ast.Image, source []byte, opts MediaOptions, imgIdx *int) error {
+	src := string(img.Destination)
+	if !strings.HasPrefix(src, MediaPrefix) {
+		return nil
+	}
+	altHTML := renderInlineHTMLText(img, source)
+	parent := img.Parent()
+	if parent == nil {
+		return nil
+	}
+	if strings.HasSuffix(src, ".mp4") {
+		w, h := resolveArticleVideoDimensions(src, opts)
+		parent.ReplaceChild(parent, img, &articleVideoNode{
+			src:     src,
+			altHTML: altHTML,
+			width:   w,
+			height:  h,
+		})
+		return nil
+	}
+	dims, err := resolveArticleImageDimensions(src, opts)
+	if err != nil {
+		return err
+	}
+	srcset, sizes := buildSourceSet(opts.StaticDir, src, dims.Width, opts.StaticFiles)
+	imgNode := &articleImageNode{
+		src:     src,
+		altHTML: altHTML,
+		title:   img.Title,
+		width:   dims.Width,
+		height:  dims.Height,
+		srcset:  srcset,
+		sizes:   sizes,
+		lazy:    *imgIdx > 0,
+	}
+	*imgIdx++
+
+	para, isPara := parent.(*ast.Paragraph)
+	if !isPara || para.ChildCount() != 1 || para.Parent() == nil {
+		parent.ReplaceChild(parent, img, imgNode)
+		return nil
+	}
+
+	fig := &articleFigureNode{
+		src:           src,
+		linkLabelHTML: altHTML,
+		image:         imgNode,
+	}
+	altNorm := normalizedPlainText(img, source)
+	if next, ok := para.NextSibling().(*ast.Paragraph); ok && altNorm != "" && normalizedPlainText(next, source) == altNorm {
+		imgNode.altHTML = ""
+		fig.hasCaption = true
+		for child := next.FirstChild(); child != nil; {
+			sibling := child.NextSibling()
+			next.RemoveChild(next, child)
+			fig.AppendChild(fig, child)
+			child = sibling
+		}
+		if nextParent := next.Parent(); nextParent != nil {
+			nextParent.RemoveChild(nextParent, next)
+		}
+	}
+	paraParent := para.Parent()
+	paraParent.ReplaceChild(paraParent, para, fig)
+	return nil
+}
+
+func transformArticleMedia(doc ast.Node, source []byte, opts MediaOptions) error {
+	var images []*ast.Image
+	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if entering {
+			if img, ok := n.(*ast.Image); ok {
+				images = append(images, img)
+			}
+		}
+		return ast.WalkContinue, nil
+	})
+	imgIdx := 0
+	for _, img := range images {
+		if err := replaceImageInAST(img, source, opts, &imgIdx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // RenderMarkdown parses an article body once and derives HTML, headings, media, search text, and Markdown export.
-func RenderMarkdown(markdown string) (RenderedMarkdown, error) {
+// When mediaOpts is non-nil, article media is validated and transformed in the Goldmark AST before rendering.
+func RenderMarkdown(markdown string, mediaOpts *MediaOptions) (RenderedMarkdown, error) {
 	source := []byte(markdown)
 	doc := articleMD.Parser().Parse(text.NewReader(source), parser.WithContext(parser.NewContext()))
 	headingNodes, searchParts, media := collectMarkdownElements(doc, source)
@@ -264,8 +577,8 @@ func RenderMarkdown(markdown string) (RenderedMarkdown, error) {
 	headings := make([]ArticleSection, 0, len(headingNodes))
 	var sections []ArticleSection
 	for _, h := range headingNodes {
-		rawLabel := nodePlainText(h, source)
-		base := HeadingSlug(rawLabel)
+		label := normalizedPlainText(h, source)
+		base := HeadingSlug(label)
 		count := seen[base]
 		id := base
 		if count != 0 {
@@ -282,7 +595,6 @@ func RenderMarkdown(markdown string) (RenderedMarkdown, error) {
 		textID := id + "_text"
 		identifiers[id] = struct{}{}
 		identifiers[textID] = struct{}{}
-		label := strings.Join(strings.Fields(rawLabel), " ")
 		h.SetAttributeString("id", id)
 		h.SetAttributeString("data-heading-label", label)
 		sec := ArticleSection{Identifier: id, Label: label}
@@ -292,11 +604,19 @@ func RenderMarkdown(markdown string) (RenderedMarkdown, error) {
 		}
 	}
 
+	if mediaOpts != nil {
+		if err := ValidateBodyMedia(mediaOpts.StaticDir, media, mediaOpts.StaticFiles); err != nil {
+			return RenderedMarkdown{}, err
+		}
+		if err := transformArticleMedia(doc, source, *mediaOpts); err != nil {
+			return RenderedMarkdown{}, err
+		}
+	}
+
 	var buf bytes.Buffer
 	if err := articleMD.Renderer().Render(&buf, source, doc); err != nil {
 		return RenderedMarkdown{}, fmt.Errorf("render markdown: %w", err)
 	}
-	// Strip self-closing slashes on <img> to match HTML5 expectations, and use <del>.
 	rendered := strings.ReplaceAll(buf.String(), "<s>", "<del>")
 	rendered = strings.ReplaceAll(rendered, "</s>", "</del>")
 
@@ -344,27 +664,6 @@ func RewriteMarkdownLinks(text, siteURL string) string {
 		lines[i] = mdLinkPattern.ReplaceAllString(line, "${1}${2}"+siteURL+"${3}${4}")
 	}
 	return strings.Join(lines, "\n")
-}
-
-func captionText(fragment string) string {
-	stripped := htmlTagPattern.ReplaceAllString(fragment, "")
-	unescaped := html.UnescapeString(stripped)
-	return strings.Join(strings.Fields(strings.ReplaceAll(unescaped, "\ufeff", " ")), " ")
-}
-
-func foldCaptions(body string) string {
-	return captionPattern.ReplaceAllStringFunc(body, func(match string) string {
-		m := captionPattern.FindStringSubmatch(match)
-		if len(m) != 6 {
-			return match
-		}
-		link, src, alt, extra, caption := m[1], m[2], m[3], m[4], m[5]
-		if captionText(alt) == "" || captionText(caption) != captionText(alt) {
-			return match
-		}
-		extra = strings.TrimRight(extra, " /")
-		return `<figure><a ` + link + `><img src="` + src + `" alt=""` + extra + `></a><figcaption>` + caption + `</figcaption></figure>`
-	})
 }
 
 func assetPathForMedia(staticDir, source string) (string, error) {
@@ -436,69 +735,4 @@ func buildSourceSet(staticDir, source string, sourceWidth int, staticFiles map[s
 	}
 	candidates = append(candidates, fmt.Sprintf("%s %dw", source, sourceWidth))
 	return strings.Join(candidates, ", "), FigureSizes
-}
-
-// EnhanceBodyImages promotes MP4 syntax to <video>, wraps images in <figure>, folds captions, and adds srcset/dimensions.
-func EnhanceBodyImages(body, staticDir string, imageSizes map[string]ImageSize, staticFiles map[string]string) (string, error) {
-	body = videoImgPattern.ReplaceAllStringFunc(body, func(match string) string {
-		m := videoImgPattern.FindStringSubmatch(match)
-		src, alt := m[1], m[2]
-		sizeAttrs := ""
-		if dims, ok := imageSizes[src]; ok && dims.Width > 0 && dims.Height > 0 {
-			sizeAttrs = fmt.Sprintf(` width="%d" height="%d"`, dims.Width, dims.Height)
-		} else if p, err := assetPathForMedia(staticDir, src); err == nil {
-			if dims, ok := VideoDimensions(p); ok {
-				sizeAttrs = fmt.Sprintf(` width="%d" height="%d"`, dims.Width, dims.Height)
-			}
-		}
-		return `<video` + sizeAttrs + ` muted loop playsinline data-autoplay controls aria-label="` + alt + `"><source src="` + src + `" type="video/mp4">Your browser does not support embedded video.</video>`
-	})
-
-	body = figureImgPattern.ReplaceAllStringFunc(body, func(match string) string {
-		m := figureImgPattern.FindStringSubmatch(match)
-		imgTag, src, alt := m[1], m[2], m[3]
-		imgTag = strings.Replace(imgTag, " />", ">", 1)
-		imgTag = strings.Replace(imgTag, "/>", ">", 1)
-		return `<figure><a href="` + src + `" target="_blank" rel="noopener" aria-label="` + alt + ` (opens the full-resolution image in a new tab)">` + imgTag + `</a></figure>`
-	})
-
-	body = foldCaptions(body)
-
-	var firstErr error
-	pos := 0
-	body = articleImgPattern.ReplaceAllStringFunc(body, func(match string) string {
-		if firstErr != nil {
-			return match
-		}
-		m := articleImgPattern.FindStringSubmatch(match)
-		src := m[1]
-		dims, ok := imageSizes[src]
-		if !ok {
-			p, err := assetPathForMedia(staticDir, src)
-			if err != nil {
-				firstErr = err
-				return match
-			}
-			dims, err = ImageDimensions(p)
-			if err != nil {
-				firstErr = fmt.Errorf("decode body image %q: %w", strings.TrimPrefix(src, "/"), err)
-				return match
-			}
-		}
-		srcset, sizes := buildSourceSet(staticDir, src, dims.Width, staticFiles)
-		loading := ""
-		if pos > 0 {
-			loading = ` loading="lazy"`
-		}
-		pos++
-		resp := ""
-		if srcset != "" {
-			resp = ` srcset="` + srcset + `" sizes="` + sizes + `"`
-		}
-		return fmt.Sprintf(`<img%s decoding="async" width="%d" height="%d"%s src="`, loading, dims.Width, dims.Height, resp) + html.EscapeString(src) + `"`
-	})
-	if firstErr != nil {
-		return "", firstErr
-	}
-	return body, nil
 }

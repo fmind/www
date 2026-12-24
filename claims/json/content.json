@@ -1,0 +1,131 @@
+{
+  "claims": [
+    {
+      "cases": [
+        {
+          "params": {},
+          "reason": null,
+          "records": [
+            {
+              "key": "schemas_validated",
+              "value": 2
+            },
+            {
+              "key": "xml_feeds_verified",
+              "value": 3
+            }
+          ],
+          "status": "implemented",
+          "steps": [
+            {
+              "status": "passed",
+              "title": "Validate /api/profile and /api/news against their published schemas"
+            },
+            {
+              "status": "passed",
+              "title": "Verify Atom feeds and sitemap.xml parse as well-formed XML"
+            }
+          ]
+        }
+      ],
+      "declared_status": "implemented",
+      "id": "CONTENT-API",
+      "id_explicit": true,
+      "qualname": "TestClaimAPISchemasAndFeeds",
+      "section": null,
+      "source": {
+        "path": "claim_content_test.go"
+      },
+      "status": "implemented",
+      "summary": "/api/profile validates against /api/profile/schema.json, /api/news validates against /api/news/schema.json, and Atom feeds and sitemap.xml are served with 200 OK.",
+      "tags": [
+        "api",
+        "content"
+      ],
+      "title": "Published JSON APIs validate against their published JSON Schemas and feeds are well-formed"
+    },
+    {
+      "cases": [
+        {
+          "params": {},
+          "reason": null,
+          "records": [
+            {
+              "key": "fragment_valid",
+              "value": true
+            }
+          ],
+          "status": "implemented",
+          "steps": [
+            {
+              "status": "passed",
+              "title": "Render Markdown with figure, folded caption, and promoted video and validate HTML"
+            }
+          ]
+        }
+      ],
+      "declared_status": "implemented",
+      "id": "CONTENT-MARKDOWN",
+      "id_explicit": true,
+      "qualname": "TestClaimArticleASTHTMLIntegrity",
+      "section": null,
+      "source": {
+        "path": "claim_content_test.go"
+      },
+      "status": "implemented",
+      "summary": "Standalone article images render as responsive figures with optional folded figcaptions, .mp4 references promote to video elements, and every rendered fragment passes the safe-HTML validator.",
+      "tags": [
+        "content",
+        "security"
+      ],
+      "title": "Goldmark AST media transformation renders valid HTML fragments for figures, captions, and videos"
+    },
+    {
+      "cases": [
+        {
+          "params": {},
+          "reason": null,
+          "records": [
+            {
+              "key": "negotiated_content_type",
+              "value": "text/markdown"
+            }
+          ],
+          "status": "implemented",
+          "steps": [
+            {
+              "status": "passed",
+              "title": "Negotiate Markdown on / and verify .md mirrors, /llms.txt, and /llms-full.txt"
+            }
+          ]
+        }
+      ],
+      "declared_status": "implemented",
+      "id": "CONTENT-NEGOTIATION",
+      "id_explicit": true,
+      "qualname": "TestClaimMarkdownNegotiationAndLLMS",
+      "section": null,
+      "source": {
+        "path": "claim_content_test.go"
+      },
+      "status": "implemented",
+      "summary": "Requesting Accept: text/markdown on / serves Markdown with Vary: Accept matching the llms and .md discovery endpoints.",
+      "tags": [
+        "agents",
+        "content"
+      ],
+      "title": "Markdown negotiation, .md mirrors, and llms.txt endpoints serve valid Markdown"
+    }
+  ],
+  "counts": {
+    "broken": 0,
+    "implemented": 3,
+    "skipped": 0,
+    "todo": 0,
+    "total": 3
+  },
+  "description": "Markdown content negotiation, schema-validated JSON APIs, feeds, and AST-rendered article HTML integrity.",
+  "schema_version": 1,
+  "slug": "content",
+  "title": "Content, Feeds & API Contracts"
+}

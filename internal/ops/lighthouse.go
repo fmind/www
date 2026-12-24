@@ -400,26 +400,28 @@ func startLocalLighthouseServer(ctx context.Context) (baseURL string, cleanup fu
 		_ = os.Remove(bin)
 		return "", nil, fmt.Errorf("start local server: %w", err)
 	}
-	srvDone := make(chan error, 1)
-	go func() { srvDone <- srvCmd.Wait() }()
+	srvDone := make(chan struct{})
+	var waitErr error
+	go func() {
+		waitErr = srvCmd.Wait()
+		close(srvDone)
+	}()
 	stop := func() {
 		if srvCmd.Process != nil {
 			_ = syscall.Kill(-srvCmd.Process.Pid, syscall.SIGTERM)
 		}
 		select {
-		case err := <-srvDone:
-			_ = err
+		case <-srvDone:
 		case <-time.After(5 * time.Second):
 			if srvCmd.Process != nil {
 				_ = syscall.Kill(-srvCmd.Process.Pid, syscall.SIGKILL)
 			}
-			err := <-srvDone
-			_ = err
+			<-srvDone
 		}
 		_ = os.Remove(bin)
 	}
 	origin := fmt.Sprintf("http://127.0.0.1:%d", LighthouseLocalPort)
-	if err := waitLocalHealth(ctx, origin+"/health", srvDone, &stderrBuf); err != nil {
+	if err := waitLocalHealth(ctx, origin+"/health", srvDone, &waitErr, &stderrBuf); err != nil {
 		stop()
 		return "", nil, err
 	}
@@ -566,7 +568,7 @@ func runLighthouseWithDeps(ctx context.Context, baseURL string, local bool, deps
 	return nil
 }
 
-func waitLocalHealth(ctx context.Context, healthURL string, srvDone <-chan error, stderrBuf *bytes.Buffer) error {
+func waitLocalHealth(ctx context.Context, healthURL string, srvDone <-chan struct{}, waitErr *error, stderrBuf *bytes.Buffer) error {
 	deadline := time.Now().Add(120 * time.Second)
 	client := &http.Client{Timeout: 2 * time.Second}
 	timer := time.NewTimer(0)
@@ -575,7 +577,11 @@ func waitLocalHealth(ctx context.Context, healthURL string, srvDone <-chan error
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case err := <-srvDone:
+		case <-srvDone:
+			var err error
+			if waitErr != nil {
+				err = *waitErr
+			}
 			return fmt.Errorf("local server exited before becoming healthy (%w): %s", err, strings.TrimSpace(stderrBuf.String()))
 		case <-timer.C:
 		}

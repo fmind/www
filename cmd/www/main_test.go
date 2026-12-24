@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"net"
+	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urfave/cli/v3"
 
@@ -58,5 +61,98 @@ func TestNewCommandConfigAndVersion(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), resolveVersion()) {
 		t.Fatalf("unexpected --version output: %q", out.String())
+	}
+}
+
+func TestFlagOverridesInvalidPortEnv(t *testing.T) {
+	t.Setenv("PORT", "not-a-number")
+	var cfg site.Config
+	cmd := newCommand(func(_ context.Context, c *cli.Command) error {
+		var err error
+		cfg, err = configFromCLI(c, nil)
+		return err
+	})
+	if err := cmd.Run(t.Context(), []string{"www", "--port", "8090"}); err != nil {
+		t.Fatalf("expected --port flag to override invalid PORT env, got %v", err)
+	}
+	if cfg.Port != 8090 {
+		t.Fatalf("cfg.Port = %d, want 8090", cfg.Port)
+	}
+}
+
+func TestRunServerLifecycle(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+
+	// Invalid port fails closed before binding.
+	if err := newCommand(nil).Run(t.Context(), []string{"www", "--port", "99999"}); err == nil {
+		t.Fatal("expected invalid --port to fail in runServer")
+	}
+
+	// Reserve an ephemeral localhost port, then release it for runServer.
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen ephemeral port: %v", err)
+	}
+	tcpAddr, ok := ln.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatalf("unexpected listener addr type %T", ln.Addr())
+	}
+	port := tcpAddr.Port
+	_ = ln.Close()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- newCommand(nil).Run(ctx, []string{
+			"www",
+			"--host", "127.0.0.1",
+			"--port", strconv.Itoa(port),
+			"--environment", "development",
+		})
+	}()
+
+	healthURL := "http://127.0.0.1:" + strconv.Itoa(port) + "/health"
+	client := &http.Client{Timeout: 2 * time.Second}
+	deadline := time.Now().Add(30 * time.Second)
+	ready := false
+	for time.Now().Before(deadline) {
+		select {
+		case runErr := <-done:
+			t.Fatalf("runServer exited before becoming ready: %v", runErr)
+		default:
+		}
+		req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, healthURL, nil)
+		if reqErr != nil {
+			t.Fatal(reqErr)
+		}
+		resp, getErr := client.Do(req)
+		if getErr == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				ready = true
+				break
+			}
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !ready {
+		cancel()
+		t.Fatalf("server did not respond 200 OK on %s", healthURL)
+	}
+
+	cancel()
+	select {
+	case runErr := <-done:
+		if runErr != nil {
+			t.Fatalf("expected clean graceful shutdown, got %v", runErr)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for graceful shutdown")
 	}
 }

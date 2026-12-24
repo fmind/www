@@ -37,10 +37,6 @@ var (
 	}
 )
 
-type writerInfraError struct{ msg string }
-
-func (e writerInfraError) Error() string { return e.msg }
-
 func hasControlChars(s string) bool {
 	for _, r := range s {
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
@@ -289,11 +285,11 @@ func buildNewsWriterPrompt(rules string, existing []site.NewsItem, facts []map[s
 
 func runNewsWriter(ctx context.Context, prompt string) (map[string]any, error) {
 	if len(prompt) > newsPromptLimit {
-		return nil, writerInfraError{msg: "the writer prompt is too long; draft fewer links at once"}
+		return nil, errors.New("the writer prompt is too long; draft fewer links at once")
 	}
 	emptyDir, err := os.MkdirTemp("", "news-writer-*")
 	if err != nil {
-		return nil, writerInfraError{msg: fmt.Sprintf("create writer sandbox dir: %v", err)}
+		return nil, fmt.Errorf("create writer sandbox dir: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(emptyDir) }()
 	settings := `{"allowNonWorkspaceAccess":false,"permissions":{"deny":["read_file(*)","write_file(*)","command(*)","read_url(*)","execute_url(*)","mcp(*)"]}}`
@@ -304,7 +300,7 @@ func runNewsWriter(ctx context.Context, prompt string) (map[string]any, error) {
 	cmd.Stdin = nil
 	agyOut, err := cmd.Output()
 	if err != nil {
-		return nil, writerInfraError{msg: fmt.Sprintf("agy writer failed: %v", err)}
+		return nil, fmt.Errorf("agy writer failed: %w", err)
 	}
 	var env struct {
 		Status           *string        `json:"status"`
@@ -313,19 +309,19 @@ func runNewsWriter(ctx context.Context, prompt string) (map[string]any, error) {
 		StructuredOutput map[string]any `json:"structured_output"`
 	}
 	if err := json.Unmarshal(agyOut, &env); err != nil {
-		return nil, writerInfraError{msg: "the agy writer printed no JSON result"}
+		return nil, errors.New("the agy writer printed no JSON result")
 	}
 	if env.Status != nil && *env.Status != "SUCCESS" {
-		return nil, writerInfraError{msg: fmt.Sprintf("the agy writer did not succeed (status=%q)", *env.Status)}
+		return nil, fmt.Errorf("the agy writer did not succeed (status=%q)", *env.Status)
 	}
 	if env.FinishedReason != nil {
-		return nil, writerInfraError{msg: fmt.Sprintf("the agy writer stopped early (finished_reason=%q)", *env.FinishedReason)}
+		return nil, fmt.Errorf("the agy writer stopped early (finished_reason=%q)", *env.FinishedReason)
 	}
 	if len(env.DeniedActions) > 0 {
-		return nil, writerInfraError{msg: "the agy writer attempted a denied tool action; refusing untrusted output"}
+		return nil, errors.New("the agy writer attempted a denied tool action; refusing untrusted output")
 	}
 	if env.StructuredOutput == nil {
-		return nil, writerInfraError{msg: "the agy writer returned no structured output"}
+		return nil, errors.New("the agy writer returned no structured output")
 	}
 	return env.StructuredOutput, nil
 }

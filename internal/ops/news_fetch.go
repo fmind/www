@@ -255,6 +255,16 @@ func isShortenerHost(rawURL string) bool {
 	return ok
 }
 
+func checkDuplicateNewsURL(canon string, published, seen map[string]string) map[string]string {
+	if ed, ok := published[canon]; ok {
+		return map[string]string{"status": "duplicate", "url": canon, "edition": ed}
+	}
+	if _, ok := seen[canon]; ok {
+		return map[string]string{"status": "duplicate", "url": canon, "edition": "this batch"}
+	}
+	return nil
+}
+
 func prepareSingleNewsURL(ctx context.Context, client *http.Client, raw string, published, seen map[string]string) map[string]string {
 	canon, err := site.CanonicalizeURL(raw)
 	if err != nil {
@@ -275,11 +285,8 @@ func prepareSingleNewsURL(ctx context.Context, client *http.Client, raw string, 
 		canon = fc
 		fetched = true
 	}
-	if ed, ok := published[canon]; ok {
-		return map[string]string{"status": "duplicate", "url": canon, "edition": ed}
-	}
-	if _, ok := seen[canon]; ok {
-		return map[string]string{"status": "duplicate", "url": canon, "edition": "this batch"}
+	if dup := checkDuplicateNewsURL(canon, published, seen); dup != nil {
+		return dup
 	}
 	seen[canon] = canon
 	if !fetched {
@@ -288,12 +295,33 @@ func prepareSingleNewsURL(ctx context.Context, client *http.Client, raw string, 
 		if ferr != nil {
 			return map[string]string{"status": "fetch_error", "url": canon, "error": ferr.Error()}
 		}
+		if dup := deduplicateRedirectTarget(canon, finalURL, published, seen); dup != nil {
+			return dup
+		}
 	}
 	facts := ExtractNewsFacts(canon, finalURL, body)
 	if isSharedHost(canon) || (finalURL != "" && isSharedHost(finalURL)) {
 		facts["shared_host"] = "true"
 	}
 	return facts
+}
+
+func deduplicateRedirectTarget(canon, finalURL string, published, seen map[string]string) map[string]string {
+	if finalURL == "" {
+		return nil
+	}
+	fc, err := site.CanonicalizeURL(finalURL)
+	if err != nil {
+		return map[string]string{"status": "invalid", "url": canon, "error": "redirected to disallowed or invalid URL"}
+	}
+	if fc == canon {
+		return nil
+	}
+	if dup := checkDuplicateNewsURL(fc, published, seen); dup != nil {
+		return dup
+	}
+	seen[fc] = fc
+	return nil
 }
 
 // PrepareNews cleans, deduplicates, and fetches facts for pasted URLs using one shared HTTP client.

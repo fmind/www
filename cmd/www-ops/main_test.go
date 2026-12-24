@@ -57,3 +57,47 @@ func TestOpsCommandDispatch(t *testing.T) {
 		}
 	}
 }
+
+func TestOpsRepoChecksAndOfflineFailures(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+
+	// Offline repo verification commands succeed against live repo.
+	var out bytes.Buffer
+	verCmd := newCommand()
+	verCmd.Writer = &out
+	if err := verCmd.Run(t.Context(), []string{"www-ops", "version"}); err != nil {
+		t.Fatalf("default version failed: %v", err)
+	}
+	if strings.TrimSpace(out.String()) == "" {
+		t.Fatal("expected non-empty default version")
+	}
+	if err := newCommand().Run(t.Context(), []string{"www-ops", "check-images"}); err != nil {
+		t.Fatalf("check-images failed: %v", err)
+	}
+	if err := newCommand().Run(t.Context(), []string{"www-ops", "check-templ"}); err != nil {
+		t.Fatalf("check-templ failed: %v", err)
+	}
+
+	// Offline validation / missing-env failures fail closed without network calls.
+	t.Setenv("GITHUB_SHA", "")
+	t.Setenv("IMAGE_REF", "")
+	t.Setenv("PROJECT_ID", "INVALID PROJECT!")
+	offlineErrCases := [][]string{
+		{"www-ops", "deploy", "--check-head"},
+		{"www-ops", "deploy", "bad-ref", "bad-sha"},
+		{"www-ops", "verify-deployment"},
+		{"www-ops", "scan-deployed"},
+		{"www-ops", "image-smoke", filepath.Join(t.TempDir(), "missing.tar")},
+		{"www-ops", "news", "draft", "--date", "not-a-date", "https://example.com"},
+		{"www-ops", "news", "publish", "nonexistent-draft-id"},
+	}
+	for _, argv := range offlineErrCases {
+		if err := newCommand().Run(t.Context(), argv); err == nil {
+			t.Errorf("expected error for %v", argv)
+		}
+	}
+}

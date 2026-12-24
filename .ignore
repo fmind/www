@@ -7,7 +7,7 @@ mise.lock
 .mise/locks/
 infra/.terraform.lock.hcl
 infra/README.md
-scripts/build_fonts.py.lock
+scripts/build_*.py.lock
 assets/image-derivatives.json
 scripts/mcp_context_cost/measurement-package-lock.json
 *_templ.go

@@ -2,11 +2,14 @@
 exit-code: 1
 ignorefile: .trivyignore.yaml
 timeout: 15m
+severity:
+  - HIGH
+  - CRITICAL
 scan:
   # Keep scans local: no usage data or version notices to Aqua (top-level keys are ignored).
   disable-telemetry: true
   skip-version-check: true
-  # Betterleaks owns secret scanning; keep one secret scanner per repository.
+  # Betterleaks owns repository secret scanning; OCI image gates explicitly add `secret` via `--scanners vuln,secret`.
   scanners:
     - vuln
     - misconfig

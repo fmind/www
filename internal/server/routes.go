@@ -109,7 +109,7 @@ func (a *App) routeRequest(w http.ResponseWriter, r *http.Request, meta requestM
 	if a.handleInfraRoute(w, r, meta) || a.handleSnapshotRoute(w, r, p) {
 		return
 	}
-	if target, ok := legacyRedirects[p]; ok {
+	if target, ok := legacyRedirects[strings.TrimSuffix(p, "/")]; ok {
 		redirect301(w, r, target)
 		return
 	}

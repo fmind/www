@@ -14,6 +14,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/fmind/www/internal/site"
 )
 
@@ -209,8 +211,11 @@ func TestExtractServingRevisionsAndSmokeParsers(t *testing.T) {
 			},
 		},
 	})
-	if err != nil || !slices.Equal(revs, []string{"www-a", "www-b"}) {
-		t.Fatalf("ExtractServingRevisions: %v err=%v", revs, err)
+	if err != nil {
+		t.Fatalf("ExtractServingRevisions err = %v", err)
+	}
+	if diff := cmp.Diff([]string{"www-a", "www-b"}, revs); diff != "" {
+		t.Fatalf("ExtractServingRevisions mismatch (-want +got):\n%s", diff)
 	}
 	if ref, err := ParseLoadedReference("Loaded image: www:latest\n"); err != nil || ref != "www:latest" {
 		t.Fatalf("ParseLoadedReference: %q err=%v", ref, err)

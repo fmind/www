@@ -91,6 +91,14 @@ var categoryRules = []categoryRule{
 	},
 }
 
+func normalizeNewsHost(rawURL string) (string, error) {
+	parsed, err := url.Parse(rawURL)
+	if err != nil || parsed.Hostname() == "" {
+		return "", fmt.Errorf("invalid URL %q", rawURL)
+	}
+	return strings.TrimPrefix(strings.TrimSuffix(strings.ToLower(parsed.Hostname()), "."), "www."), nil
+}
+
 // ClassifyMedium derives a deterministic medium from URL host/path without network I/O.
 func ClassifyMedium(rawURL string) string {
 	parsed, err := url.Parse(rawURL)
@@ -379,10 +387,9 @@ func ParseEdition(slug, text string) (NewsEdition, error) {
 		if words := len(strings.Fields(desc)); words > descriptionWordLimit {
 			return NewsEdition{}, fmt.Errorf("%s:%d: description has %d words; keep it to %d", slug, num, words, descriptionWordLimit)
 		}
-		parsedURL, _ := url.Parse(entry[2])
-		domain := ""
-		if parsedURL != nil {
-			domain = strings.TrimPrefix(parsedURL.Host, "www.")
+		domain, err := normalizeNewsHost(entry[2])
+		if err != nil {
+			return NewsEdition{}, fmt.Errorf("%s:%d: %w", slug, num, err)
 		}
 		items = append(items, NewsItem{
 			Title:       title,
@@ -532,15 +539,14 @@ type EditionNeighbours struct {
 // AdjacentEditions maps each slug to its older and newer neighbors in a newest-first slice.
 func AdjacentEditions(editions []NewsEdition) map[string]EditionNeighbours {
 	out := make(map[string]EditionNeighbours, len(editions))
+	var newer *NewsEdition
 	for i := range editions {
-		var older, newer *NewsEdition
+		var older *NewsEdition
 		if i+1 < len(editions) {
 			older = &editions[i+1]
 		}
-		if i > 0 {
-			newer = &editions[i-1]
-		}
 		out[editions[i].Slug] = EditionNeighbours{Older: older, Newer: newer}
+		newer = &editions[i]
 	}
 	return out
 }

@@ -180,7 +180,7 @@ func HighlightCode(code, language string) string {
 }
 
 func escapeCodeText(s string) string {
-	// Match Python html.escape(value, quote=False): escape &, <, > only.
+	// Escape &, <, and > for text nodes inside highlighted <code> spans.
 	s = strings.ReplaceAll(s, "&", "&amp;")
 	s = strings.ReplaceAll(s, "<", "&lt;")
 	s = strings.ReplaceAll(s, ">", "&gt;")

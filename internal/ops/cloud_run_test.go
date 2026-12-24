@@ -190,6 +190,32 @@ func TestDeployAndVerifyDeploymentFlows(t *testing.T) {
 		t.Fatalf("expected rollback cleanup on candidate failure, err=%v cleaned=%v", err, cleaned)
 	}
 
+	// Candidate tag cleanup must still get an uncanceled context when parent ctx is canceled.
+	calls = 0
+	var cleanupCtxErr error
+	var cleanupCalled bool
+	cancelCtx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cancelRunner := func(rctx context.Context, args []string) int {
+		for _, a := range args {
+			if after, ok := strings.CutPrefix(a, "--revision-suffix="); ok {
+				tag = after
+				rev = target.ServiceName + "-" + tag
+			}
+			if strings.HasPrefix(a, "--remove-tags=") {
+				cleanupCalled = true
+				cleanupCtxErr = rctx.Err()
+			}
+		}
+		return 0
+	}
+	if err := deployWithDeps(cancelCtx, img, commit, target, cancelRunner, describe, func(context.Context, string, time.Duration) error {
+		cancel()
+		return errors.New("canceled mid-verify")
+	}, noopPublic); err == nil || !cleanupCalled || cleanupCtxErr != nil {
+		t.Fatalf("expected uncanceled cleanup context, err=%v called=%v cleanupCtxErr=%v", err, cleanupCalled, cleanupCtxErr)
+	}
+
 	// VerifyDeployment happy & error.
 	env := map[string]string{
 		"REGION":       "europe-west1",

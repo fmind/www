@@ -54,14 +54,22 @@ func TestLighthouseHelpersAndRunWithDeps(t *testing.T) {
 	if err := requireSitemapPaths(t.Context(), srv.URL); err != nil {
 		t.Fatalf("requireSitemapPaths failed: %v", err)
 	}
-	done := make(chan error, 1)
+	done := make(chan struct{})
+	var waitErr error
 	var stderr bytes.Buffer
-	if err := waitLocalHealth(t.Context(), srv.URL+"/health", done, &stderr); err != nil {
+	if err := waitLocalHealth(t.Context(), srv.URL+"/health", done, &waitErr, &stderr); err != nil {
 		t.Fatalf("waitLocalHealth failed: %v", err)
 	}
-	done <- errors.New("exited")
-	if err := waitLocalHealth(t.Context(), srv.URL+"/missing", done, &stderr); err == nil {
+	waitErr = errors.New("exited")
+	close(done)
+	if err := waitLocalHealth(t.Context(), srv.URL+"/missing", done, &waitErr, &stderr); err == nil {
 		t.Error("waitLocalHealth should fail when server exits")
+	}
+	// Closing srvDone broadcasts completion so a subsequent stop() wait never deadlocks.
+	select {
+	case <-done:
+	default:
+		t.Fatal("expected broadcast close on srvDone so stop() does not deadlock")
 	}
 
 	// runAuditWithMedianFn retry passes on median 1.0.

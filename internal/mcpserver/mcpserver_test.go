@@ -8,10 +8,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 
 	"github.com/fmind/www/internal/site"
 )
@@ -125,8 +126,8 @@ func TestMCPContractAndStrictValidation(t *testing.T) {
 	for i, tool := range card.Tools {
 		gotOrder[i] = tool.Name
 	}
-	if !slices.Equal(gotOrder, wantOrder) {
-		t.Fatalf("server card tool order = %v, want %v", gotOrder, wantOrder)
+	if diff := cmp.Diff(wantOrder, gotOrder); diff != "" {
+		t.Fatalf("server card tool order mismatch (-want +got):\n%s", diff)
 	}
 
 	// Host & Origin guards + POST-only 405 + Sec-Fetch-Site via CrossOriginProtection.

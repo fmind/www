@@ -1,0 +1,141 @@
+{
+  "counts": {
+    "broken": 0,
+    "implemented": 10,
+    "skipped": 0,
+    "todo": 0,
+    "total": 10
+  },
+  "formats": [
+    "json",
+    "markdown"
+  ],
+  "modules": [
+    {
+      "counts": {
+        "broken": 0,
+        "implemented": 3,
+        "skipped": 0,
+        "todo": 0,
+        "total": 3
+      },
+      "json": "json/content.json",
+      "markdown": "content.md",
+      "slug": "content",
+      "summary": "Markdown content negotiation, schema-validated JSON APIs, feeds, and AST-rendered article HTML integrity.",
+      "title": "Content, Feeds & API Contracts"
+    },
+    {
+      "counts": {
+        "broken": 0,
+        "implemented": 4,
+        "skipped": 0,
+        "todo": 0,
+        "total": 4
+      },
+      "json": "json/http-security.json",
+      "markdown": "http-security.md",
+      "slug": "http-security",
+      "summary": "Security headers, host canonicalization, static confinement, policy endpoints, and cookieless telemetry.",
+      "title": "HTTP & Security Contracts"
+    },
+    {
+      "counts": {
+        "broken": 0,
+        "implemented": 3,
+        "skipped": 0,
+        "todo": 0,
+        "total": 3
+      },
+      "json": "json/mcp.json",
+      "markdown": "mcp.md",
+      "slug": "mcp",
+      "summary": "POST-only Streamable HTTP transport, cross-origin protection, strict argument validation, and read-only portfolio tools.",
+      "title": "MCP Server & Discovery"
+    }
+  ],
+  "open_items": [],
+  "schema_version": 1,
+  "tags": [
+    {
+      "counts": {
+        "broken": 0,
+        "implemented": 1,
+        "skipped": 0,
+        "todo": 0,
+        "total": 1
+      },
+      "tag": "agents"
+    },
+    {
+      "counts": {
+        "broken": 0,
+        "implemented": 1,
+        "skipped": 0,
+        "todo": 0,
+        "total": 1
+      },
+      "tag": "api"
+    },
+    {
+      "counts": {
+        "broken": 0,
+        "implemented": 3,
+        "skipped": 0,
+        "todo": 0,
+        "total": 3
+      },
+      "tag": "content"
+    },
+    {
+      "counts": {
+        "broken": 0,
+        "implemented": 3,
+        "skipped": 0,
+        "todo": 0,
+        "total": 3
+      },
+      "tag": "http"
+    },
+    {
+      "counts": {
+        "broken": 0,
+        "implemented": 3,
+        "skipped": 0,
+        "todo": 0,
+        "total": 3
+      },
+      "tag": "mcp"
+    },
+    {
+      "counts": {
+        "broken": 0,
+        "implemented": 1,
+        "skipped": 0,
+        "todo": 0,
+        "total": 1
+      },
+      "tag": "privacy"
+    },
+    {
+      "counts": {
+        "broken": 0,
+        "implemented": 6,
+        "skipped": 0,
+        "todo": 0,
+        "total": 6
+      },
+      "tag": "security"
+    },
+    {
+      "counts": {
+        "broken": 0,
+        "implemented": 1,
+        "skipped": 0,
+        "todo": 0,
+        "total": 1
+      },
+      "tag": "validation"
+    }
+  ]
+}

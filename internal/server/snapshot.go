@@ -312,7 +312,7 @@ func SecurityPolicy() []byte {
 		"# Security contact information for " + host + " (" + site.SiteMetadata.Name + ")",
 		"# Spec: https://www.rfc-editor.org/rfc/rfc9116",
 		"",
-		"Contact: mailto:" + site.SiteMetadata.Email,
+		"Contact: mailto:" + site.SecurityEmail,
 		"Expires: " + timestamp,
 		"Preferred-Languages: en,fr",
 		"Canonical: " + site.SiteMetadata.SiteURL + "/.well-known/security.txt",

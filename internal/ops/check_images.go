@@ -250,7 +250,7 @@ func CheckImageDerivatives(rootDir, lockPath string) error {
 		return err
 	}
 	var doc lockDocument
-	if err := json.Unmarshal(rawLock, &doc); err != nil {
+	if err := json.Unmarshal(rawLock, &doc, json.RejectUnknownMembers(true)); err != nil {
 		return fmt.Errorf("parse %s: %w", lockPath, err)
 	}
 	if doc.Version != expectedLockVer {

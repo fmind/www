@@ -13,7 +13,6 @@ REPOSITORY = "app"
 SERVICE_NAME = "www-fmind-dev"
 REGION = "europe-west1"
 TRIVY_NO_PROGRESS = "true"
-TRIVY_CONFIG = "trivy.yaml"
 
 [vars]
 govulncheck_version = "v1.11.0"
@@ -54,7 +53,7 @@ node = "26.15.1"
 "npm:lighthouse" = "13.5.0"
 "npm:playwright" = "1.65.1"
 opentofu = "1.13.9"
-# Used implicitly by arbitre (check:actions) to lint workflow run: scripts.
+# Used implicitly by arbitre (check) to lint workflow run: scripts.
 shellcheck = "0.12.0"
 terraform-docs = "0.25.1"
 tflint = "0.66.0"
@@ -69,30 +68,23 @@ run = [
   "mise run check",
   "mise run build:css",
   "mise run --skip-deps test",
-  "mise run build:binary",
+  "mise run build",
 ]
 
-[tasks.qualify]
-description = "Check, scan, build CSS, test, build/scan/smoke the image, and exercise browser contracts"
-run = [
-  "mise run check",
-  "mise run check:network",
-  "mise run build:css",
-  "mise run --skip-deps test",
-  "mise run check:image",
-  "mise run test:image",
-  "mise run build:binary",
-  "mise run --skip-deps test:browser",
-]
-
-[tasks."build:binary"]
+[tasks.build]
 description = "Build the local www server binary"
 depends = ["build:templ"]
 run = 'mkdir -p tmp && ver="$(go run ./cmd/www-ops version)" && go build -trimpath -ldflags="-X main.version=$ver" -o tmp/www ./cmd/www'
 
 [tasks."build:branding"]
 description = "Rebuild navigation, favicons, vCard avatar, and social preview from the public masters"
-sources = ["static/logo.png", "static/banner.png", "static/img/avatar.webp", "scripts/build_branding.py"]
+sources = [
+  "static/logo.png",
+  "static/banner.png",
+  "static/img/avatar.webp",
+  "scripts/build_branding.py",
+  "scripts/build_branding.py.lock",
+]
 outputs = [
   "static/favicon.ico",
   "static/img/logo.webp",
@@ -100,7 +92,7 @@ outputs = [
   "static/img/avatar-vcard.jpg",
   "static/img/favicons/*.png",
 ]
-run = "uv run --script scripts/build_branding.py"
+run = "uv run --locked --script scripts/build_branding.py"
 
 [tasks."build:css"]
 description = "Compile and minify Tailwind CSS"
@@ -108,20 +100,29 @@ sources = ["assets/css/input.css", "internal/templates/**/*.templ"]
 outputs = ["static/dist/styles.css"]
 run = "{{vars.tailwind}} --minify"
 
+[tasks."build:fonts"]
+description = "Rebuild self-hosted WOFF2 font subsets from pinned upstream releases"
+sources = ["scripts/build_fonts.py", "scripts/build_fonts.py.lock"]
+outputs = [
+  "static/fonts/GoogleSans-Variable.woff2",
+  "static/fonts/GoogleSansCode-Variable.woff2",
+]
+run = "uv run --locked --script scripts/build_fonts.py"
+
 [tasks."build:image"]
 description = "Build the IMAGE_PLATFORM production OCI image as a local archive"
 run = 'mkdir -p tmp && docker buildx build --platform "$IMAGE_PLATFORM" --target runner --tag "$APP_NAME:local" --output "type=docker,dest=$IMAGE_ARCHIVE" .'
 
 [tasks."build:images"]
 description = "Generate changed or missing article image derivatives"
-sources = ["static/img/articles/**/*", "scripts/build_images.py"]
+sources = ["static/img/articles/**/*", "scripts/build_images.py", "scripts/build_images.py.lock"]
 outputs = ["assets/image-derivatives.json"]
-run = "uv run --script scripts/build_images.py"
+run = "uv run --locked --script scripts/build_images.py"
 
 [tasks."build:portrait"]
 description = "Export a public portrait without personal metadata from a private JPEG master"
 raw_args = true
-run = "uv run --script scripts/build_portrait.py"
+run = "uv run --locked --script scripts/build_portrait.py"
 
 [tasks."build:templ"]
 description = "Generate Go code from templ templates"
@@ -130,37 +131,35 @@ outputs = ["internal/templates/*_templ.go"]
 run = "templ generate"
 
 [tasks.check]
-description = "Run all offline static checks in parallel"
-depends = [
-  "check:actions",
-  "check:format",
-  "check:images",
-  "check:leaks",
-  "check:links:local",
-  "check:lint",
-  "check:tasks",
-  "check:typos",
-]
-
-[tasks."check:network"]
-description = "Run checks that require network access"
-depends = ["check:scan", "check:tofu", "vuln"]
-
-[tasks."check:actions"]
-description = "Lint GitHub Actions workflows and Dependabot config (arbitre)"
-run = ["arbitre --strict-exit"]
-
-[tasks."check:format"]
-description = "Check formatting, generated templ output, Go module integrity, and generated OpenTofu docs"
+description = "Run all offline static checks"
+output = "summary"
+env = { MISE_LOCKED_SCOPES = "project" }
 run = [
   "templ fmt -fail internal/templates",
   "go run ./cmd/www-ops check-templ",
+  "golangci-lint config verify",
   "golangci-lint fmt --diff",
+  "golangci-lint run ./...",
   "go mod tidy -diff",
   "go mod verify",
   "dprint check",
   "tofu -chdir=infra fmt -check -recursive",
   "terraform-docs infra --output-check",
+  "hadolint Dockerfile",
+  "go run ./cmd/www-ops check-images",
+  "uv lock --check --offline --script scripts/build_branding.py",
+  "uv lock --check --offline --script scripts/build_fonts.py",
+  "uv lock --check --offline --script scripts/build_images.py",
+  "uv lock --check --offline --script scripts/build_portrait.py",
+  "mise tasks validate",
+  "mise lock --check",
+  "lefthook validate",
+  "lychee --offline --include-fragments --no-progress {{vars.lychee_args}}",
+  "typos content/articles content/news AGENTS.md README.md SECURITY.md .agents claims/CONTEXT.md internal/site/agent_skills internal/sites/sources.md internal/sites/mcp_context_cost/sources.md",
+  "arbitre --strict-exit",
+  "betterleaks config check --config .betterleaks.toml",
+  "betterleaks git --config .betterleaks.toml --redact=100 --max-commits=100 --no-banner",
+  "betterleaks fs . --config .betterleaks.toml --redact=100 --no-banner",
 ]
 
 [tasks."check:image"]
@@ -177,47 +176,19 @@ description = "Scan an immutable remote image digest with Trivy"
 raw_args = true
 run = "trivy image --platform linux/amd64 {{vars.trivy_image_gate}}"
 
-[tasks."check:images"]
-description = "Validate article image derivatives without changing files"
-run = "go run ./cmd/www-ops check-images"
-
-[tasks."check:leaks"]
-description = "Audit recent commits and the working tree for leaked secrets (betterleaks)"
-wait_for = ["check:tofu"]
-run = [
-  "betterleaks config check --config .betterleaks.toml",
-  "betterleaks git --config .betterleaks.toml --redact=100 --max-commits=100 --no-banner",
-  "betterleaks fs . --config .betterleaks.toml --redact=100 --no-banner",
-]
-
 [tasks."check:links"]
 description = "Check publication, portfolio, and documentation links"
 run = "lychee {{vars.lychee_args}}"
 
-[tasks."check:links:local"]
-description = "Check local file links and Markdown anchors offline (lychee)"
-run = "lychee --offline --include-fragments --no-progress {{vars.lychee_args}}"
-
-[tasks."check:lint"]
-description = "Lint Go sources (golangci-lint) and Dockerfile (hadolint)"
-wait_for = ["check:format"]
-run = [
-  "golangci-lint config verify",
-  "golangci-lint run ./...",
-  "hadolint Dockerfile",
-]
+[tasks."check:network"]
+description = "Run checks that require network access"
+depends = ["check:scan", "check:tofu", "vuln"]
 
 [tasks."check:scan"]
 description = "Scan Dockerfile and infrastructure for misconfigurations (trivy config)"
 env.TF_VAR_billing_account = "000000-AAAAAA-000000"
 env.TF_VAR_budget_shared_project_numbers = "[]"
-run = "trivy config --severity LOW,MEDIUM,HIGH,CRITICAL --skip-dirs tmp ."
-
-[tasks."check:tasks"]
-description = "Validate the mise task graph, lockfile, and Lefthook configuration"
-output = "summary"
-env = { MISE_LOCKED_SCOPES = "project" }
-run = ["mise tasks validate", "mise lock --check", "lefthook validate"]
+run = "trivy config --config trivy.yaml --severity LOW,MEDIUM,HIGH,CRITICAL --skip-dirs tmp ."
 
 [tasks."check:tofu"]
 description = "Validate, lint, and test the OpenTofu configuration"
@@ -230,9 +201,11 @@ run = [
   "tflint --chdir=infra",
 ]
 
-[tasks."check:typos"]
-description = "Check article, skill, and repository prose for spelling mistakes"
-run = "typos content/articles content/news AGENTS.md README.md SECURITY.md .agents internal/site/agent_skills internal/sites/sources.md internal/sites/mcp_context_cost/sources.md"
+[tasks.claims]
+description = "Regenerate living specifications under claims/"
+depends = ["build:templ", "build:css"]
+env.TZ = "UTC"
+run = "go tool go-claims generate -race ./..."
 
 [tasks.clean]
 description = "Remove build artifacts, caches, and coverage files"
@@ -244,39 +217,19 @@ raw_args = true
 run = "go run ./cmd/www-ops deploy"
 
 [tasks.format]
-description = "Format all sources and documents"
-depends = ["format:dprint", "format:templ", "format:go", "format:tofu"]
-
-[tasks."format:dprint"]
-description = "Format JSON, Markdown, TOML, YAML, and JS with dprint, or only the given files"
-run = "dprint fmt --allow-no-files"
-
-[tasks."format:go"]
-description = "Format Go sources and sort imports (golangci-lint fmt)"
-wait_for = ["format:templ"]
-usage = 'arg "[files]..." default="./..."'
-run = '''
-set -eu
-eval "set -- ${usage_files:-}"
-golangci-lint fmt -- "$@"
-'''
-
-[tasks."format:templ"]
-description = "Format templ sources and regenerate *_templ.go files"
-run = ["templ fmt internal/templates", "templ generate"]
-
-[tasks."format:tofu"]
-description = "Format OpenTofu configuration, or only the given files"
-usage = 'arg "[files]..." default="infra"'
-run = '''
-set -eu
-eval "set -- ${usage_files:-}"
-tofu fmt -recursive -- "$@"
-'''
+description = "Format Go, templ, OpenTofu, docs, and config files"
+run = [
+  "templ fmt internal/templates",
+  "templ generate",
+  "golangci-lint fmt",
+  "tofu fmt -recursive infra",
+  "dprint fmt --allow-no-files",
+]
 
 [tasks.install]
-description = "Install locked Go, hook, and browser dependencies"
-depends = ["install:go", "install:browser"]
+description = "Download Go modules, install Git hooks, and install Chromium"
+depends = ["install:browser"]
+run = ["go mod download", "lefthook install"]
 
 [tasks."install:browser"]
 description = "Install the Chromium version used by browser and Lighthouse tests"
@@ -286,34 +239,43 @@ run = "playwright install chromium"
 description = "Install pinned Firefox and WebKit (requires their Linux system libraries)"
 run = "playwright install firefox webkit"
 
-[tasks."install:go"]
-description = "Download Go modules and install Git hooks"
-run = ["go mod download", "lefthook install"]
+[tasks.qualify]
+description = "Check, scan, build CSS, test, build/scan/smoke the image, and exercise browser contracts"
+run = [
+  "mise run check",
+  "mise run check:network",
+  "mise run build:css",
+  "mise run --skip-deps test",
+  "mise run check:image",
+  "mise run test:image",
+  "mise run build",
+  "mise run --skip-deps test:browser",
+]
 
 [tasks.test]
-description = "Run offline Go tests with the race detector"
+description = "Run offline Go tests and verify claims/ drift in one pass"
 depends = ["build:templ", "build:css"]
 env.TZ = "UTC"
-run = "gotestsum --format pkgname --format-hide-empty-pkg -- -race -count=1 -shuffle=on ./..."
+run = "gotestsum --format pkgname --format-hide-empty-pkg --raw-command -- go tool go-claims check -test-json -race ./... -- -shuffle=on"
 
 [tasks."test:browser"]
 description = "Exercise navigation, articles, and calculators in Chromium"
-depends = ["build:css", "build:binary"]
+depends = ["build:css", "build"]
 run = "{{vars.playwright}} tests/playwright.config.cjs"
 
 [tasks."test:browser:cross"]
 description = "Smoke-test portfolio and contact journeys in Firefox and WebKit"
-depends = ["build:css", "build:binary"]
+depends = ["build:css", "build"]
 run = "{{vars.playwright}} tests/playwright.cross.config.cjs"
+
+[tasks."test:deployed"]
+description = "Verify IMAGE_REF and GITHUB_SHA own ready production traffic and public health"
+run = "go run ./cmd/www-ops verify-deployment"
 
 [tasks."test:image"]
 description = "Smoke-test the already-built production OCI archive or remote digest"
 raw_args = true
 run = "go run ./cmd/www-ops image-smoke"
-
-[tasks."test:deployed"]
-description = "Verify IMAGE_REF and GITHUB_SHA own ready production traffic and public health"
-run = "go run ./cmd/www-ops verify-deployment"
 
 [tasks."test:lighthouse"]
 description = "Run the manual Lighthouse qualification matrix with an already-installed Chromium"
@@ -331,10 +293,9 @@ run = ["go get -u ./...", "go mod tidy"]
 
 [tasks.vuln]
 description = "Scan Go dependencies, stdlib, and mise npm tool locks for known vulnerabilities (requires network)"
-wait_for = ["check:format"]
 run = [
   "go run golang.org/x/vuln/cmd/govulncheck@{{vars.govulncheck_version}} ./...",
-  "trivy fs --severity HIGH,CRITICAL --scanners vuln .mise/locks",
+  "trivy fs --config trivy.yaml --severity HIGH,CRITICAL --scanners vuln .mise/locks",
 ]
 
 [tasks.watch]

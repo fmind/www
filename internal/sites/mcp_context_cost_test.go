@@ -1,33 +1,34 @@
 package sites
 
 import (
-	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/go-cmp/cmp"
 )
 
 func TestParseMCPContextQueryAndView(t *testing.T) {
 	t.Parallel()
 
 	servers, reqs, errs := ParseMCPContextQuery(Query{})
-	if !slices.Equal(servers, MCPServerIDs) || reqs != MCPDefaultRequests || len(errs) != 0 {
-		t.Fatalf("empty query = (%v, %d, %v)", servers, reqs, errs)
+	if diff := cmp.Diff(MCPServerIDs, servers); diff != "" || reqs != MCPDefaultRequests || len(errs) != 0 {
+		t.Fatalf("empty query = (%v, %d, %v)\nservers (-want +got):\n%s", servers, reqs, errs, diff)
 	}
 
 	servers, reqs, errs = ParseMCPContextQuery(Query{"server": {"github", "unknown"}, "requests": {"250"}})
-	if !slices.Equal(servers, []string{"github"}) || reqs != 250 || len(errs) != 1 || !strings.Contains(errs[0], "Unknown MCP servers were ignored") {
-		t.Fatalf("partial unknown query = (%v, %d, %v)", servers, reqs, errs)
+	if diff := cmp.Diff([]string{"github"}, servers); diff != "" || reqs != 250 || len(errs) != 1 || !strings.Contains(errs[0], "Unknown MCP servers were ignored") {
+		t.Fatalf("partial unknown query = (%v, %d, %v)\nservers (-want +got):\n%s", servers, reqs, errs, diff)
 	}
 
 	servers, reqs, errs = ParseMCPContextQuery(Query{"server": {"unknown"}, "requests": {"0"}})
-	if !slices.Equal(servers, MCPServerIDs) || reqs != MCPDefaultRequests || len(errs) != 2 {
-		t.Fatalf("all-unknown + bad req = (%v, %d, %v)", servers, reqs, errs)
+	if diff := cmp.Diff(MCPServerIDs, servers); diff != "" || reqs != MCPDefaultRequests || len(errs) != 2 {
+		t.Fatalf("all-unknown + bad req = (%v, %d, %v)\nservers (-want +got):\n%s", servers, reqs, errs, diff)
 	}
 
 	servers, reqs, errs = ParseMCPContextQuery(Query{"requests": {"500"}})
-	if !slices.Equal(servers, MCPServerIDs) || reqs != 500 || len(errs) != 1 || !strings.Contains(errs[0], "Select at least one") {
-		t.Fatalf("missing servers with requests = (%v, %d, %v)", servers, reqs, errs)
+	if diff := cmp.Diff(MCPServerIDs, servers); diff != "" || reqs != 500 || len(errs) != 1 || !strings.Contains(errs[0], "Select at least one") {
+		t.Fatalf("missing servers with requests = (%v, %d, %v)\nservers (-want +got):\n%s", servers, reqs, errs, diff)
 	}
 
 	for _, bad := range [][]string{{"-5"}, {"abc"}, {"1", "2"}, {strings.Repeat("9", 13)}, {"999999999"}} {

@@ -26,8 +26,16 @@ func TestCheckImagesErrorPaths(t *testing.T) {
 	}
 	// Missing image dir.
 	validLock := filepath.Join(dir, "ok.json")
-	if err := os.WriteFile(validLock, []byte(`{"version":2,"recipe":{"algorithm":"pillow-webp-bicubic-no-upscale-v1","method":6,"quality":75},"widths":[800,1280],"quality":75,"sources":{}}`), 0o644); err != nil {
+	if err := os.WriteFile(validLock, []byte(`{"version":2,"recipe":{"algorithm":"pillow-webp-bicubic-no-upscale-v1","method":6,"quality":75},"widths":[800,1280],"sources":{}}`), 0o644); err != nil {
 		t.Fatal(err)
+	}
+	// Unknown top-level key rejected strictly like scripts/build_images.py.
+	unknownKeyLock := filepath.Join(dir, "unknown.json")
+	if err := os.WriteFile(unknownKeyLock, []byte(`{"version":2,"recipe":{"algorithm":"pillow-webp-bicubic-no-upscale-v1","method":6,"quality":75},"widths":[800,1280],"quality":75,"sources":{}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckImageDerivatives(dir, unknownKeyLock); err == nil {
+		t.Error("expected unknown top-level key in derivative lock to fail")
 	}
 	if err := CheckImageDerivatives(filepath.Join(dir, "nope"), validLock); err == nil {
 		t.Error("expected missing root dir error")
@@ -90,40 +98,42 @@ func TestScanDeployedEdgeCasesAndDefaultRunner(t *testing.T) {
 	// ScanDeployedRevisions with Trivy error and unpinned digest.
 	outDir := t.TempDir()
 	digest := "sha256:" + strings.Repeat("f", 64)
+	validRev := "www-fmind-dev-00001"
+	validImg := "europe-west1-docker.pkg.dev/www-fmind-dev/app/www-fmind-dev@" + digest
+	trivyCalled := false
 	runner := func(_ context.Context, args []string, _ bool, _ []string) (string, string, int, error) {
 		switch {
 		case args[0] == "gcloud" && args[2] == "services":
 			return mustJSON(map[string]any{
-				"status": map[string]any{"traffic": []any{map[string]any{"revisionName": "www-1", "percent": 100}}},
+				"status": map[string]any{"traffic": []any{map[string]any{"revisionName": validRev, "percent": 100}}},
 			}), "", 0, nil
 		case args[0] == "gcloud" && args[2] == "revisions":
-			return mustJSON(map[string]any{
-				"spec": map[string]any{"containers": []any{map[string]any{"image": "europe-west1-docker.pkg.dev/www-fmind-dev/app/www@" + digest}}},
-			}), "", 0, nil
+			return validImg + "\n", "", 0, nil
 		case args[0] == "trivy":
+			trivyCalled = true
 			return "", "scan boom", 2, errors.New("exit 2")
 		default:
 			return "", "", 1, errors.New("unexpected")
 		}
 	}
-	if err := ScanDeployedRevisions(t.Context(), DeploymentTarget{Region: "europe-west1", ProjectID: "www-fmind-dev", Repository: "app", ServiceName: "www-fmind-dev"}, outDir, runner); err == nil {
-		t.Error("expected scan failure when trivy returns error")
+	err = ScanDeployedRevisions(t.Context(), DeploymentTarget{Region: "europe-west1", ProjectID: "www-fmind-dev", Repository: "app", ServiceName: "www-fmind-dev"}, outDir, runner)
+	if !trivyCalled || err == nil || !strings.Contains(err.Error(), "exit 2") {
+		t.Errorf("expected trivy to run and fail, called=%t err=%v", trivyCalled, err)
 	}
 	unpinnedRunner := func(_ context.Context, args []string, _ bool, _ []string) (string, string, int, error) {
 		switch {
 		case args[0] == "gcloud" && args[2] == "services":
 			return mustJSON(map[string]any{
-				"status": map[string]any{"traffic": []any{map[string]any{"revisionName": "www-1", "percent": 100}}},
+				"status": map[string]any{"traffic": []any{map[string]any{"revisionName": validRev, "percent": 100}}},
 			}), "", 0, nil
 		case args[0] == "gcloud" && args[2] == "revisions":
-			return mustJSON(map[string]any{
-				"spec": map[string]any{"containers": []any{map[string]any{"image": "europe-west1-docker.pkg.dev/www-fmind-dev/app/www:latest"}}},
-			}), "", 0, nil
+			return "europe-west1-docker.pkg.dev/www-fmind-dev/app/www-fmind-dev:latest\n", "", 0, nil
 		default:
 			return "", "", 1, errors.New("unexpected")
 		}
 	}
-	if err := ScanDeployedRevisions(t.Context(), DeploymentTarget{Region: "europe-west1", ProjectID: "www-fmind-dev", Repository: "app", ServiceName: "www-fmind-dev"}, outDir, unpinnedRunner); err == nil {
-		t.Error("expected unpinned digest rejection")
+	err = ScanDeployedRevisions(t.Context(), DeploymentTarget{Region: "europe-west1", ProjectID: "www-fmind-dev", Repository: "app", ServiceName: "www-fmind-dev"}, outDir, unpinnedRunner)
+	if err == nil || !strings.Contains(err.Error(), "unexpected image") {
+		t.Errorf("expected unpinned digest rejection, got %v", err)
 	}
 }

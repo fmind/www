@@ -27,7 +27,7 @@ Personal website and portfolio for [Médéric Hurier (Fmind)](https://www.fmind.
 ## Commands
 
 - **Fast loop**: `mise run build:css` once, then `go test -race ./internal/<pkg>`.
-- **Format and offline checks**: `mise run format` and `mise run check` (online scans run via `mise run vuln` and `mise run check:network`).
+- **Format and offline checks**: `mise run format`, `mise run claims` (when changing specs under `claims/`), and `mise run check` (online scans run via `mise run vuln` and `mise run check:network`).
 - **Targeted suites**: `mise run check:links`, `mise run test:browser:cross`, or `mise run test:lighthouse:local` when affected.
 - **Offline gate**: `mise run all` (offline checks, CSS build, Go tests, and local binary build).
 - **Full pre-deploy gate**: `mise run qualify` in the foreground with zero warnings (copy `mise.local.toml` with `IMAGE_PLATFORM = "linux/arm64"` into ARM64 worktrees so `build:image` avoids QEMU crashes).
@@ -36,6 +36,6 @@ Personal website and portfolio for [Médéric Hurier (Fmind)](https://www.fmind.
 ## Layout
 
 - **`cmd/` & `internal/`**: HTTP server (`cmd/www`), ops CLI (`cmd/www-ops`), site content/news/discovery (`internal/site/`), decision tools (`internal/sites/`), `templ` views (`internal/templates/`), MCP server (`internal/mcpserver/`), HTTP routing/middleware (`internal/server/`), and ops checks (`internal/ops/`).
-- **`tests/`, `content/`, & `assets/`**: Playwright browser tests, authoritative articles and daily news, and source CSS/media locks.
+- **`claims/`, `tests/`, `content/`, & `assets/`**: Executable living specifications (`go-claims`), Playwright browser tests, authoritative articles and daily news, and source CSS/media locks.
 - **`scripts/` & `infra/`**: Offline PEP 723 font/image builders (`scripts/build_*.py`; excluded from the runtime image) and OpenTofu GCP configuration.
 - **`.agents/skills/` & policies**: Repo workflows (`article`, `news`, `site`, `www-infra`, `release`, `website-analytics`, `finops-analytics`), [README.md](README.md), and [SECURITY.md](SECURITY.md).

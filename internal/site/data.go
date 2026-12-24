@@ -13,6 +13,7 @@ const (
 	WorkCity        = "Luxembourg"
 	WorkCountry     = "Luxembourg"
 	WorkCountryCode = "LU"
+	SecurityEmail   = "github@fmind.dev"
 )
 
 // Languages lists spoken languages as ISO code and English label pairs.

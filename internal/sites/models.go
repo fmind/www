@@ -41,24 +41,6 @@ func (p NodePrice) Committed() bool {
 	return p.Plan == BillingCUD1Y || p.Plan == BillingCUD3Y
 }
 
-// NamedInt pairs a string key with an integer value for ordered JSON serialization.
-type NamedInt struct {
-	Key   string
-	Value int
-}
-
-// NamedFloat pairs a string key with a float value for ordered JSON serialization.
-type NamedFloat struct {
-	Key   string
-	Value float64
-}
-
-// NamedString pairs two strings.
-type NamedString struct {
-	Key   string
-	Value string
-}
-
 // FrontierModel describes one open-weight model catalog entry.
 type FrontierModel struct {
 	ID                     string              `json:"id"`
