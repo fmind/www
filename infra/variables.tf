@@ -83,23 +83,6 @@ variable "image_uri" {
   default     = "us-docker.pkg.dev/cloudrun/container/hello"
 }
 
-variable "elec_image_uri" {
-  description = "The Docker image URI for the elec.fmind.dev Cloud Run service (initial create; subsequent rollouts are managed out-of-band)."
-  type        = string
-  default     = "us-docker.pkg.dev/cloudrun/container/hello"
-}
-
-variable "elec_enedis_env" {
-  description = "Enedis environment for elec.fmind.dev (sandbox or production)."
-  type        = string
-  default     = "sandbox"
-
-  validation {
-    condition     = contains(["sandbox", "production"], var.elec_enedis_env)
-    error_message = "elec_enedis_env must be either sandbox or production."
-  }
-}
-
 variable "monthly_budget_eur" {
   description = "Monthly gross-cost alert threshold for this project in EUR"
   type        = number

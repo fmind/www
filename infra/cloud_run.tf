@@ -41,9 +41,10 @@ resource "google_cloud_run_v2_service" "web" {
       }
       resources {
         limits = {
-          # The Go server idles near 59 MiB and stays around 80-108 MiB under
-          # concurrent load with pooled gzip. 256Mi leaves comfortable headroom
-          # without over-allocating memory on Cloud Run.
+          # With GOMEMLIMIT=210MiB and GOMAXPROCS=1, the Go server idles near
+          # 76 MiB RSS, peaks near 97 MiB (VmHWM), and settles near 83 MiB at
+          # concurrency 64 with pooled gzip (~1,858 req/s mixed HTML/JSON/MCP).
+          # 256Mi leaves comfortable headroom without over-allocating memory.
           cpu    = "1"
           memory = "256Mi"
         }

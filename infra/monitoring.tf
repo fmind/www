@@ -37,7 +37,7 @@ resource "google_monitoring_notification_channel" "email" {
 # misconfigured) and, with validate_ssl, report each certificate's remaining days.
 resource "google_monitoring_uptime_check_config" "health" {
   display_name = "Uptime - ${var.service_name} /health"
-  # Match Cloud Run's 60s startup probe budget so a scale-to-zero cold start does not page.
+  # Cover Cloud Run's 30s startup probe budget (60s probe timeout for cold-start variance).
   timeout = "60s"
   period  = "300s" # every 5 minutes
 
@@ -66,7 +66,7 @@ resource "google_monitoring_uptime_check_config" "health" {
 # probe because the followed hop answers 200).
 resource "google_monitoring_uptime_check_config" "apex" {
   display_name = "Uptime - ${var.service_name} apex redirect"
-  # Match Cloud Run's 60s startup probe budget (apex also follows a 301 to www).
+  # Cover Cloud Run's 30s startup probe budget (60s probe timeout for cold-start variance; apex follows 301 to www).
   timeout = "60s"
   period  = "300s"
 
@@ -93,7 +93,7 @@ resource "google_monitoring_uptime_check_config" "apex" {
 # and reports time_until_ssl_cert_expires directly.
 resource "google_monitoring_uptime_check_config" "mta_sts" {
   display_name = "Uptime - ${var.service_name} mta-sts"
-  # Match Cloud Run's 60s startup probe budget so a scale-to-zero cold start does not page.
+  # Cover Cloud Run's 30s startup probe budget (60s probe timeout for cold-start variance).
   timeout = "60s"
   period  = "300s"
 
