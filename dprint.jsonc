@@ -17,6 +17,6 @@
     "npm:@dprint/json@0.28.3@85421bfb013d2cc571e8c8025d614d5655783c5864c2f57d451cec3ed51fb402",
     "npm:@dprint/markdown@0.31.1@a7b9aa60d1bfbe0e565c4db70b896cb769a0bd4814969c4b762570e1c2a0bd5c",
     "npm:@dprint/toml@0.11.3@0b2a3a138bd23728e338c759e1c0e0b11f8920579eedd9883ea433e9376103ac",
-    "npm:@dprint/typescript@0.99.1@cfe5faa60ee86624eaa5d375147e27815af4f92f498092f0fb183717e24df691"
+    "npm:@dprint/typescript@0.104.2@fa64d65d0d9168304768d6418769d7ecefbb9567d37907b5a6a2e9c8f728f757"
   ]
 }
