@@ -15,7 +15,7 @@ GitHub comes exclusively from pushed benchmark commit [`8251908e`](https://githu
 
 The other measurements use official [Filesystem](https://github.com/modelcontextprotocol/servers/tree/main/src/filesystem), [Memory](https://github.com/modelcontextprotocol/servers/tree/main/src/memory), and [Playwright](https://github.com/microsoft/playwright-mcp) packages. `measurements.json` retains timestamps, package versions, tarball integrity, tool names, individual counts, server info, protocol, and SHA-256 hashes.
 
-[`scripts/mcp_context_cost/measurement-package-lock.json`](../../../scripts/mcp_context_cost/measurement-package-lock.json) pins transitive capture dependencies outside the runtime package. Only its root display name was normalized to `www-mcp-context-cost-measurements`; dependency entries are unchanged and `package_lock_sha256` in `measurements.json` hashes the retained file. The three npm links on the page are labeled "Package release": they identify packages, not published measurement evidence. Playwright MCP embeds `playwright@1.64.0-alpha-1790635538000` in this capture; do not silently replace it when comparing counts.
+[`scripts/mcp_context_cost/measurement-package-lock.json`](../../scripts/mcp_context_cost/measurement-package-lock.json) pins transitive capture dependencies outside the runtime package. Only its root display name was normalized to `www-mcp-context-cost-measurements`; dependency entries are unchanged and `package_lock_sha256` in `measurements.json` hashes the retained file. The three npm links on the page are labeled "Package release": they identify packages, not published measurement evidence. Playwright MCP embeds `playwright@1.64.0-alpha-1790635538000` in this capture; do not silently replace it when comparing counts.
 
 All rows use **tiktoken 0.14.0, `o200k_base`**, with the benchmark's exact normalization:
 
@@ -38,7 +38,7 @@ Tool order follows the server response. The raw schema hash uses the same compac
 
 ## Refreshing a capture
 
-1. Copy [`measurement-package-lock.json`](../../../scripts/mcp_context_cost/measurement-package-lock.json) to an OS temporary directory as `package-lock.json`, create `package.json` from its root `packages[""].dependencies`, and run `npm ci --ignore-scripts --no-audit --no-fund`.
+1. Copy [`measurement-package-lock.json`](../../scripts/mcp_context_cost/measurement-package-lock.json) to an OS temporary directory as `package-lock.json`, create `package.json` from its root `packages[""].dependencies`, and run `npm ci --ignore-scripts --no-audit --no-fund`.
 1. In an isolated Python environment with `mcp==2.3.0` and `tiktoken==0.14.0`, connect sequentially with `mcp.Client(StdioServerParameters(...), mode="legacy")` (at most one server process at a time).
 1. Launch `node` with `node_modules/@modelcontextprotocol/server-filesystem/dist/index.js <empty-directory>`, `node_modules/@modelcontextprotocol/server-memory/dist/index.js`, or `node_modules/@playwright/mcp/cli.js --headless --isolated`; set `MEMORY_FILE_PATH` to a scratch file and `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`.
 1. Call paginated `list_tools(cache_mode="refresh")` until `next_cursor` is empty, serialize each tool with `model_dump(mode="json", by_alias=True, exclude_none=True)`, apply the normalization above, and compare both hashes and counts.
@@ -47,7 +47,7 @@ The retained captures negotiated protocol `2025-11-25`; no tool calls or browser
 
 ## Prices
 
-Input prices, input limits and review dates come from the managed API snapshot shared with the LLM hosting comparison (`internal/sites/catalog_apis.go:APIBaselines`, provenance in [`../sources.md`](../sources.md)), so both pages quote the same dated rates. The calculator applies that snapshot's announced date-based changes and flags prices whose review date has passed. Tool definitions are a short prompt prefix, so standard short-prompt rates apply; long-prompt tiers depend on the rest of the request and are excluded.
+Input prices, input limits and review dates come from the managed API snapshot shared with the LLM hosting comparison (`internal/sites/catalog_apis.go:APIBaselines`, provenance in [`sources.md`](sources.md)), so both pages quote the same dated rates. The calculator applies that snapshot's announced date-based changes and flags prices whose review date has passed. Tool definitions are a short prompt prefix, so standard short-prompt rates apply; long-prompt tiers depend on the rest of the request and are excluded.
 
 ## Formulas and precedence
 

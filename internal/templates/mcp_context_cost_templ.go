@@ -117,7 +117,7 @@ func MCPContextCostPage(props PageProps, view sites.ContextView) templ.Component
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				if isSelectedServer(view.Selected, server.ID) {
+				if view.IsSelected(server.ID) {
 					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, " checked")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
@@ -249,7 +249,7 @@ func MCPContextCostPage(props PageProps, view sites.ContextView) templ.Component
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = MetricCard("Context window used", "Up to "+sites.FormatDecimal(maxContextPercent(view.Models), 1)+"%", "Of each model's input limit, on every request. Caching does not free it.").Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = MetricCard("Context window used", "Up to "+sites.FormatDecimal(view.MaxContextPercent, 1)+"%", "Of each model's input limit, on every request. Caching does not free it.").Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

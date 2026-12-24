@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -51,7 +52,7 @@ func TestCheckMainHeadAndDescribeService(t *testing.T) {
 		"GITHUB_REPOSITORY": "fmind/www",
 		"GITHUB_OUTPUT":     outFile,
 	}
-	if err := checkMainHeadWithRunner(t.Context(), func(k string) string { return env[k] }, func(context.Context, []string) ([]byte, error) {
+	if err := checkMainHeadWithRunner(t.Context(), func(k string) string { return env[k] }, nil, func(context.Context, []string) ([]byte, error) {
 		return []byte(commit + "\n"), nil
 	}); err != nil {
 		t.Fatalf("matching head failed: %v", err)
@@ -61,19 +62,19 @@ func TestCheckMainHeadAndDescribeService(t *testing.T) {
 		t.Fatalf("expected head=true in GITHUB_OUTPUT, got %q err=%v", string(data), err)
 	}
 	// Superseded commit writes head=false without error.
-	if err := checkMainHeadWithRunner(t.Context(), func(k string) string { return env[k] }, func(context.Context, []string) ([]byte, error) {
+	if err := checkMainHeadWithRunner(t.Context(), func(k string) string { return env[k] }, nil, func(context.Context, []string) ([]byte, error) {
 		return []byte(other + "\n"), nil
 	}); err != nil {
 		t.Fatalf("superseded head failed: %v", err)
 	}
 	// Invalid SHA from gh rejected.
-	if err := checkMainHeadWithRunner(t.Context(), func(k string) string { return env[k] }, func(context.Context, []string) ([]byte, error) {
+	if err := checkMainHeadWithRunner(t.Context(), func(k string) string { return env[k] }, nil, func(context.Context, []string) ([]byte, error) {
 		return []byte("not-a-sha"), nil
 	}); err == nil {
 		t.Error("invalid head SHA should fail")
 	}
 	// gh failure rejected.
-	if err := checkMainHeadWithRunner(t.Context(), func(k string) string { return env[k] }, func(context.Context, []string) ([]byte, error) {
+	if err := checkMainHeadWithRunner(t.Context(), func(k string) string { return env[k] }, nil, func(context.Context, []string) ([]byte, error) {
 		return nil, errors.New("boom")
 	}); err == nil {
 		t.Error("gh error should fail")
@@ -84,7 +85,7 @@ func TestCheckMainHeadAndDescribeService(t *testing.T) {
 			return commit
 		}
 		return "bad repo!"
-	}, func(context.Context, []string) ([]byte, error) { return nil, nil }); err == nil {
+	}, nil, func(context.Context, []string) ([]byte, error) { return nil, nil }); err == nil {
 		t.Error("bad repo should fail")
 	}
 
@@ -93,8 +94,8 @@ func TestCheckMainHeadAndDescribeService(t *testing.T) {
 	doc, err := describeServiceWithRunner(t.Context(), target, func(context.Context, []string) ([]byte, error) {
 		return []byte(`{"metadata":{"generation":1}}`), nil
 	})
-	if err != nil || doc["metadata"] == nil {
-		t.Fatalf("describeServiceWithRunner failed: %v %v", doc, err)
+	if err != nil || doc.Metadata.Generation == nil || *doc.Metadata.Generation != 1 {
+		t.Fatalf("describeServiceWithRunner failed: %+v %v", doc, err)
 	}
 	if _, err := describeServiceWithRunner(t.Context(), target, func(context.Context, []string) ([]byte, error) {
 		return []byte(`null`), nil
@@ -108,34 +109,34 @@ func TestCheckMainHeadAndDescribeService(t *testing.T) {
 	}
 }
 
-func sampleServiceDoc(img, commit, rev, tag string, promoted bool) map[string]any {
-	traffic := []any{
-		map[string]any{"revisionName": "www-old", "percent": float64(100)},
-		map[string]any{"revisionName": rev, "percent": float64(0), "tag": tag, "url": "https://" + tag + "---www-xyz.europe-west1.run.app"},
+func sampleServiceDoc(img, commit, rev, tag string, promoted bool) *CloudRunService {
+	traffic := []CloudRunTrafficTarget{
+		{RevisionName: "www-old", Percent: 100},
+		{RevisionName: rev, Percent: 0, Tag: tag, URL: "https://" + tag + "---www-xyz.europe-west1.run.app"},
 	}
 	if promoted {
-		traffic = []any{map[string]any{"revisionName": rev, "percent": float64(100)}}
+		traffic = []CloudRunTrafficTarget{{RevisionName: rev, Percent: 100}}
 	}
-	return map[string]any{
-		"metadata": map[string]any{
-			"generation":  float64(3),
-			"annotations": map[string]any{"run.googleapis.com/minScale": "0", "run.googleapis.com/maxScale": "5"},
+	return &CloudRunService{
+		Metadata: CloudRunObjectMeta{
+			Generation:  new(int64(3)),
+			Annotations: map[string]string{"run.googleapis.com/minScale": "0", "run.googleapis.com/maxScale": "5"},
 		},
-		"spec": map[string]any{
-			"template": map[string]any{
-				"metadata": map[string]any{
-					"labels":      map[string]any{"commit-sha": commit},
-					"annotations": map[string]any{"autoscaling.knative.dev/minScale": "0", "autoscaling.knative.dev/maxScale": "5", "run.googleapis.com/cpu-throttling": "true"},
+		Spec: CloudRunServiceSpec{
+			Template: CloudRunTemplate{
+				Metadata: CloudRunObjectMeta{
+					Labels:      map[string]string{"commit-sha": commit},
+					Annotations: map[string]string{"autoscaling.knative.dev/minScale": "0", "autoscaling.knative.dev/maxScale": "5", "run.googleapis.com/cpu-throttling": "true"},
 				},
-				"spec": map[string]any{"containers": []any{map[string]any{"image": img}}},
+				Spec: CloudRunTemplateSpec{Containers: []CloudRunContainer{{Image: img}}},
 			},
 		},
-		"status": map[string]any{
-			"latestReadyRevisionName":   rev,
-			"latestCreatedRevisionName": rev,
-			"observedGeneration":        float64(3),
-			"conditions":                []any{map[string]any{"type": "Ready", "status": "True"}},
-			"traffic":                   traffic,
+		Status: CloudRunServiceStatus{
+			LatestReadyRevisionName:   rev,
+			LatestCreatedRevisionName: rev,
+			ObservedGeneration:        new(int64(3)),
+			Conditions:                []CloudRunCondition{{Type: "Ready", Status: "True"}},
+			Traffic:                   traffic,
 		},
 	}
 }
@@ -157,16 +158,28 @@ func TestDeployAndVerifyDeploymentFlows(t *testing.T) {
 		}
 		return 0
 	}
-	describe := func(context.Context, DeploymentTarget) (map[string]any, error) {
+	describe := func(context.Context, DeploymentTarget) (*CloudRunService, error) {
 		calls++
-		return sampleServiceDoc(img, commit, rev, tag, calls > 1), nil
+		if calls == 1 {
+			// Initial describe before candidate creation returns prior serving revision.
+			return sampleServiceDoc(img, commit, "www-prior", "cand", true), nil
+		}
+		return sampleServiceDoc(img, commit, rev, tag, calls > 2), nil
 	}
 	noopProbe := func(context.Context, string, time.Duration) error { return nil }
 	noopPublic := func(context.Context) error { return nil }
 
 	// Happy path.
-	if err := deployWithDeps(t.Context(), img, commit, target, runner, describe, noopProbe, noopPublic); err != nil {
+	if err := deployWithDeps(t.Context(), img, commit, target, runner, describe, noopProbe, noopPublic, nil); err != nil {
 		t.Fatalf("deploy happy path failed: %v", err)
+	}
+
+	// Post-promotion public probe failure surfaces rollback hint with prior revision.
+	calls = 0
+	if err := deployWithDeps(t.Context(), img, commit, target, runner, describe, noopProbe, func(context.Context) error {
+		return errors.New("public health failed")
+	}, nil); err == nil || !strings.Contains(err.Error(), "mise run rollback www-prior") {
+		t.Fatalf("expected rollback hint for www-prior, got %v", err)
 	}
 
 	// Candidate verification failure cleans up tag and aborts promotion.
@@ -186,7 +199,7 @@ func TestDeployAndVerifyDeploymentFlows(t *testing.T) {
 	}
 	if err := deployWithDeps(t.Context(), img, commit, target, failRunner, describe, func(context.Context, string, time.Duration) error {
 		return errors.New("probe down")
-	}, noopPublic); err == nil || !cleaned {
+	}, noopPublic, nil); err == nil || !cleaned {
 		t.Fatalf("expected rollback cleanup on candidate failure, err=%v cleaned=%v", err, cleaned)
 	}
 
@@ -212,7 +225,7 @@ func TestDeployAndVerifyDeploymentFlows(t *testing.T) {
 	if err := deployWithDeps(cancelCtx, img, commit, target, cancelRunner, describe, func(context.Context, string, time.Duration) error {
 		cancel()
 		return errors.New("canceled mid-verify")
-	}, noopPublic); err == nil || !cleanupCalled || cleanupCtxErr != nil {
+	}, noopPublic, nil); err == nil || !cleanupCalled || cleanupCtxErr != nil {
 		t.Fatalf("expected uncanceled cleanup context, err=%v called=%v cleanupCtxErr=%v", err, cleanupCalled, cleanupCtxErr)
 	}
 
@@ -225,10 +238,41 @@ func TestDeployAndVerifyDeploymentFlows(t *testing.T) {
 		"IMAGE_REF":    img,
 		"GITHUB_SHA":   commit,
 	}
-	if err := verifyDeploymentWithDeps(t.Context(), func(k string) string { return env[k] }, func(context.Context, DeploymentTarget) (map[string]any, error) {
+	if err := verifyDeploymentWithDeps(t.Context(), func(k string) string { return env[k] }, func(context.Context, DeploymentTarget) (*CloudRunService, error) {
 		return sampleServiceDoc(img, commit, "www-00001-abc", "cand", true), nil
-	}, noopPublic); err != nil {
+	}, noopPublic, nil); err != nil {
 		t.Fatalf("verifyDeploymentWithDeps failed: %v", err)
+	}
+
+	// Rollback shifts traffic directly to a ready prior revision without requiring latestCreatedRevisionName match.
+	var outBuf bytes.Buffer
+	var ranRollback []string
+	goodRev := &CloudRunRevision{
+		Metadata: CloudRunObjectMeta{
+			Annotations: map[string]string{"autoscaling.knative.dev/minScale": "0", "autoscaling.knative.dev/maxScale": "5", "run.googleapis.com/cpu-throttling": "true"},
+		},
+		Spec:   CloudRunTemplateSpec{Containers: []CloudRunContainer{{Image: img}}},
+		Status: CloudRunRevisionStatus{Conditions: []CloudRunCondition{{Type: "Ready", Status: "True"}}},
+	}
+	rolledSvc := sampleServiceDoc(img, commit, "www-newer-broken", "", false)
+	rolledSvc.Status.Traffic = []CloudRunTrafficTarget{{RevisionName: "www-00001-good", Percent: 100}}
+	if err := rollbackWithDeps(t.Context(), "www-00001-good", target,
+		func(_ context.Context, args []string) int {
+			ranRollback = args
+			return 0
+		},
+		func(context.Context, string, DeploymentTarget) (*CloudRunRevision, error) { return goodRev, nil },
+		func(context.Context, DeploymentTarget) (*CloudRunService, error) { return rolledSvc, nil },
+		noopPublic,
+		&outBuf,
+	); err != nil {
+		t.Fatalf("rollbackWithDeps failed: %v", err)
+	}
+	if !strings.Contains(strings.Join(ranRollback, " "), "--to-revisions=www-00001-good=100") || !strings.Contains(outBuf.String(), "Rolled back www to www-00001-good") {
+		t.Fatalf("unexpected rollback command=%v out=%q", ranRollback, outBuf.String())
+	}
+	if err := rollbackWithDeps(t.Context(), "other-svc-0001", target, runner, nil, nil, noopPublic, &outBuf); err == nil {
+		t.Fatal("expected rollback to reject mismatched service revision name")
 	}
 }
 

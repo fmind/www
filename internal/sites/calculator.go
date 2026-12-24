@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -271,46 +272,130 @@ func BuildLLMSelfHostingView(query Query, now time.Time) LLMSelfHostingView {
 		simpInputs.BillingPlan = BillingOnDemand
 	}
 	selectedPrice, _ := core.Node.Price(inputs.BillingPlan)
-	return LLMSelfHostingView{
-		Inputs:             inputs,
-		Models:             FrontierModels,
-		NodePools:          GKENodePools,
-		Quantizations:      Quantizations,
-		SelectedModel:      core.Model,
-		SelectedNode:       core.Node,
-		SelectedPrice:      selectedPrice,
-		SelectedQuant:      core.Quantization,
-		Estimate:           core.Estimate,
-		Comparison:         core.Comparison,
-		Validation:         core.Validation,
-		SnapshotDate:       ModelSnapshot,
-		Presets:            DemandPresets,
-		APIs:               core.APIs,
-		Precisions:         core.Precisions,
-		Accelerators:       core.Accelerators,
-		DemandLabel:        ComputeDemandLabel(inputs),
-		SelectedPreset:     core.Preset,
-		WindowIsAuto:       !hasWin || rawWin == "auto",
-		BillingIsAuto:      !hasBill || rawBill == "" || rawBill == "auto",
-		PlanAlternatives:   alts,
-		FlexStartSourceURL: FlexStartSourceURL,
-		CustomRequests:     inputs.RequestsPerDay != core.Preset.RequestsPerDay,
-		BudgetLowUSD:       lowBudget,
-		BudgetHighUSD:      highBudget,
-		CostPlot:           HostingCostPlot(inputs, core.Estimate, core.APIs),
-		Sensitivity:        HostingSensitivity(inputs, core.Baselines),
-		LatencyTitle:       core.LatencyTitle,
-		LatencyDetail:      core.LatencyDetail,
-		ModelSourceURL:     core.ModelSourceURL,
-		GKESourceURL:       GKESourceURL,
-		ClusterHourlyUSD:   ClusterHourlyUSD,
-		MonthlyHours:       MonthlyHours,
-		PriceSourceURL:     PriceSourceURL,
-		TPUPriceSourceURL:  TPUPriceSourceURL,
-		CurrentPilotConfig: core.CurrentPilotConfig,
-		ComparisonReady:    core.ComparisonReady,
-		FormValues:         ScenarioParameters(advInputs),
-		AdvancedURL:        HostingURL(advInputs),
-		SimpleURL:          HostingURL(simpInputs),
+	_, offersFlex := core.Node.Price(BillingFlex)
+	sortedAPIs := sortAPIsByMonthly(core.APIs)
+	var availableAPIs []APIComparison
+	for _, r := range sortedAPIs {
+		if r.RequestIssue == "" {
+			availableAPIs = append(availableAPIs, r)
+		}
 	}
+	defaultQuantName, _, _ := strings.Cut(FindQuantization(core.Model.DefaultQuantization).Name, " · ")
+	selectedQuantName, _, _ := strings.Cut(core.Quantization.Name, " · ")
+	blocker := ""
+	if core.Estimate.CompatibilityIssue != "" {
+		blocker = "Unsupported configuration"
+	} else if core.Estimate.ContextIssue != "" {
+		blocker = "Exceeds model context"
+	}
+	return LLMSelfHostingView{
+		Inputs:                 inputs,
+		Models:                 FrontierModels,
+		NodePools:              GKENodePools,
+		Quantizations:          Quantizations,
+		SelectedModel:          core.Model,
+		SelectedNode:           core.Node,
+		SelectedPrice:          selectedPrice,
+		SelectedQuant:          core.Quantization,
+		Estimate:               core.Estimate,
+		Comparison:             core.Comparison,
+		Validation:             core.Validation,
+		SnapshotDate:           ModelSnapshot,
+		Presets:                DemandPresets,
+		APIs:                   core.APIs,
+		SortedAPIs:             sortedAPIs,
+		AvailableAPIs:          availableAPIs,
+		CacheMinimumsText:      cacheMinimumsText(core.APIs),
+		CacheRetentionsText:    cacheRetentionsText(core.APIs),
+		SelectedNodeOffersFlex: offersFlex,
+		DefaultQuantShortName:  defaultQuantName,
+		SelectedQuantShortName: selectedQuantName,
+		BreakEvenBlocker:       blocker,
+		Precisions:             core.Precisions,
+		Accelerators:           core.Accelerators,
+		DemandLabel:            ComputeDemandLabel(inputs),
+		SelectedPreset:         core.Preset,
+		WindowIsAuto:           !hasWin || rawWin == "auto",
+		BillingIsAuto:          !hasBill || rawBill == "" || rawBill == "auto",
+		PlanAlternatives:       alts,
+		FlexStartSourceURL:     FlexStartSourceURL,
+		CustomRequests:         inputs.RequestsPerDay != core.Preset.RequestsPerDay,
+		BudgetLowUSD:           lowBudget,
+		BudgetHighUSD:          highBudget,
+		CostPlot:               HostingCostPlot(inputs, core.Estimate, core.APIs),
+		Sensitivity:            HostingSensitivity(inputs, core.Baselines),
+		LatencyTitle:           core.LatencyTitle,
+		LatencyDetail:          core.LatencyDetail,
+		ModelSourceURL:         core.ModelSourceURL,
+		GKESourceURL:           GKESourceURL,
+		ClusterHourlyUSD:       ClusterHourlyUSD,
+		MonthlyHours:           MonthlyHours,
+		PriceSourceURL:         PriceSourceURL,
+		TPUPriceSourceURL:      TPUPriceSourceURL,
+		CurrentPilotConfig:     core.CurrentPilotConfig,
+		ComparisonReady:        core.ComparisonReady,
+		FormValues:             ScenarioParameters(advInputs),
+		AdvancedURL:            HostingURL(advInputs),
+		SimpleURL:              HostingURL(simpInputs),
+	}
+}
+
+func sortAPIsByMonthly(apis []APIComparison) []APIComparison {
+	out := slices.Clone(apis)
+	slices.SortStableFunc(out, func(a, b APIComparison) int {
+		return cmp.Compare(a.MonthlyUSD, b.MonthlyUSD)
+	})
+	return out
+}
+
+func cacheMinimumsText(apis []APIComparison) string {
+	type grp struct {
+		val   float64
+		names []string
+	}
+	var groups []grp
+	idx := make(map[float64]int)
+	for _, r := range apis {
+		v := r.Baseline.CacheMinimum
+		if i, ok := idx[v]; ok {
+			groups[i].names = append(groups[i].names, r.Baseline.Name)
+		} else {
+			idx[v] = len(groups)
+			groups = append(groups, grp{val: v, names: []string{r.Baseline.Name}})
+		}
+	}
+	slices.SortFunc(groups, func(a, b grp) int {
+		return cmp.Compare(a.val, b.val)
+	})
+	parts := make([]string, len(groups))
+	for i, g := range groups {
+		parts[i] = FormatDecimal(g.val, 0) + " for " + strings.Join(g.names, ", ")
+	}
+	return strings.Join(parts, "; ")
+}
+
+func cacheRetentionsText(apis []APIComparison) string {
+	type grp struct {
+		val   string
+		names []string
+	}
+	var groups []grp
+	idx := make(map[string]int)
+	for _, r := range apis {
+		v := r.Baseline.CacheRetention
+		if i, ok := idx[v]; ok {
+			groups[i].names = append(groups[i].names, r.Baseline.Name)
+		} else {
+			idx[v] = len(groups)
+			groups = append(groups, grp{val: v, names: []string{r.Baseline.Name}})
+		}
+	}
+	slices.SortFunc(groups, func(a, b grp) int {
+		return strings.Compare(a.val, b.val)
+	})
+	parts := make([]string, len(groups))
+	for i, g := range groups {
+		parts[i] = g.val + " for " + strings.Join(g.names, ", ")
+	}
+	return strings.Join(parts, "; ")
 }

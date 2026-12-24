@@ -106,18 +106,29 @@ type ModelCost struct {
 
 // ContextView drives the /sites/mcp-context-cost/ HTML page.
 type ContextView struct {
-	Servers        []ServerSnapshot
-	Selected       []ServerShare
-	RequestsPerDay int
-	Tools          int
-	TokensRequest  int
-	TokensMonth    int
-	Models         []ModelCost
-	Validation     []string
-	ScenarioURL    string
-	SnapshotDate   string
-	PriceDate      string
-	BenchmarkURL   string
+	Servers           []ServerSnapshot
+	Selected          []ServerShare
+	RequestsPerDay    int
+	Tools             int
+	TokensRequest     int
+	TokensMonth       int
+	Models            []ModelCost
+	MaxContextPercent float64
+	Validation        []string
+	ScenarioURL       string
+	SnapshotDate      string
+	PriceDate         string
+	BenchmarkURL      string
+}
+
+// IsSelected reports whether the server ID is included in the active selection.
+func (v ContextView) IsSelected(id string) bool {
+	for _, s := range v.Selected {
+		if s.Server.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 // ContextResult is the structured MCP response for compare_mcp_context_cost.
@@ -220,12 +231,17 @@ func BuildContextView(servers []string, requestsPerDay int, validation []string,
 		return cmp.Compare(a.InputPerMillion, b.InputPerMillion)
 	})
 	models := make([]ModelCost, len(baselines))
+	maxCtxPct := 0.0
 	for i, b := range baselines {
+		ctxPct := 100 * float64(tokens) / float64(b.InputTokenLimit)
+		if ctxPct > maxCtxPct {
+			maxCtxPct = ctxPct
+		}
 		models[i] = ModelCost{
 			Name:                   b.Name,
 			InputPerMillion:        b.InputPerMillion,
 			InputTokenLimit:        b.InputTokenLimit,
-			ContextPercent:         100 * float64(tokens) / float64(b.InputTokenLimit),
+			ContextPercent:         ctxPct,
 			PerThousandRequestsUSD: float64(tokens) * 1000 * b.InputPerMillion / 1e6,
 			MonthUSD:               float64(tokens) * float64(reqMonth) * b.InputPerMillion / 1e6,
 			SourceURL:              b.SourceURL,
@@ -246,18 +262,19 @@ func BuildContextView(servers []string, requestsPerDay int, validation []string,
 		chosenIDs[i] = s.ID
 	}
 	return ContextView{
-		Servers:        MCPServers,
-		Selected:       selected,
-		RequestsPerDay: requestsPerDay,
-		Tools:          tools,
-		TokensRequest:  tokens,
-		TokensMonth:    tokens * reqMonth,
-		Models:         models,
-		Validation:     slices.Clone(validation),
-		ScenarioURL:    site.SiteMetadata.SiteURL + MCPScenarioURL(chosenIDs, requestsPerDay),
-		SnapshotDate:   MCPContextSnapshotDate,
-		PriceDate:      ModelSnapshot,
-		BenchmarkURL:   MCPBenchmarkTreeURL,
+		Servers:           MCPServers,
+		Selected:          selected,
+		RequestsPerDay:    requestsPerDay,
+		Tools:             tools,
+		TokensRequest:     tokens,
+		TokensMonth:       tokens * reqMonth,
+		Models:            models,
+		MaxContextPercent: maxCtxPct,
+		Validation:        slices.Clone(validation),
+		ScenarioURL:       site.SiteMetadata.SiteURL + MCPScenarioURL(chosenIDs, requestsPerDay),
+		SnapshotDate:      MCPContextSnapshotDate,
+		PriceDate:         ModelSnapshot,
+		BenchmarkURL:      MCPBenchmarkTreeURL,
 	}
 }
 

@@ -49,36 +49,20 @@ func defaultCaptureRunner(ctx context.Context, args []string, capture bool, env 
 }
 
 // ExtractServingRevisions returns sorted unique revisions receiving traffic or carrying a public tag.
-func ExtractServingRevisions(serviceData map[string]any) ([]string, error) {
-	status, ok := serviceData["status"].(map[string]any)
-	if !ok {
-		return nil, errors.New("invalid traffic format in service description")
-	}
-	traffic, ok := status["traffic"].([]any)
-	if !ok {
+func ExtractServingRevisions(serviceData *CloudRunService) ([]string, error) {
+	if serviceData == nil || serviceData.Status.Traffic == nil {
 		return nil, errors.New("invalid traffic format in service description")
 	}
 	seen := map[string]struct{}{}
-	for _, raw := range traffic {
-		item, ok := raw.(map[string]any)
-		if !ok {
-			return nil, errors.New("invalid traffic entry in service description")
+	for _, item := range serviceData.Status.Traffic {
+		if item.Percent < 0 || item.Percent > 100 {
+			return nil, errors.New("invalid traffic percentage in service description")
 		}
-		pctFloat, hasPct := item["percent"].(float64)
-		pct := 0
-		if hasPct {
-			if pctFloat != float64(int(pctFloat)) || pctFloat < 0 || pctFloat > 100 {
-				return nil, errors.New("invalid traffic percentage in service description")
-			}
-			pct = int(pctFloat)
-		}
-		tag, _ := item["tag"].(string)
-		if pct > 0 || tag != "" {
-			name, _ := item["revisionName"].(string)
-			if name == "" {
+		if item.Percent > 0 || item.Tag != "" {
+			if item.RevisionName == "" {
 				return nil, errors.New("serving traffic entry has no revision name")
 			}
-			seen[name] = struct{}{}
+			seen[item.RevisionName] = struct{}{}
 		}
 	}
 	if len(seen) == 0 {
@@ -167,11 +151,11 @@ func ScanDeployedRevisions(ctx context.Context, t DeploymentTarget, outputDir st
 	if err := os.WriteFile(filepath.Join(outputDir, "service.json"), []byte(stdout), 0o600); err != nil {
 		return err
 	}
-	var serviceData map[string]any
+	var serviceData CloudRunService
 	if err := json.Unmarshal([]byte(stdout), &serviceData); err != nil {
 		return fmt.Errorf("invalid JSON received from service describe: %w", err)
 	}
-	revisions, err := ExtractServingRevisions(serviceData)
+	revisions, err := ExtractServingRevisions(&serviceData)
 	if err != nil {
 		return err
 	}

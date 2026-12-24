@@ -5,12 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"runtime/debug"
 	"strconv"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -65,24 +67,31 @@ func newCommand(action cli.ActionFunc) *cli.Command {
 		action = runServer
 	}
 	return &cli.Command{
-		Name:    "www",
-		Usage:   "Serve www.fmind.dev portfolio, articles, news, decision tools, and MCP server",
-		Version: resolveVersion(),
+		Name:           "www",
+		Usage:          "Serve www.fmind.dev portfolio, articles, news, decision tools, and MCP server",
+		Version:        resolveVersion(),
+		ExitErrHandler: func(context.Context, *cli.Command, error) {},
+		OnUsageError: func(_ context.Context, _ *cli.Command, err error, _ bool) error {
+			return cli.Exit(err, 2)
+		},
 		Flags: []cli.Flag{
 			&cli.StringFlag{
-				Name:    "host",
-				Usage:   "Bind host address",
-				Sources: cli.EnvVars("HOST"),
+				Name:        "host",
+				Usage:       "Bind host address",
+				DefaultText: "127.0.0.1",
+				Sources:     cli.EnvVars("HOST"),
 			},
 			&cli.IntFlag{
-				Name:    "port",
-				Usage:   "Bind TCP port",
-				Sources: cli.EnvVars("PORT"),
+				Name:        "port",
+				Usage:       "Bind TCP port",
+				DefaultText: "8080",
+				Sources:     cli.EnvVars("PORT"),
 			},
 			&cli.StringFlag{
-				Name:    "environment",
-				Usage:   "Runtime environment (development or production)",
-				Sources: cli.EnvVars("ENVIRONMENT"),
+				Name:        "environment",
+				Usage:       "Runtime environment (development or production)",
+				DefaultText: "development",
+				Sources:     cli.EnvVars("ENVIRONMENT"),
 			},
 			&cli.StringFlag{
 				Name:    "project",
@@ -90,15 +99,67 @@ func newCommand(action cli.ActionFunc) *cli.Command {
 				Sources: cli.EnvVars("GOOGLE_CLOUD_PROJECT"),
 			},
 		},
-		Action: action,
+		Action: func(ctx context.Context, c *cli.Command) error {
+			if c.NArg() > 0 {
+				return cli.Exit(fmt.Errorf("unexpected arguments: %v", c.Args().Slice()), 2)
+			}
+			return action(ctx, c)
+		},
 	}
 }
 
-func main() {
-	if err := newCommand(runServer).Run(context.Background(), os.Args); err != nil {
-		fmt.Fprintf(os.Stderr, "www: %v\n", err)
-		os.Exit(1)
+func signalContext() (context.Context, func(), func() int) {
+	ctx, cancel := context.WithCancel(context.Background())
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	var code atomic.Int32
+	done := make(chan struct{})
+	go func() {
+		select {
+		case sig := <-sigCh:
+			if sig == syscall.SIGTERM {
+				code.Store(143)
+			} else {
+				code.Store(130)
+			}
+			cancel()
+		case <-done:
+		}
+	}()
+	stop := func() {
+		signal.Stop(sigCh)
+		close(done)
+		cancel()
 	}
+	return ctx, stop, func() int { return int(code.Load()) }
+}
+
+func run(args []string, stdout, stderr io.Writer) int {
+	cmd := newCommand(runServer)
+	cmd.Writer = stdout
+	cmd.ErrWriter = stderr
+	ctx, stop, sigCode := signalContext()
+	err := cmd.Run(ctx, args)
+	stop()
+	if errors.Is(err, syscall.EPIPE) {
+		return 0
+	}
+	if code := sigCode(); code != 0 {
+		return code
+	}
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "www: %v\n", err)
+		if exitCoder, ok := errors.AsType[cli.ExitCoder](err); ok {
+			return exitCoder.ExitCode()
+		}
+		return 1
+	}
+	return 0
+}
+
+func main() {
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+	os.Exit(run(os.Args, os.Stdout, os.Stderr))
 }
 
 func runServer(ctx context.Context, c *cli.Command) error {
@@ -132,9 +193,6 @@ func runServer(ctx context.Context, c *cli.Command) error {
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
-
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	errCh := make(chan error, 1)
 	go func() {

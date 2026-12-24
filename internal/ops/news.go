@@ -233,7 +233,7 @@ func loadExistingEditionState(newsRoot *os.Root, slug string) (base string, exis
 	return base, current.Items, fmt.Sprintf("+++\nupdated = %q\n+++\n\n", site.UTCStamp(stamp)), nil
 }
 
-func validateDraftCandidate(newsRoot *os.Root, newsDir, slug, frontMatter string, existing []site.NewsItem, allowedNewURLs []string, output map[string]any) (markdown string, edition site.NewsEdition, held [][2]string, noNew bool, err error) {
+func validateDraftCandidate(newsRoot *os.Root, newsDir, slug, frontMatter string, existing []site.NewsItem, allowedNewURLs []string, output *NewsWriterOutput) (markdown string, edition site.NewsEdition, held [][2]string, noNew bool, err error) {
 	items, parsedHeld, verr := orderedNewsItems(output, existing, allowedNewURLs)
 	if verr != nil {
 		return "", site.NewsEdition{}, nil, false, verr
@@ -272,7 +272,7 @@ func draftNewsWithRetriesFn(
 	existing []site.NewsItem,
 	facts []map[string]string,
 	allowedNewURLs []string,
-	writerFn func(context.Context, string) (map[string]any, error),
+	writerFn func(context.Context, string) (*NewsWriterOutput, error),
 ) (markdown string, edition site.NewsEdition, held [][2]string, noNew bool, err error) {
 	rejection := ""
 	for attempt := 1; attempt <= newsWriterAttempts; attempt++ {
@@ -301,7 +301,7 @@ type newsDraftDeps struct {
 	gitFn      func(context.Context, []byte, []string, ...string) ([]byte, error)
 	snapshotFn func(context.Context, string, string) (string, error)
 	prepareFn  func(context.Context, []string, string) ([]map[string]string, error)
-	writerFn   func(context.Context, string) (map[string]any, error)
+	writerFn   func(context.Context, string) (*NewsWriterOutput, error)
 }
 
 // DraftNews prepares URLs against origin/main, invokes the tool-less agy writer, validates provenance, and prints a preview.

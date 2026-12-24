@@ -20,7 +20,7 @@ templ MCPContextCostPage(props PageProps, view sites.ContextView) {
 						<div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mt-4">
 							for _, server := range view.Servers {
 								<label class="flex items-start gap-3 rounded-xl border border-base-300 p-4 cursor-pointer hover:border-primary has-checked:border-primary has-checked:bg-primary/5 transition-colors">
-									<input class="checkbox checkbox-primary mt-0.5" type="checkbox" id={ "server-" + server.ID } name="server" value={ server.ID } checked?={ isSelectedServer(view.Selected, server.ID) }/>
+									<input class="checkbox checkbox-primary mt-0.5" type="checkbox" id={ "server-" + server.ID } name="server" value={ server.ID } checked?={ view.IsSelected(server.ID) }/>
 									<span class="min-w-0">
 										<span class="block font-semibold">{ server.Name }</span>
 										<span class="block text-sm text-base-content/70 mt-1">{ formatInt(server.Tools) } tools · { sites.FormatDecimal(float64(server.Tokens), 0) } tokens</span>
@@ -46,7 +46,7 @@ templ MCPContextCostPage(props PageProps, view sites.ContextView) {
 						<p class="text-base-content/80 mt-3 max-w-3xl">{ sites.FormatCount(view.Tools, "tool") } from { sites.FormatCount(len(view.Selected), "server") }. At { sites.FormatDecimal(float64(view.RequestsPerDay), 0) } requests a day, the model reads { sites.FormatNumberWithSuffix(float64(view.TokensMonth)) } definition tokens a month before it reads your prompt.</p>
 					</div>
 					<div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-						@MetricCard("Context window used", "Up to "+sites.FormatDecimal(maxContextPercent(view.Models), 1)+"%", "Of each model's input limit, on every request. Caching does not free it.")
+						@MetricCard("Context window used", "Up to "+sites.FormatDecimal(view.MaxContextPercent, 1)+"%", "Of each model's input limit, on every request. Caching does not free it.")
 						@MetricCard("Per 1,000 requests", sites.FormatUSD2(view.Models[0].PerThousandRequestsUSD)+"–"+sites.FormatUSD2(view.Models[len(view.Models)-1].PerThousandRequestsUSD), "Standard input price across the models below.")
 						@MetricCard("Per month", sites.FormatBudget(view.Models[0].MonthUSD)+"–"+sites.FormatBudget(view.Models[len(view.Models)-1].MonthUSD), "Tool definitions alone, before prompts, history, tool results and output.")
 					</div>

@@ -155,7 +155,7 @@ run = [
   "mise lock --check",
   "lefthook validate",
   "lychee --offline --include-fragments --no-progress {{vars.lychee_args}}",
-  "typos content/articles content/news AGENTS.md README.md SECURITY.md .agents claims/CONTEXT.md internal/site/agent_skills internal/sites/sources.md internal/sites/mcp_context_cost/sources.md",
+  "typos content/articles content/news AGENTS.md README.md SECURITY.md .agents claims/CONTEXT.md internal/site/agent_skills internal/sites/sources.md internal/sites/mcp_context_cost_sources.md",
   "arbitre --strict-exit",
   "betterleaks config check --config .betterleaks.toml",
   "betterleaks git --config .betterleaks.toml --redact=100 --max-commits=100 --no-banner",
@@ -252,6 +252,11 @@ run = [
   "mise run --skip-deps test:browser",
 ]
 
+[tasks.rollback]
+description = "Shift 100% traffic back to an existing ready Cloud Run revision"
+raw_args = true
+run = "go run ./cmd/www-ops rollback"
+
 [tasks.test]
 description = "Run offline Go tests and verify claims/ drift in one pass"
 depends = ["build:templ", "build:css"]
@@ -288,8 +293,20 @@ depends = ["build:templ", "build:css"]
 run = "go run ./cmd/www-ops lighthouse --local"
 
 [tasks.upgrade]
-description = "Upgrade Go dependencies within compatible majors and tidy go.mod"
-run = ["go get -u ./...", "go mod tidy"]
+description = "Upgrade Go deps, tools, uv script locks, mise pins, GitHub Actions, and dprint plugins"
+run = [
+  "go get -u ./...",
+  "go get -u tool",
+  "go mod tidy",
+  "uv lock --upgrade --script scripts/build_branding.py",
+  "uv lock --upgrade --script scripts/build_fonts.py",
+  "uv lock --upgrade --script scripts/build_images.py",
+  "uv lock --upgrade --script scripts/build_portrait.py",
+  "mise upgrade --bump --pin --no-global --no-prune --exclude npm:lighthouse",
+  "mise lock --yes",
+  "arbitre update --apply",
+  "dprint config update --minimum-dependency-age P2D --yes",
+]
 
 [tasks.vuln]
 description = "Scan Go dependencies, stdlib, and mise npm tool locks for known vulnerabilities (requires network)"

@@ -1,0 +1,193 @@
+package templates
+
+import (
+	"slices"
+
+	"github.com/fmind/www/internal/sites"
+)
+
+templ hostingBasicForm(view sites.LLMSelfHostingView) {
+	<div class="rounded-2xl border border-base-300 bg-base-100 p-5 md:p-6 space-y-5">
+		<div class="flex flex-wrap items-center justify-between gap-3">
+			<h2 class="font-heading text-xl font-bold">Your workload</h2>
+			if view.Inputs.Mode == "simple" {
+				<a id="advanced-mode" data-scenario-link href={ templ.SafeURL(view.AdvancedURL) } class="link link-primary text-sm font-semibold inline-flex min-h-6 items-center">Advanced settings</a>
+			} else {
+				<a id="simple-mode" data-scenario-link href={ templ.SafeURL(view.SimpleURL) } class="link link-primary text-sm font-semibold inline-flex min-h-6 items-center">Simple mode</a>
+			}
+		</div>
+		<input type="hidden" name="mode" value={ view.Inputs.Mode }/>
+		<div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
+			if view.Inputs.Mode == "simple" {
+				<div>
+					<label for="preset" class="block font-semibold mb-2">Workload</label>
+					<select id="preset" name="preset" class="select w-full" aria-describedby="preset-help">
+						for _, preset := range view.Presets {
+							<option
+								value={ preset.ID }
+								selected?={ preset.ID == view.SelectedPreset.ID }
+								data-batch={ boolStr(preset.APIMode == sites.APIModeBatch) }
+								data-calls={ sites.FormatUngrouped(preset.RequestsPerDay, 0) }
+								data-scale={ "Active: " + sites.FormatDecimal(preset.RequestsPerDay, 0) + "/day (" + sites.FormatEmployeeEquivalent(preset.RequestsPerDay) + "). Try 1,000, 10,000, or 100,000; count every agent step." }
+								data-plan={ defaultPlanLabel(preset) }
+								data-description={ preset.Description }
+								data-window={ sites.FormatUngrouped(preset.WindowHours, 0) }
+							>{ preset.Name }</option>
+						}
+					</select>
+					<p id="preset-help" class="text-sm text-base-content/70 mt-2">{ view.SelectedPreset.Description }</p>
+				</div>
+			}
+			<div>
+				<label for="model" class="block font-semibold mb-2">Model to self-host</label>
+				<select id="model" name="model" class="select w-full" aria-describedby="model-help">
+					for _, model := range view.Models {
+						<option value={ model.ID } selected?={ model.ID == view.Inputs.ModelID }>{ model.Name } · { modelSize(model) }</option>
+					}
+				</select>
+				<p id="model-help" class="text-sm text-base-content/70 mt-2">Smallest first, in parameters (B = billion, T = trillion). Mixture-of-experts models need GPU memory for every weight but compute each token with only the active ones. Test each model on your tasks.</p>
+			</div>
+			if view.Inputs.Mode == "simple" {
+				<div>
+					<label for="requests" class="block font-semibold mb-2">Calls per active day <span class="font-normal text-sm">(optional)</span></label>
+					<input
+						class="input w-full"
+						id="requests"
+						name="requests"
+						type="number"
+						min="1"
+						max="10000000"
+						step="any"
+						value={ customRequestsVal(view) }
+						placeholder={ sites.FormatUngrouped(view.SelectedPreset.RequestsPerDay, 0) }
+						aria-describedby="requests-help"
+					/>
+					<p id="requests-help" class="text-sm text-base-content/70 mt-2">Active: { sites.FormatDecimal(view.Inputs.RequestsPerDay, 0) }/day ({ sites.FormatEmployeeEquivalent(view.Inputs.RequestsPerDay) }). Try 1,000, 10,000, or 100,000; count every agent step.</p>
+				</div>
+				<div>
+					<label for="window" class="block font-semibold mb-2">Daily usage window</label>
+					<select id="window" name="window" class="select w-full" aria-describedby="window-help">
+						<option value="auto" selected?={ view.WindowIsAuto }>Workload default · { sites.FormatUngrouped(view.SelectedPreset.WindowHours, 0) } hours</option>
+						<option value="24" selected?={ !view.WindowIsAuto && view.Inputs.DemandWindowHours == 24 }>Spread over 24 hours</option>
+						<option value="8" selected?={ !view.WindowIsAuto && view.Inputs.DemandWindowHours == 8 }>An 8-hour workday</option>
+						<option value="1" selected?={ !view.WindowIsAuto && view.Inputs.DemandWindowHours == 1 }>A 1-hour peak or batch</option>
+					</select>
+					<p id="window-help" class="text-sm text-base-content/70 mt-2">A shorter window may need more GPUs. The result explains billed running time.</p>
+				</div>
+			}
+			<div>
+				<label for="billing" class="block font-semibold mb-2">Pricing plan</label>
+				<select id="billing" name="billing" class="select w-full" aria-describedby="billing-help">
+					if view.Inputs.Mode == "simple" {
+						<option value="auto" selected?={ view.BillingIsAuto }>Workload default · { defaultPlanLabel(view.SelectedPreset) }</option>
+					}
+					<option value="on-demand" selected?={ !(view.Inputs.Mode == "simple" && view.BillingIsAuto) && view.Inputs.BillingPlan == sites.BillingOnDemand }>On-demand · no commitment</option>
+					<option value="cud-1y" selected?={ view.Inputs.BillingPlan == sites.BillingCUD1Y }>1-year resource commitment</option>
+					<option value="cud-3y" selected?={ view.Inputs.BillingPlan == sites.BillingCUD3Y }>3-year resource commitment</option>
+					if (view.Inputs.Mode == "simple" && view.SelectedPreset.APIMode == sites.APIModeBatch) || (view.Inputs.Mode != "simple" && view.SelectedNodeOffersFlex) {
+						<option value="flex" selected?={ !(view.Inputs.Mode == "simple" && view.BillingIsAuto) && view.Inputs.BillingPlan == sites.BillingFlex }>Flex-start · queued batch jobs only</option>
+					}
+				</select>
+				<p id="billing-help" class="text-sm text-base-content/70 mt-2">
+					if view.Inputs.BillingPlan == sites.BillingFlex {
+						Flex-start queues the start, then bills running hours for at most seven days per run.
+					} else if view.SelectedPrice.Committed() {
+						{ sites.FormatUSD2(view.SelectedPrice.HourlyUSD * view.MonthlyHours) }/node/month, even while idle. GPU or TPU reservation required.
+					} else {
+						Pay for running hours. Commitments bill every hour of the term, even while idle.
+					}
+				</p>
+			</div>
+		</div>
+		if view.Inputs.Mode == "simple" {
+			<p class="text-sm text-base-content/70">Output budgets include reasoning. Use advanced settings for longer answers or heavy thinking.</p>
+		}
+	</div>
+}
+
+templ hostingDemandForm(view sites.LLMSelfHostingView) {
+	<div class="rounded-2xl border border-base-300 bg-base-100 p-6 md:p-8 shadow-sm">
+		<fieldset class="min-w-0">
+			<legend class="font-heading text-2xl font-bold">1 · Start with the work you need done</legend>
+			<p class="text-base-content/75 mt-3">Presets change demand and keep your fleet settings.</p>
+			<div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mt-5">
+				for _, preset := range view.Presets {
+					<button
+						type="submit"
+						id={ "preset-" + preset.ID }
+						name="preset"
+						value={ preset.ID }
+						aria-pressed={ boolStr(view.DemandLabel == preset.Name) }
+						class="min-w-0 rounded-xl border border-base-300 p-4 text-left hover:border-primary hover:bg-primary/5 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary aria-pressed:border-primary aria-pressed:bg-primary/5 transition-colors"
+					>
+						<span class="block font-bold text-primary">{ preset.Name }</span>
+						<span class="block text-sm text-base-content/75 leading-relaxed mt-2">{ preset.Description }</span>
+					</button>
+				}
+			</div>
+			<div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5 mt-6">
+				@NumberInput("requests", "Calls per active day", view.FormValues["requests"], "1", "10000000", "any", sites.FormatEmployeeEquivalent(view.Inputs.RequestsPerDay)+". Try 1,000, 10,000, or 100,000; count every agent step.")
+				@NumberInput("days", "Active days per month", view.FormValues["days"], "1", "31", "1", "22 for workdays; 30 for daily traffic; 1 for a single run.")
+				@NumberInput("input-tokens", "Input tokens per request", view.FormValues["input-tokens"], "1", "1000000", "1", "Include instructions, retrieved context, history, and tool results.")
+				@NumberInput("tokens", "Output tokens per request", view.FormValues["tokens"], "1", "1000000", "1", "Include billed reasoning tokens; use observed usage.")
+				@NumberInput("window", "Usage window (hours/active day)", view.FormValues["window"], "0.1", "24", "any", "Finish each day's calls inside this window. Running time below controls billing; shorter bursts need a pilot.")
+			</div>
+		</fieldset>
+	</div>
+}
+
+templ hostingFleetForm(view sites.LLMSelfHostingView) {
+	<div class="rounded-2xl border border-base-300 bg-base-100 p-6 md:p-8 space-y-6">
+		<h2 class="font-heading text-2xl font-bold">Hardware and precision</h2>
+		<p class="text-sm text-base-content/75">Change the model and update to refresh its supported checkpoint formats. Unsupported combinations are blocked by the server.</p>
+		<div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
+			<div>
+				<label class="block font-semibold mb-2" for="quant">Checkpoint precision</label>
+				<select class="select w-full" id="quant" name="quant" aria-describedby="quant-help">
+					<option value="auto">Automatic checkpoint for this model</option>
+					for _, q := range view.Quantizations {
+						if slices.Contains(view.SelectedModel.SupportedQuantizations, q.ID) || q.ID == view.Inputs.QuantizationID {
+							<option value={ q.ID } selected?={ q.ID == view.Inputs.QuantizationID }>{ q.Name }</option>
+						}
+					}
+				</select>
+				<p id="quant-help" class="text-sm text-base-content/70 mt-2">{ view.SelectedQuant.Guidance }</p>
+			</div>
+			<div>
+				<label class="block font-semibold mb-2" for="node">GPU / TPU node</label>
+				<select class="select w-full" id="node" name="node" aria-describedby="node-help">
+					<option value="auto">Automatic compatible machine</option>
+					for _, node := range view.NodePools {
+						<option value={ node.ID } selected?={ node.ID == view.Inputs.NodePoolID }>{ node.Name }</option>
+					}
+				</select>
+				<p id="node-help" class="text-sm text-base-content/70 mt-2">Whole-machine prices include GPUs or TPUs, vCPUs, and host RAM. Kernel and model recipe constraints are enforced after update.</p>
+			</div>
+			@NumberInput("overhead", "Runtime memory reserve (%)", view.FormValues["overhead"], "0", "50", "any", "Extra memory above published weight tensors; this does not calculate KV cache. Validate context and concurrency in a pilot.")
+			@NumberInput("replicas", "Serving replicas", view.FormValues["replicas"], "1", "100000", "1", "Complete model copies; validate failover separately.")
+			@NumberInput("duty", "Fleet running time (%)", view.FormValues["duty"], "0.1", "100", "any", "100% = "+sites.FormatUngrouped(view.MonthlyHours, 0)+" h/month. Schedule these hours inside active windows; allow for startup. Commitments stay billed.")
+			@NumberInput("throughput", "Assumed output tokens/s per replica", view.FormValues["throughput"], "0.1", "1000000", "any", "100 tokens/s is illustrative. Measure prompt processing and generation end to end on this configuration.")
+			@NumberInput("utilization", "Usable share of throughput (%)", view.FormValues["utilization"], "1", "95", "any", "Planning margin for bursts and overhead.")
+		</div>
+	</div>
+}
+
+templ hostingAPIOptions(view sites.LLMSelfHostingView) {
+	<div class="rounded-2xl border border-base-300 bg-base-100 p-6 md:p-8">
+		<fieldset class="min-w-0">
+			<legend class="font-heading text-2xl font-bold">API delivery and reuse</legend>
+			<label class="block font-semibold mt-4 mb-2" for="api-mode">API pricing mode</label>
+			<select id="api-mode" name="api-mode" class="select w-full" aria-describedby="api-mode-help">
+				<option value="standard" selected?={ view.Inputs.APIMode == sites.APIModeStandard }>Standard · interactive requests</option>
+				<option value="batch" selected?={ view.Inputs.APIMode == sites.APIModeBatch }>Batch · flexible deadlines</option>
+				<option value="cached" selected?={ view.Inputs.APIMode == sites.APIModeCached }>Cached prefix · repeated context</option>
+			</select>
+			<p id="api-mode-help" class="text-sm text-base-content/75 leading-relaxed mt-3">Batch: 50% off, with up to 24-hour completion. Caching: reuse an exact prefix. Discounts are not stacked.</p>
+			<div class="grid grid-cols-1 sm:grid-cols-2 gap-5 mt-5">
+				@NumberInput("cache-prefix", "Shared prefix tokens (cached mode)", view.FormValues["cache-prefix"], "0", "1000000", "1", "Minimum: "+view.CacheMinimumsText+". Ineligible requests use standard rates.")
+				@NumberInput("cache-requests", "Calls per cache group (cached mode)", view.FormValues["cache-requests"], "1", "1000000", "1", "Calls sharing an exact prefix within five minutes, including the first. Each group pays write or storage fees.")
+			</div>
+			<p class="text-sm text-base-content/75 leading-relaxed mt-4">Assumes no misses within each group: { view.CacheRetentionsText }.</p>
+		</fieldset>
+	</div>
+}

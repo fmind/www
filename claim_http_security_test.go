@@ -242,7 +242,7 @@ func TestClaimCookielessAnalyticsPrivacy(t *testing.T) {
 			}
 		})
 
-		c.Record("response_cookies_emitted", 0)
+		c.Record("stateful_headers_emitted", 0)
 		c.Record("pageview_records", pageviewCount)
 	})
 }

@@ -44,8 +44,8 @@ case "$*" in
   *) exit 1 ;;
 esac
 `)
-	if doc, err := DescribeService(t.Context(), target); err != nil || doc["metadata"] == nil {
-		t.Fatalf("DescribeService fake gcloud failed: %v %v", doc, err)
+	if doc, err := DescribeService(t.Context(), target); err != nil || doc.Metadata.Generation == nil {
+		t.Fatalf("DescribeService fake gcloud failed: %+v %v", doc, err)
 	}
 
 	// Fake gh for CheckMainHead.
@@ -60,7 +60,7 @@ esac
 		default:
 			return ""
 		}
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatalf("CheckMainHead fake gh failed: %v", err)
 	}
 
@@ -126,7 +126,7 @@ esac
 		t.Errorf("expected check:image:digest failure error, got %v", err)
 	}
 	// RunAnalytics with fake gcloud (hits network / fails cleanly on bad host? no, test invalid end-date through RunAnalytics).
-	if err := RunAnalytics(t.Context(), 1, "bad-date", "UTC"); err == nil {
+	if err := RunAnalytics(t.Context(), 1, "bad-date", "UTC", nil); err == nil {
 		t.Error("RunAnalytics bad date should fail")
 	}
 	// verifyLockSources catches source listed in lock but missing from disk.
@@ -148,7 +148,7 @@ esac
 			"SERVICE_NAME": "www", "IMAGE_REF": target.ImageRepository() + "@" + digest, "GITHUB_SHA": commit,
 		}
 		return m[k]
-	}); err == nil {
+	}, nil); err == nil {
 		t.Error("VerifyDeployment with incomplete fake service doc should fail")
 	}
 	// ScanDeployedRevisions: invalid revision name and trivy rc=1.
@@ -188,9 +188,6 @@ esac
 		t.Errorf("defaultCaptureRunner capture=true failed: %d %v", rc, err)
 	}
 	// Additional pure helper edge cases.
-	if _, err := asMap(map[string]any{"k": "not-a-map"}, "k"); err == nil {
-		t.Error("asMap non-map should fail")
-	}
 	if IsValidRevisionName("www-UPPER", "www") || IsValidRevisionName("www-", "www") {
 		t.Error("invalid revision names must be rejected")
 	}

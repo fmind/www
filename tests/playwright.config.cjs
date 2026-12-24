@@ -4,7 +4,7 @@ const baseURL = process.env.BROWSER_BASE_URL || "http://127.0.0.1:8096";
 
 module.exports = defineConfig({
   testDir: ".",
-  testMatch: "browser.spec.cjs",
+  testMatch: ["portfolio.spec.cjs", "articles.spec.cjs", "calculators.spec.cjs"],
   outputDir: "../tmp/browser-results",
   // A committed test.only would silently narrow the CI gate; the other configs inherit this.
   forbidOnly: !!process.env.CI,

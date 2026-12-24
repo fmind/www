@@ -1,12 +1,12 @@
 package site
 
 import (
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"html"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -498,109 +498,178 @@ func ArticleSections(a Article) []ArticleSectionLink {
 	return out
 }
 
-var markdownUIKeys = map[string]struct{}{
-	"badge_type": {}, "brand_color": {}, "google_analytics_id": {}, "icon": {},
-	"image_alt": {}, "image_url": {}, "logo": {},
+func appendMDLine(lines *[]string, indent, label, val string) {
+	if val != "" {
+		*lines = append(*lines, indent+"- "+label+": "+val)
+	}
+}
+
+func appendMDStrings(lines *[]string, indent, label string, vals []string) {
+	if len(vals) == 0 {
+		return
+	}
+	*lines = append(*lines, indent+"- "+label+":")
+	for _, v := range vals {
+		if v != "" {
+			*lines = append(*lines, indent+"  - "+v)
+		}
+	}
 }
 
 // RenderHomeMarkdown renders the complete public portfolio as Markdown for Accept: text/markdown.
 func RenderHomeMarkdown(articles []ArticleSummary) ([]byte, error) {
-	raw, err := marshalPrettyJSON(PortfolioSnapshot(articles))
-	if err != nil {
-		return nil, err
-	}
-	var obj map[string]any
-	if err := json.Unmarshal(raw, &obj); err != nil {
-		return nil, err
-	}
+	p := PortfolioSnapshot(articles)
 	lines := []string{
 		fmt.Sprintf("# %s (%s)", SiteMetadata.Name, SiteMetadata.AlternateName),
 		"",
 		SiteMetadata.Description,
 		"",
 		fmt.Sprintf("[Agent guide](%s/agents)", SiteMetadata.SiteURL),
+		"",
+		"## Metadata",
+		"",
 	}
-	sections := []string{
-		"metadata", "biography", "leadership", "expertise", "experience",
-		"certifications", "specializations", "thesis", "papers", "tags",
-		"articles", "site_pages", "open_source", "youtube_series", "services",
-	}
-	for _, name := range sections {
-		val, ok := obj[name]
-		if !ok {
-			continue
+	appendMDLine(&lines, "", "Alternate name", p.Metadata.AlternateName)
+	appendMDLine(&lines, "", "Calendar url", p.Metadata.CalendarURL)
+	appendMDLine(&lines, "", "Description", p.Metadata.Description)
+	appendMDLine(&lines, "", "Email", p.Metadata.Email)
+	appendMDLine(&lines, "", "Headline primary", p.Metadata.HeadlinePrimary)
+	appendMDLine(&lines, "", "Headline secondary", p.Metadata.HeadlineSecondary)
+	appendMDLine(&lines, "", "Job title", p.Metadata.JobTitle)
+	appendMDStrings(&lines, "", "Keywords", p.Metadata.Keywords)
+	appendMDLine(&lines, "", "Name", p.Metadata.Name)
+	appendMDLine(&lines, "", "Site name", p.Metadata.SiteName)
+	appendMDLine(&lines, "", "Site url", p.Metadata.SiteURL)
+	if len(p.Metadata.Socials) > 0 {
+		lines = append(lines, "- Socials:")
+		for _, s := range p.Metadata.Socials {
+			appendMDLine(&lines, "  ", "Name", s.Name)
+			appendMDLine(&lines, "    ", "Url", s.URL)
 		}
-		lines = append(lines, "", "## "+humanizeKey(name), "")
-		appendMarkdownValue(&lines, val, 0)
 	}
+	appendMDLine(&lines, "", "Title", p.Metadata.Title)
+	appendMDLine(&lines, "", "Twitter handle", p.Metadata.TwitterHandle)
+	appendMDLine(&lines, "", "Work location", p.Metadata.WorkLocation)
+
+	lines = append(lines, "", "## Biography", "")
+	for _, para := range p.Biography {
+		if para != "" {
+			lines = append(lines, "- "+para)
+		}
+	}
+
+	lines = append(lines, "", "## Leadership", "")
+	for _, r := range p.Leadership {
+		appendMDLine(&lines, "", "Role", r.Role)
+		appendMDLine(&lines, "  ", "Organization", r.Organization)
+		appendMDLine(&lines, "  ", "Description", r.Description)
+		appendMDLine(&lines, "  ", "Url", r.URL)
+	}
+
+	lines = append(lines, "", "## Expertise", "")
+	for _, e := range p.Expertise {
+		appendMDLine(&lines, "", "Title", e.Title)
+		appendMDLine(&lines, "  ", "Emoji", e.Emoji)
+		appendMDLine(&lines, "  ", "Description", e.Description)
+	}
+
+	lines = append(lines, "", "## Experience", "")
+	for _, exp := range p.Experience {
+		appendMDLine(&lines, "", "Company", exp.Company)
+		appendMDLine(&lines, "  ", "Title", exp.Title)
+		appendMDLine(&lines, "  ", "Description", exp.Description)
+		appendMDStrings(&lines, "  ", "Tags", exp.Tags)
+	}
+
+	lines = append(lines, "", "## Certifications", "")
+	for _, c := range p.Certifications {
+		appendMDLine(&lines, "", "Title", c.Title)
+		appendMDLine(&lines, "  ", "Issuer", c.Issuer)
+		appendMDLine(&lines, "  ", "Cert id", c.CertID)
+		appendMDLine(&lines, "  ", "Active", strconv.FormatBool(c.Active))
+		appendMDLine(&lines, "  ", "Url", c.URL)
+	}
+
+	lines = append(lines, "", "## Specializations", "")
+	for _, s := range p.Specializations {
+		appendMDLine(&lines, "", "Title", s.Title)
+		appendMDLine(&lines, "  ", "Issuer details", s.IssuerDetails)
+		appendMDLine(&lines, "  ", "Url", s.URL)
+	}
+
+	lines = append(lines, "", "## Thesis", "")
+	appendMDLine(&lines, "", "Description", p.Thesis.Description)
+	appendMDLine(&lines, "", "Institution details", p.Thesis.InstitutionDetails)
+	if len(p.Thesis.Links) > 0 {
+		lines = append(lines, "- Links:")
+		for _, l := range p.Thesis.Links {
+			appendMDLine(&lines, "  ", "Label", l.Label)
+			appendMDLine(&lines, "    ", "Url", l.URL)
+		}
+	}
+	appendMDLine(&lines, "", "Title", p.Thesis.Title)
+	appendMDLine(&lines, "", "Url", p.Thesis.URL)
+
+	lines = append(lines, "", "## Papers", "")
+	for _, paper := range p.Papers {
+		appendMDLine(&lines, "", "Title", paper.Title)
+		appendMDLine(&lines, "  ", "Venue", paper.Venue)
+		appendMDLine(&lines, "  ", "Url", paper.URL)
+		appendMDLine(&lines, "  ", "Code", paper.Code)
+		appendMDLine(&lines, "  ", "Code label", paper.CodeLabel)
+	}
+
+	lines = append(lines, "", "## Tags", "")
+	for _, tag := range p.Tags {
+		appendMDLine(&lines, "", "Name", tag.Name)
+		appendMDLine(&lines, "  ", "Description", tag.Description)
+	}
+
+	lines = append(lines, "", "## Articles", "")
+	for _, a := range p.Articles {
+		appendMDLine(&lines, "", "Title", a.Title)
+		appendMDLine(&lines, "  ", "Date", a.Date)
+		appendMDLine(&lines, "  ", "Updated", a.Updated)
+		appendMDLine(&lines, "  ", "Description", a.Description)
+		appendMDLine(&lines, "  ", "Slug", a.Slug)
+		appendMDLine(&lines, "  ", "Url", a.URL)
+		appendMDLine(&lines, "  ", "Reading minutes", strconv.Itoa(a.ReadingMinutes))
+		appendMDStrings(&lines, "  ", "Tags", a.Tags)
+	}
+
+	lines = append(lines, "", "## Site pages", "")
+	for _, sp := range p.SitePages {
+		appendMDLine(&lines, "", "Title", sp.Title)
+		appendMDLine(&lines, "  ", "Slug", sp.Slug)
+		appendMDLine(&lines, "  ", "Audience", sp.Audience)
+		appendMDLine(&lines, "  ", "Description", sp.Description)
+		appendMDLine(&lines, "  ", "Url", sp.URL)
+	}
+
+	lines = append(lines, "", "## Open source", "")
+	for _, proj := range p.OpenSource {
+		appendMDLine(&lines, "", "Title", proj.Title)
+		appendMDLine(&lines, "  ", "Href", proj.Href)
+		appendMDLine(&lines, "  ", "Description", proj.Description)
+		appendMDLine(&lines, "  ", "Repo", proj.Repo)
+	}
+
+	lines = append(lines, "", "## Youtube series", "")
+	for _, yt := range p.YouTubeSeries {
+		appendMDLine(&lines, "", "Title", yt.Title)
+		appendMDLine(&lines, "  ", "Url", yt.URL)
+		appendMDLine(&lines, "  ", "Description", yt.Description)
+		appendMDLine(&lines, "  ", "Cta", yt.CTA)
+	}
+
+	lines = append(lines, "", "## Services", "")
+	for _, svc := range p.Services {
+		appendMDLine(&lines, "", "Title", svc.Title)
+		appendMDLine(&lines, "  ", "Badge", svc.Badge)
+		appendMDLine(&lines, "  ", "Description", svc.Description)
+		appendMDLine(&lines, "  ", "Cta text", svc.CTAText)
+		appendMDLine(&lines, "  ", "Cta url", svc.CTAURL)
+	}
+
 	return []byte(strings.Join(lines, "\n") + "\n"), nil
-}
-
-func humanizeKey(k string) string {
-	s := strings.ReplaceAll(k, "_", " ")
-	if s == "" {
-		return s
-	}
-	return strings.ToUpper(s[:1]) + s[1:]
-}
-
-func appendMarkdownEntry(lines *[]string, key string, val any, depth int) {
-	prefix := strings.Repeat("  ", depth)
-	label := humanizeKey(key)
-	switch v := val.(type) {
-	case map[string]any, []any:
-		*lines = append(*lines, prefix+"- "+label+":")
-		appendMarkdownValue(lines, v, depth+1)
-	case nil:
-	case string:
-		if v != "" {
-			*lines = append(*lines, fmt.Sprintf("%s- %s: %s", prefix, label, v))
-		}
-	default:
-		*lines = append(*lines, fmt.Sprintf("%s- %s: %v", prefix, label, v))
-	}
-}
-
-func appendMarkdownObject(lines *[]string, m map[string]any, depth int, firstAtDepth bool) {
-	keys := make([]string, 0, len(m))
-	for k, cv := range m {
-		if _, skip := markdownUIKeys[k]; skip {
-			continue
-		}
-		if firstAtDepth && (cv == nil || cv == "") {
-			continue
-		}
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	for i, k := range keys {
-		d := depth
-		if firstAtDepth && i > 0 {
-			d = depth + 1
-		}
-		appendMarkdownEntry(lines, k, m[k], d)
-	}
-}
-
-func appendMarkdownValue(lines *[]string, val any, depth int) {
-	prefix := strings.Repeat("  ", depth)
-	switch v := val.(type) {
-	case map[string]any:
-		appendMarkdownObject(lines, v, depth, false)
-	case []any:
-		for _, item := range v {
-			if m, ok := item.(map[string]any); ok {
-				appendMarkdownObject(lines, m, depth, true)
-			} else {
-				appendMarkdownValue(lines, item, depth)
-			}
-		}
-	case nil:
-	case string:
-		if v != "" {
-			*lines = append(*lines, prefix+"- "+v)
-		}
-	default:
-		*lines = append(*lines, fmt.Sprintf("%s- %v", prefix, v))
-	}
 }

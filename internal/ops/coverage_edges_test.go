@@ -42,47 +42,48 @@ func TestOpsEdgeCasesForCriticalContracts(t *testing.T) {
 	allowed := map[string]struct{}{"https://new.example/post": {}}
 	expected := map[string]struct{}{"https://new.example/post": {}, "https://old.example/post": {}}
 	pub := map[string]site.NewsItem{"https://old.example/post": {Title: "Old", URL: "https://old.example/post", Description: "Existing."}}
+	sp := func(s string) *string { return &s }
 
-	if _, err := parseWriterItem("not-a-map", pub, expected, map[string]struct{}{}); err == nil {
-		t.Error("non-map item should fail")
+	if _, err := parseWriterItem(NewsWriterItem{}, pub, expected, map[string]struct{}{}); err == nil {
+		t.Error("empty item should fail")
 	}
-	if _, err := parseWriterItem(map[string]any{"url": "https://new.example/post"}, pub, expected, map[string]struct{}{}); err == nil {
+	if _, err := parseWriterItem(NewsWriterItem{URL: sp("https://new.example/post")}, pub, expected, map[string]struct{}{}); err == nil {
 		t.Error("missing title/description should fail")
 	}
-	if _, err := parseWriterItem(map[string]any{"url": "https://evil.example/post", "title": "T", "description": "D"}, pub, expected, map[string]struct{}{}); err == nil {
+	if _, err := parseWriterItem(NewsWriterItem{URL: sp("https://evil.example/post"), Title: sp("T"), Description: sp("D")}, pub, expected, map[string]struct{}{}); err == nil {
 		t.Error("invented URL should fail")
 	}
-	if _, err := parseWriterItem(map[string]any{"url": "https://new.example/post", "title": "Bad [Title]", "description": "D"}, pub, expected, map[string]struct{}{}); err == nil {
+	if _, err := parseWriterItem(NewsWriterItem{URL: sp("https://new.example/post"), Title: sp("Bad [Title]"), Description: sp("D")}, pub, expected, map[string]struct{}{}); err == nil {
 		t.Error("bracketed title should fail")
 	}
-	if _, err := parseWriterItem(map[string]any{"url": "https://new.example/post", "title": "Bad\nTitle", "description": "D"}, pub, expected, map[string]struct{}{}); err == nil {
+	if _, err := parseWriterItem(NewsWriterItem{URL: sp("https://new.example/post"), Title: sp("Bad\nTitle"), Description: sp("D")}, pub, expected, map[string]struct{}{}); err == nil {
 		t.Error("control char in title should fail")
 	}
 	// Published item stays verbatim even if writer modifies title/description.
-	gotOld, err := parseWriterItem(map[string]any{"url": "https://old.example/post", "title": "Altered", "description": "Altered"}, pub, expected, map[string]struct{}{})
+	gotOld, err := parseWriterItem(NewsWriterItem{URL: sp("https://old.example/post"), Title: sp("Altered"), Description: sp("Altered")}, pub, expected, map[string]struct{}{})
 	if err != nil || gotOld.Title != "Old" {
 		t.Fatalf("published item must remain verbatim, got %+v err=%v", gotOld, err)
 	}
 
-	if _, err := parseUnverifiedEntry("bad", allowed, map[string]struct{}{}); err == nil {
-		t.Error("non-map unverified entry should fail")
+	if _, err := parseUnverifiedEntry(NewsWriterUnverified{}, allowed, map[string]struct{}{}); err == nil {
+		t.Error("empty unverified entry should fail")
 	}
-	if _, err := parseUnverifiedEntry(map[string]any{"url": "https://old.example/post", "reason": "thin"}, allowed, map[string]struct{}{}); err == nil {
+	if _, err := parseUnverifiedEntry(NewsWriterUnverified{URL: sp("https://old.example/post"), Reason: sp("thin")}, allowed, map[string]struct{}{}); err == nil {
 		t.Error("published item cannot be held back as unverified")
 	}
-	if _, err := parseUnverifiedEntry(map[string]any{"url": "https://new.example/post", "reason": "see https://evil.example"}, allowed, map[string]struct{}{}); err == nil {
+	if _, err := parseUnverifiedEntry(NewsWriterUnverified{URL: sp("https://new.example/post"), Reason: sp("see https://evil.example")}, allowed, map[string]struct{}{}); err == nil {
 		t.Error("URL in unverified reason should fail")
 	}
-	if _, err := parseUnverifiedEntry(map[string]any{"url": "https://new.example/post", "reason": "bad\nreason"}, allowed, map[string]struct{}{}); err == nil {
+	if _, err := parseUnverifiedEntry(NewsWriterUnverified{URL: sp("https://new.example/post"), Reason: sp("bad\nreason")}, allowed, map[string]struct{}{}); err == nil {
 		t.Error("control char in reason should fail")
 	}
-	if pair, err := parseUnverifiedEntry(map[string]any{"url": "https://new.example/post", "reason": "paywalled source"}, allowed, map[string]struct{}{}); err != nil || pair[0] != "https://new.example/post" {
+	if pair, err := parseUnverifiedEntry(NewsWriterUnverified{URL: sp("https://new.example/post"), Reason: sp("paywalled source")}, allowed, map[string]struct{}{}); err != nil || pair[0] != "https://new.example/post" {
 		t.Fatalf("valid unverified entry failed: %v %v", pair, err)
 	}
-	if _, _, err := orderedNewsItems(map[string]any{"items": []any{}, "unverified": "not-a-list"}, nil, []string{"https://new.example/post"}); err == nil {
-		t.Error("non-list unverified should fail")
+	if _, _, err := orderedNewsItems(nil, nil, []string{"https://new.example/post"}); err == nil {
+		t.Error("nil writer output should fail")
 	}
-	if _, _, err := orderedNewsItems(map[string]any{"items": []any{}, "unverified": []any{}}, nil, []string{"https://new.example/post"}); err == nil {
+	if _, _, err := orderedNewsItems(&NewsWriterOutput{}, nil, []string{"https://new.example/post"}); err == nil {
 		t.Error("missing listed URL should fail")
 	}
 
@@ -114,7 +115,7 @@ func TestOpsEdgeCasesForCriticalContracts(t *testing.T) {
 		t.Error("wrong tag must fail VerifyCandidate")
 	}
 	// deployWithDeps gate failure, candidate deploy failure, promotion failure, and describe error.
-	if err := deployWithDeps(t.Context(), img, commit, target, func(context.Context, []string) int { return 2 }, nil, nil, nil); err == nil {
+	if err := deployWithDeps(t.Context(), img, commit, target, func(context.Context, []string) int { return 2 }, nil, nil, nil, nil); err == nil {
 		t.Error("gate failure should return error")
 	}
 	calls := 0
@@ -124,10 +125,10 @@ func TestOpsEdgeCasesForCriticalContracts(t *testing.T) {
 			return 1
 		}
 		return 0
-	}, nil, nil, nil); err == nil {
+	}, nil, nil, nil, nil); err == nil {
 		t.Error("candidate deploy failure should return error")
 	}
-	descErr := func(context.Context, DeploymentTarget) (map[string]any, error) {
+	descErr := func(context.Context, DeploymentTarget) (*CloudRunService, error) {
 		return nil, errors.New("describe boom")
 	}
 	if err := verifyDeploymentWithDeps(t.Context(), func(k string) string {
@@ -136,44 +137,28 @@ func TestOpsEdgeCasesForCriticalContracts(t *testing.T) {
 			"SERVICE_NAME": "www", "IMAGE_REF": img, "GITHUB_SHA": commit,
 		}
 		return m[k]
-	}, descErr, nil); err == nil {
+	}, descErr, nil, nil); err == nil {
 		t.Error("verifyDeploymentWithDeps should surface describe error")
 	}
 
 	// VerifyService / VerifyCandidate failure modes (Ready, generation, minScale, cpu-throttling).
 	notReady := sampleServiceDoc(img, commit, "www-00001-abc", "cand", true)
-	if st, ok := notReady["status"].(map[string]any); ok {
-		st["conditions"] = []any{map[string]any{"type": "Ready", "status": "False"}}
-	}
+	notReady.Status.Conditions = []CloudRunCondition{{Type: "Ready", Status: "False"}}
 	if _, err := VerifyService(notReady, img, commit); err == nil {
 		t.Error("Ready=False must fail VerifyService")
 	}
 	badGen := sampleServiceDoc(img, commit, "www-00001-abc", "cand", true)
-	if st, ok := badGen["status"].(map[string]any); ok {
-		st["observedGeneration"] = float64(1)
-	}
+	badGen.Status.ObservedGeneration = new(int64(1))
 	if _, err := VerifyService(badGen, img, commit); err == nil {
 		t.Error("generation mismatch must fail VerifyService")
 	}
 	badMinScale := sampleServiceDoc(img, commit, "www-00001-abc", "cand", true)
-	if md, ok := badMinScale["metadata"].(map[string]any); ok {
-		if ann, ok := md["annotations"].(map[string]any); ok {
-			ann["run.googleapis.com/minScale"] = "1"
-		}
-	}
+	badMinScale.Metadata.Annotations["run.googleapis.com/minScale"] = "1"
 	if _, err := VerifyService(badMinScale, img, commit); err == nil {
 		t.Error("minScale!=0 must fail VerifyService")
 	}
 	noThrottle := sampleServiceDoc(img, commit, "www-00001-abc", "cand", true)
-	if sp, ok := noThrottle["spec"].(map[string]any); ok {
-		if tpl, ok := sp["template"].(map[string]any); ok {
-			if md, ok := tpl["metadata"].(map[string]any); ok {
-				if ann, ok := md["annotations"].(map[string]any); ok {
-					ann["run.googleapis.com/cpu-throttling"] = "false"
-				}
-			}
-		}
-	}
+	noThrottle.Spec.Template.Metadata.Annotations["run.googleapis.com/cpu-throttling"] = "false"
 	if _, err := VerifyService(noThrottle, img, commit); err == nil {
 		t.Error("cpu-throttling=false must fail VerifyService")
 	}
@@ -200,10 +185,10 @@ func TestOpsEdgeCasesForCriticalContracts(t *testing.T) {
 			return 0
 		}
 		return 0
-	}, func(context.Context, DeploymentTarget) (map[string]any, error) {
+	}, func(context.Context, DeploymentTarget) (*CloudRunService, error) {
 		promoCalls++
-		return sampleServiceDoc(img, commit, promoRev, promoTag, promoCalls > 1), nil
-	}, func(context.Context, string, time.Duration) error { return nil }, func(context.Context) error { return nil }); err == nil || !promoCleaned {
+		return sampleServiceDoc(img, commit, promoRev, promoTag, promoCalls > 2), nil
+	}, func(context.Context, string, time.Duration) error { return nil }, func(context.Context) error { return nil }, nil); err == nil || !promoCleaned {
 		t.Errorf("expected promotion failure with tag cleanup, err=%v cleaned=%v", err, promoCleaned)
 	}
 	repCalls := 0
@@ -215,14 +200,14 @@ func TestOpsEdgeCasesForCriticalContracts(t *testing.T) {
 			}
 		}
 		return 0
-	}, func(context.Context, DeploymentTarget) (map[string]any, error) {
+	}, func(context.Context, DeploymentTarget) (*CloudRunService, error) {
 		repCalls++
 		rev := promoRev
-		if repCalls > 1 {
+		if repCalls > 2 {
 			rev = "www-other-rev"
 		}
-		return sampleServiceDoc(img, commit, rev, promoTag, repCalls > 1), nil
-	}, func(context.Context, string, time.Duration) error { return nil }, func(context.Context) error { return nil }); err == nil || !strings.Contains(err.Error(), "replaced") {
+		return sampleServiceDoc(img, commit, rev, promoTag, repCalls > 2), nil
+	}, func(context.Context, string, time.Duration) error { return nil }, func(context.Context) error { return nil }, nil); err == nil || !strings.Contains(err.Error(), "replaced") {
 		t.Errorf("expected replaced revision error, got %v", err)
 	}
 	// Probe invalid JSON and wrong field failures.
@@ -371,13 +356,13 @@ func TestOpsEdgeCasesForCriticalContracts(t *testing.T) {
 	if _, err := PublishNews(t.Context(), "bad-id"); err == nil || !strings.Contains(err.Error(), "12-char draft ID") {
 		t.Errorf("PublishNews bad id got %v, want 12-char draft ID", err)
 	}
-	if err := VerifyDeployment(t.Context(), func(string) string { return "" }); err == nil || !strings.Contains(err.Error(), "REGION") {
+	if err := VerifyDeployment(t.Context(), func(string) string { return "" }, nil); err == nil || !strings.Contains(err.Error(), "REGION") {
 		t.Errorf("VerifyDeployment empty env got %v, want REGION error", err)
 	}
-	if err := CheckMainHead(t.Context(), func(string) string { return "" }); err == nil || !strings.Contains(err.Error(), "40-character") {
+	if err := CheckMainHead(t.Context(), func(string) string { return "" }, nil); err == nil || !strings.Contains(err.Error(), "40-character") {
 		t.Errorf("CheckMainHead empty env got %v, want commit SHA error", err)
 	}
-	if err := RunLighthouse(t.Context(), "ftp://bad", false); err == nil || !strings.Contains(err.Error(), "invalid base URL") {
+	if err := RunLighthouse(t.Context(), "ftp://bad", false, nil, nil); err == nil || !strings.Contains(err.Error(), "invalid base URL") {
 		t.Errorf("RunLighthouse bad URL got %v, want invalid base URL", err)
 	}
 	if _, _, _, err := resolveAnalyticsWindowAt(0, "", "UTC", time.Now().UTC()); err == nil || !strings.Contains(err.Error(), "days must be between 1 and 89") {

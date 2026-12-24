@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -241,7 +242,10 @@ func verifyLockTargets(imgRoot *os.Root, rootDir string, expected map[string]exp
 }
 
 // CheckImageDerivatives validates static/img/articles against assets/image-derivatives.json.
-func CheckImageDerivatives(rootDir, lockPath string) error {
+func CheckImageDerivatives(rootDir, lockPath string, out io.Writer) error {
+	if out == nil {
+		out = os.Stdout
+	}
 	if err := requireReadableNonExec(lockPath); err != nil {
 		return err
 	}
@@ -278,6 +282,6 @@ func CheckImageDerivatives(rootDir, lockPath string) error {
 	if err := verifyLockTargets(imgRoot, rootDir, expectedTargets, actualTargets); err != nil {
 		return err
 	}
-	fmt.Printf("image derivatives: %d sources and %d targets verified (%v px, q%d)\n", len(actualSources), len(expectedTargets), site.DerivativeWidths, expectedQuality)
-	return nil
+	_, err = fmt.Fprintf(out, "image derivatives: %d sources and %d targets verified (%v px, q%d)\n", len(actualSources), len(expectedTargets), site.DerivativeWidths, expectedQuality)
+	return err
 }

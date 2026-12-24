@@ -29,7 +29,7 @@ Steps:
 
 Records:
 
-- `response_cookies_emitted`: `***`
+- `stateful_headers_emitted`: `0`
 - `pageview_records`: `1`
 
 Metadata:

@@ -163,7 +163,7 @@ resource "google_monitoring_alert_policy" "uptime_health" {
       1. Run `curl -sSI https://www.${var.apex_domain}/health`, `curl -sSI https://${var.apex_domain}/health`, and `curl -sS https://mta-sts.${var.apex_domain}/.well-known/mta-sts.txt` to see which host fails and how (status, body, or TLS).
       2. Run `gcloud run services describe ${var.service_name} --region=${var.region} --project=${var.project_id}` for readiness and traffic, then read the serving revision's error logs.
       3. Run `gcloud beta run domain-mappings describe --domain=<host> --region=${var.region} --project=${var.project_id}` for mapping and certificate status; authoritative DNS lives in a separate Cloud DNS project.
-      4. Roll back a bad revision with `mise run deploy <digest-ref> <commit-sha>` (README, Deployment).
+      4. Roll back a bad revision with `mise run rollback <revision>` (README, Deployment).
     EOT
     links {
       display_name = "README: Deployment"
@@ -265,7 +265,7 @@ resource "google_monitoring_alert_policy" "cloudrun_5xx_errors" {
 
       1. Read the error logs: `gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="${var.service_name}" AND severity>=ERROR' --project=${var.project_id} --freshness=1h --limit=20`.
       2. Run `gcloud run services describe ${var.service_name} --region=${var.region} --project=${var.project_id}` to see which revision serves traffic.
-      3. If a new revision causes the errors, roll back with `mise run deploy <digest-ref> <commit-sha>` (README, Deployment).
+      3. If a new revision causes the errors, roll back with `mise run rollback <revision>` (README, Deployment).
     EOT
     links {
       display_name = "README: Deployment"
@@ -307,7 +307,7 @@ resource "google_monitoring_alert_policy" "error_logs" {
 
       1. Read the matching entries: `gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="${var.service_name}" AND (severity>=ERROR OR httpRequest.status=429)' --project=${var.project_id} --freshness=1h --limit=20`.
       2. For a 429, check instance count and latency in the Cloud Run metrics. Repeated aborts at the five-instance cap need an owner decision on capacity, never a silent raise.
-      3. If a new revision introduced the error, roll back with `mise run deploy <digest-ref> <commit-sha>` (README, Deployment).
+      3. If a new revision introduced the error, roll back with `mise run rollback <revision>` (README, Deployment).
     EOT
     links {
       display_name = "README: Deployment"
@@ -412,7 +412,7 @@ resource "google_monitoring_alert_policy" "request_latency" {
       Cloud Run p95 request latency stayed above 2,000 ms for 5 minutes.
 
       1. Check `run.googleapis.com/request_latencies`, `container/instance_count`, and cold-start `application startup timed` logs in Cloud Logging.
-      2. Inspect slow paths and concurrency spikes; if a recent revision regressed latency, roll back with `mise run deploy <digest-ref> <commit-sha>` (README, Deployment).
+      2. Inspect slow paths and concurrency spikes. If a recent revision regressed latency, roll back with `mise run rollback <revision>` (README, Deployment).
     EOT
     links {
       display_name = "README: Deployment"

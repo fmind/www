@@ -36,7 +36,7 @@ mindmap
 ## Features
 
 - **Writing and news**: Technical articles and curated daily tech news with clean static rendering.
-- **Interactive tools**: GET-form + MCP [LLM hosting budget tool](https://www.fmind.dev/sites/llm-self-hosting/) ([sources](internal/sites/sources.md)) and [MCP context-cost calculator](https://www.fmind.dev/sites/mcp-context-cost/) ([sources](internal/sites/mcp_context_cost/sources.md)).
+- **Interactive tools**: GET-form + MCP [LLM hosting budget tool](https://www.fmind.dev/sites/llm-self-hosting/) ([sources](internal/sites/sources.md)) and [MCP context-cost calculator](https://www.fmind.dev/sites/mcp-context-cost/) ([sources](internal/sites/mcp_context_cost_sources.md)).
 - **Agent endpoints**: Read-only `/mcp`, `/api/profile`, `/api/news`, `/llms.txt`, and `/llms-full.txt`.
 - **Privacy-first**: Cookieless BigQuery HTML GET analytics (180-day expiry) plus explicit consent for GA4 (`G-Z28QKD99V2`).
 
@@ -61,7 +61,7 @@ mise install && mise run install
 mise run watch
 ```
 
-Open `http://localhost:8080` (`PORT=8081` overrides the port; `HOST=0.0.0.0` opts in to LAN access).
+Open `http://localhost:8080` (`PORT=8081` overrides the port. `HOST=0.0.0.0` opts in to LAN access).
 
 See [`.env.example`](.env.example) for runtime variables and [AGENTS.md](AGENTS.md) for architecture and `.agents/skills/`.
 
@@ -77,14 +77,16 @@ Pushing to `main` runs `mise run qualify`, pushes a non-root image with SBOM and
 mise run deploy europe-west1-docker.pkg.dev/www-fmind-dev/app/www-fmind-dev@sha256:<64-lowercase-hex> <40-lowercase-hex-commit>
 ```
 
-Rollback is manual: list revisions via `gcloud run revisions list --service www-fmind-dev --project www-fmind-dev --region europe-west1`, then redeploy a prior digest or shift traffic with `gcloud run services update-traffic`.
+To roll back to a ready prior revision, run `mise run rollback <revision>`.
+
+List candidate revisions via `gcloud run revisions list --service www-fmind-dev --project www-fmind-dev --region europe-west1`.
 
 See [release](.agents/skills/release/SKILL.md) for semver releases and MCP Registry publication (`server.json`).
 
 ### Analytics and privacy
 
-- **Analytics**: Cookieless BigQuery HTML GET events queried via [website-analytics](.agents/skills/website-analytics/SKILL.md); see [`/privacy`](https://www.fmind.dev/privacy).
-- **GA4**: Loads only on `www.fmind.dev` after explicit consent; **Cookie settings** revokes consent and clears `_ga` cookies.
+- **Analytics**: Cookieless BigQuery HTML GET events queried via [website-analytics](.agents/skills/website-analytics/SKILL.md). See [`/privacy`](https://www.fmind.dev/privacy).
+- **GA4**: Loads only on `www.fmind.dev` after explicit consent. **Cookie settings** revokes consent and clears `_ga` cookies.
 - **Logs**: Private Cloud Run logs expire after 30 days.
 - **FinOps**: Covered by [finops-analytics](.agents/skills/finops-analytics/SKILL.md) (`TF_VAR_billing_account` and `TF_VAR_budget_shared_project_numbers` stay uncommitted).
 
@@ -103,7 +105,8 @@ See [release](.agents/skills/release/SKILL.md) for semver releases and MCP Regis
 | `mise run check:links`           | Network link check across content, portfolio, and `.agents/skills`             |
 | `mise run check:image`           | Build and Trivy-scan `tmp/www-image.tar` (or `test:image [digest]`)            |
 | `mise run vuln`                  | Online `govulncheck` and `trivy fs` scans                                      |
-| `mise run upgrade`               | Upgrade Go dependencies within compatible majors and tidy `go.mod`             |
+| `mise run rollback <revision>`   | Shift 100% traffic back to a ready Cloud Run revision                          |
+| `mise run upgrade`               | Upgrade Go deps, tools, uv script locks, mise pins, Actions, and dprint        |
 
 Target production with `BROWSER_BASE_URL=https://www.fmind.dev`, `mise run test:lighthouse -- --base-url <origin>`, or `gh workflow run quality.yml -f target=production`.
 

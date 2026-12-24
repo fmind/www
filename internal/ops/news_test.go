@@ -183,15 +183,14 @@ func TestNewsDraftAndPublishFlows(t *testing.T) {
 		prepareFn: func(context.Context, []string, string) ([]map[string]string, error) {
 			return []map[string]string{{"status": "ok", "url": targetURL, "title": "Example Release", "description": "Releases something new."}}, nil
 		},
-		writerFn: func(_ context.Context, prompt string) (map[string]any, error) {
+		writerFn: func(_ context.Context, prompt string) (*NewsWriterOutput, error) {
 			if !strings.Contains(prompt, "prefer crisp title") {
 				return nil, errors.New("feedback missing from prompt")
 			}
-			return map[string]any{
-				"items": []any{
-					map[string]any{"url": targetURL, "title": "Example Release", "description": "Releases a clean example update."},
-				},
-				"unverified": []any{},
+			u, title, desc := targetURL, "Example Release", "Releases a clean example update."
+			return &NewsWriterOutput{
+				Items:      []NewsWriterItem{{URL: &u, Title: &title, Description: &desc}},
+				Unverified: []NewsWriterUnverified{},
 			}, nil
 		},
 	})
@@ -288,21 +287,21 @@ func TestNewsDraftAndPublishFlows(t *testing.T) {
 	}
 	defer func() { _ = retryRoot.Close() }()
 	facts := []map[string]string{{"status": "ok", "url": targetURL, "title": "T"}}
-	mdOut, _, _, noNewOut, err := draftNewsWithRetriesFn(t.Context(), retryRoot, retryDir, "2026-12-22", rules, "", "", nil, facts, []string{targetURL}, func(context.Context, string) (map[string]any, error) {
+	mdOut, _, _, noNewOut, err := draftNewsWithRetriesFn(t.Context(), retryRoot, retryDir, "2026-12-22", rules, "", "", nil, facts, []string{targetURL}, func(context.Context, string) (*NewsWriterOutput, error) {
 		attempt++
 		if attempt == 1 {
-			return map[string]any{"items": []any{}, "unverified": []any{}}, nil
+			return &NewsWriterOutput{Items: []NewsWriterItem{}, Unverified: []NewsWriterUnverified{}}, nil
 		}
-		return map[string]any{
-			"items":      []any{map[string]any{"url": targetURL, "title": "Example Release", "description": "Releases a clean example update."}},
-			"unverified": []any{},
+		return &NewsWriterOutput{
+			Items:      []NewsWriterItem{{URL: new(targetURL), Title: new("Example Release"), Description: new("Releases a clean example update.")}},
+			Unverified: []NewsWriterUnverified{},
 		}, nil
 	})
 	if err != nil || attempt != 2 || noNewOut || mdOut == "" {
 		t.Fatalf("draftNewsWithRetriesFn expected retry success: attempt=%d md=%d noNew=%t err=%v", attempt, len(mdOut), noNewOut, err)
 	}
-	mdOut, _, _, noNewOut, err = draftNewsWithRetriesFn(t.Context(), retryRoot, retryDir, "2026-12-22", rules, "", "", nil, facts, []string{targetURL}, func(context.Context, string) (map[string]any, error) {
-		return map[string]any{"bad": "schema"}, nil
+	mdOut, _, _, noNewOut, err = draftNewsWithRetriesFn(t.Context(), retryRoot, retryDir, "2026-12-22", rules, "", "", nil, facts, []string{targetURL}, func(context.Context, string) (*NewsWriterOutput, error) {
+		return &NewsWriterOutput{}, nil
 	})
 	if err == nil || !strings.Contains(err.Error(), "failed validation twice") || mdOut != "" || noNewOut {
 		t.Fatalf("expected double-validation failure, got %v", err)
@@ -383,10 +382,11 @@ func TestNewsDraftAndPublishFlows(t *testing.T) {
 		prepareFn: func(context.Context, []string, string) ([]map[string]string, error) {
 			return []map[string]string{{"status": "ok", "url": targetURL, "title": "T", "excerpt": "E"}}, nil
 		},
-		writerFn: func(context.Context, string) (map[string]any, error) {
-			return map[string]any{
-				"items":      []any{},
-				"unverified": []any{map[string]any{"url": targetURL, "reason": "insufficient detail"}},
+		writerFn: func(context.Context, string) (*NewsWriterOutput, error) {
+			u, reason := targetURL, "insufficient detail"
+			return &NewsWriterOutput{
+				Items:      []NewsWriterItem{},
+				Unverified: []NewsWriterUnverified{{URL: &u, Reason: &reason}},
 			}, nil
 		},
 	}); err == nil || !strings.Contains(err.Error(), "no new link") {

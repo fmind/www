@@ -42,6 +42,77 @@ var (
 	ProbePaths = []string{"/health", "/api/profile", "/.well-known/mcp/server-card.json"}
 )
 
+// CloudRunCondition captures a Knative/Cloud Run readiness condition.
+type CloudRunCondition struct {
+	Type   string `json:"type"`
+	Status string `json:"status"`
+}
+
+// CloudRunContainer captures one container image reference.
+type CloudRunContainer struct {
+	Image string `json:"image"`
+}
+
+// CloudRunObjectMeta captures metadata fields checked against the runtime contract.
+type CloudRunObjectMeta struct {
+	Generation  *int64            `json:"generation"`
+	Labels      map[string]string `json:"labels"`
+	Annotations map[string]string `json:"annotations"`
+}
+
+// CloudRunTemplateSpec captures container specs inside a service revision template.
+type CloudRunTemplateSpec struct {
+	Containers []CloudRunContainer `json:"containers"`
+}
+
+// CloudRunTemplate captures a Cloud Run service template.
+type CloudRunTemplate struct {
+	Metadata CloudRunObjectMeta   `json:"metadata"`
+	Spec     CloudRunTemplateSpec `json:"spec"`
+}
+
+// CloudRunServiceSpec captures the Cloud Run service spec subset we inspect.
+type CloudRunServiceSpec struct {
+	Template CloudRunTemplate `json:"template"`
+}
+
+// CloudRunTrafficTarget captures one status.traffic entry.
+type CloudRunTrafficTarget struct {
+	RevisionName string `json:"revisionName"`
+	Percent      int    `json:"percent"`
+	Tag          string `json:"tag"`
+	URL          string `json:"url"`
+}
+
+// CloudRunServiceStatus captures the Cloud Run service status subset we inspect.
+type CloudRunServiceStatus struct {
+	LatestReadyRevisionName   string                  `json:"latestReadyRevisionName"`
+	LatestCreatedRevisionName string                  `json:"latestCreatedRevisionName"`
+	ObservedGeneration        *int64                  `json:"observedGeneration"`
+	Conditions                []CloudRunCondition     `json:"conditions"`
+	Traffic                   []CloudRunTrafficTarget `json:"traffic"`
+}
+
+// CloudRunService captures the typed JSON returned by `gcloud run services describe --format=json`.
+type CloudRunService struct {
+	Metadata CloudRunObjectMeta    `json:"metadata"`
+	Spec     CloudRunServiceSpec   `json:"spec"`
+	Status   CloudRunServiceStatus `json:"status"`
+}
+
+// CloudRunRevisionStatus captures a revision's readiness and resolved image digest.
+type CloudRunRevisionStatus struct {
+	Conditions  []CloudRunCondition `json:"conditions"`
+	ImageDigest string              `json:"imageDigest"`
+}
+
+// CloudRunRevision captures the typed JSON returned by `gcloud run revisions describe --format=json`.
+type CloudRunRevision struct {
+	Metadata CloudRunObjectMeta     `json:"metadata"`
+	Spec     CloudRunTemplateSpec   `json:"spec"`
+	Status   CloudRunRevisionStatus `json:"status"`
+}
+
 // DeploymentTarget holds Cloud Run and Artifact Registry coordinates.
 type DeploymentTarget struct {
 	Region      string
@@ -121,6 +192,15 @@ func BuildServiceDescribeCommand(t DeploymentTarget, formatSpec string, includeB
 	return append(args, "--region", t.Region, "--format="+formatSpec, "--quiet")
 }
 
+// BuildRevisionJSONDescribeCommand builds a fixed read-only gcloud revision JSON describe argv.
+func BuildRevisionJSONDescribeCommand(revision string, t DeploymentTarget) []string {
+	return []string{
+		"gcloud", "run", "revisions", "describe", revision,
+		"--project", t.ProjectID, "--billing-project", t.ProjectID,
+		"--region", t.Region, "--format=json", "--quiet",
+	}
+}
+
 // BuildGateCommands returns the digest gates CI runs before deployment.
 func BuildGateCommands(imageRef string) [][]string {
 	return [][]string{
@@ -163,6 +243,21 @@ func BuildDeployCommands(imageRef, commit string, t DeploymentTarget, revisionSu
 	return [][]string{create, promote, cleanup}, nil
 }
 
+// BuildRollbackCommand builds the gcloud command shifting 100% traffic to an existing revision.
+func BuildRollbackCommand(revision string, t DeploymentTarget) ([]string, error) {
+	if err := t.Validate(); err != nil {
+		return nil, err
+	}
+	if !IsValidRevisionName(revision, t.ServiceName) {
+		return nil, fmt.Errorf("revision name %q does not match service pattern %q", revision, t.ServiceName+"-*")
+	}
+	return []string{
+		"gcloud", "run", "services", "update-traffic", t.ServiceName,
+		"--project", t.ProjectID, "--billing-project", t.ProjectID, "--region", t.Region,
+		"--to-revisions=" + revision + "=100", "--quiet",
+	}, nil
+}
+
 // CmdRunner abstracts subprocess execution for unit testing.
 type CmdRunner func(ctx context.Context, args []string) int
 
@@ -188,15 +283,18 @@ func defaultCmdRunner(ctx context.Context, args []string) int {
 }
 
 // CheckMainHead confirms GITHUB_SHA is still the head of main.
-func CheckMainHead(ctx context.Context, getenv func(string) string) error {
-	return checkMainHeadWithRunner(ctx, getenv, func(cctx context.Context, args []string) ([]byte, error) {
+func CheckMainHead(ctx context.Context, getenv func(string) string, out io.Writer) error {
+	return checkMainHeadWithRunner(ctx, getenv, out, func(cctx context.Context, args []string) ([]byte, error) {
 		return exec.CommandContext(cctx, args[0], args[1:]...).Output() //nolint:gosec // validated repo
 	})
 }
 
-func checkMainHeadWithRunner(ctx context.Context, getenv func(string) string, outRunner func(context.Context, []string) ([]byte, error)) error {
+func checkMainHeadWithRunner(ctx context.Context, getenv func(string) string, out io.Writer, outRunner func(context.Context, []string) ([]byte, error)) error {
 	if getenv == nil {
 		getenv = os.Getenv
+	}
+	if out == nil {
+		out = os.Stdout
 	}
 	commit, err := ValidateCommit(getenv("GITHUB_SHA"))
 	if err != nil {
@@ -208,11 +306,11 @@ func checkMainHeadWithRunner(ctx context.Context, getenv func(string) string, ou
 	}
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	out, err := outRunner(cctx, []string{"gh", "api", "repos/" + repo + "/commits/main", "--jq", ".sha"})
+	raw, err := outRunner(cctx, []string{"gh", "api", "repos/" + repo + "/commits/main", "--jq", ".sha"})
 	if err != nil {
 		return fmt.Errorf("could not resolve the current head of main: %w", err)
 	}
-	headSHA := strings.TrimSpace(string(out))
+	headSHA := strings.TrimSpace(string(raw))
 	if !commitPattern.MatchString(headSHA) {
 		return errors.New("invalid head SHA returned by gh")
 	}
@@ -232,14 +330,34 @@ func checkMainHeadWithRunner(ctx context.Context, getenv func(string) string, ou
 		}
 	}
 	if !isHead {
-		fmt.Printf("::notice::Superseded by %s on main; skipping the deployment of %s\n", headSHA, commit)
+		if _, err := fmt.Fprintf(out, "::notice::Superseded by %s on main; skipping the deployment of %s\n", headSHA, commit); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
+func currentServingRevision(svc *CloudRunService) string {
+	if svc == nil {
+		return ""
+	}
+	var winner string
+	total := 0
+	for _, t := range svc.Status.Traffic {
+		total += t.Percent
+		if t.Percent == 100 {
+			winner = t.RevisionName
+		}
+	}
+	if total == 100 {
+		return winner
+	}
+	return ""
+}
+
 // Deploy runs gates, creates a no-traffic candidate, verifies it, promotes it, and verifies production.
-func Deploy(ctx context.Context, imageRef, commit string, target DeploymentTarget, runner CmdRunner) error {
-	return deployWithDeps(ctx, imageRef, commit, target, runner, DescribeService, Probe, ProbePublicOrigin)
+func Deploy(ctx context.Context, imageRef, commit string, target DeploymentTarget, runner CmdRunner, stderr io.Writer) error {
+	return deployWithDeps(ctx, imageRef, commit, target, runner, DescribeService, Probe, ProbePublicOrigin, stderr)
 }
 
 func deployWithDeps(
@@ -247,12 +365,16 @@ func deployWithDeps(
 	imageRef, commit string,
 	target DeploymentTarget,
 	runner CmdRunner,
-	describeFn func(context.Context, DeploymentTarget) (map[string]any, error),
+	describeFn func(context.Context, DeploymentTarget) (*CloudRunService, error),
 	probeFn func(context.Context, string, time.Duration) error,
 	probePublicFn func(context.Context) error,
+	stderr io.Writer,
 ) error {
 	if runner == nil {
 		runner = defaultCmdRunner
+	}
+	if stderr == nil {
+		stderr = os.Stderr
 	}
 	var rnd [6]byte
 	if _, err := rand.Read(rnd[:]); err != nil {
@@ -268,6 +390,12 @@ func deployWithDeps(
 			return fmt.Errorf("image gate %s failed (exit %d); nothing was deployed", gate[2], rc)
 		}
 	}
+	var priorRev string
+	if describeFn != nil {
+		if prevSvc, prevErr := describeFn(ctx, target); prevErr == nil {
+			priorRev = currentServingRevision(prevSvc)
+		}
+	}
 	runCleanup := func() int {
 		cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
 		defer cancel()
@@ -280,13 +408,13 @@ func deployWithDeps(
 	}
 	if err := verifyCandidateLive(ctx, target, imageRef, commit, expectedRevision, suffix, describeFn, probeFn); err != nil {
 		if rrc := runCleanup(); rrc != 0 {
-			fmt.Fprintf(os.Stderr, "removing tag %s failed; remove it manually\n", suffix)
+			_, _ = fmt.Fprintf(stderr, "removing tag %s failed; remove it manually\n", suffix)
 		}
 		return fmt.Errorf("candidate verification failed: %w; traffic was not promoted", err)
 	}
 	if rc := runner(ctx, commands[1]); rc != 0 {
 		if rrc := runCleanup(); rrc != 0 {
-			fmt.Fprintf(os.Stderr, "removing tag %s failed; remove it manually\n", suffix)
+			_, _ = fmt.Fprintf(stderr, "removing tag %s failed; remove it manually\n", suffix)
 		}
 		return fmt.Errorf("traffic promotion failed (exit %d)", rc)
 	}
@@ -301,14 +429,82 @@ func deployWithDeps(
 	if rev != expectedRevision {
 		return fmt.Errorf("promoted release replaced: got %q, want %q", rev, expectedRevision)
 	}
-	return probePublicFn(ctx)
+	if err := probePublicFn(ctx); err != nil {
+		if priorRev != "" && priorRev != expectedRevision {
+			return fmt.Errorf("%w (rollback with: mise run rollback %s)", err, priorRev)
+		}
+		return err
+	}
+	return nil
+}
+
+// Rollback shifts 100% traffic directly to an existing ready revision without HEAD build/Trivy gates.
+func Rollback(ctx context.Context, revision string, target DeploymentTarget, runner CmdRunner, out io.Writer) error {
+	return rollbackWithDeps(ctx, revision, target, runner, DescribeRevision, DescribeService, ProbePublicOrigin, out)
+}
+
+func rollbackWithDeps(
+	ctx context.Context,
+	revision string,
+	target DeploymentTarget,
+	runner CmdRunner,
+	describeRevFn func(context.Context, string, DeploymentTarget) (*CloudRunRevision, error),
+	describeSvcFn func(context.Context, DeploymentTarget) (*CloudRunService, error),
+	probePublicFn func(context.Context) error,
+	out io.Writer,
+) error {
+	if runner == nil {
+		runner = defaultCmdRunner
+	}
+	if out == nil {
+		out = os.Stdout
+	}
+	cmd, err := BuildRollbackCommand(revision, target)
+	if err != nil {
+		return err
+	}
+	revDoc, err := describeRevFn(ctx, revision, target)
+	if err != nil {
+		return err
+	}
+	if !hasReadyCondition(revDoc.Status.Conditions) {
+		return fmt.Errorf("revision %s is not ready", revision)
+	}
+	if len(revDoc.Spec.Containers) == 0 {
+		return fmt.Errorf("revision %s has no container", revision)
+	}
+	image := revDoc.Spec.Containers[0].Image
+	if _, err := ValidateImageReference(image, target); err != nil {
+		image = revDoc.Status.ImageDigest
+		if _, err := ValidateImageReference(image, target); err != nil {
+			return fmt.Errorf("revision %s image is invalid: %w", revision, err)
+		}
+	}
+	if err := checkRevisionScalingAnnotations(revDoc.Metadata.Annotations); err != nil {
+		return err
+	}
+	if rc := runner(ctx, cmd); rc != 0 {
+		return fmt.Errorf("traffic rollback to %s failed (exit %d)", revision, rc)
+	}
+	svc, err := describeSvcFn(ctx, target)
+	if err != nil {
+		return fmt.Errorf("rollback verification describe failed: %w", err)
+	}
+	if err := VerifyServingRevision(svc, revision, image); err != nil {
+		return fmt.Errorf("rollback verification failed: %w", err)
+	}
+	if err := probePublicFn(ctx); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "Rolled back %s to %s (%s, 100%% traffic, public health/discovery/MCP)\n", target.ServiceName, revision, image)
+	return err
 }
 
 func verifyCandidateLive(
 	ctx context.Context,
 	target DeploymentTarget,
 	image, commit, expectedRev, tag string,
-	describeFn func(context.Context, DeploymentTarget) (map[string]any, error),
+	describeFn func(context.Context, DeploymentTarget) (*CloudRunService, error),
 	probeFn func(context.Context, string, time.Duration) error,
 ) error {
 	desc, err := describeFn(ctx, target)
@@ -325,14 +521,14 @@ func verifyCandidateLive(
 	return probeFn(ctx, url, 65*time.Second)
 }
 
-// DescribeService runs read-only `gcloud run services describe` and parses JSON.
-func DescribeService(ctx context.Context, t DeploymentTarget) (map[string]any, error) {
+// DescribeService runs read-only `gcloud run services describe` and parses typed JSON.
+func DescribeService(ctx context.Context, t DeploymentTarget) (*CloudRunService, error) {
 	return describeServiceWithRunner(ctx, t, func(cctx context.Context, args []string) ([]byte, error) {
 		return exec.CommandContext(cctx, args[0], args[1:]...).Output() //nolint:gosec // validated argv
 	})
 }
 
-func describeServiceWithRunner(ctx context.Context, t DeploymentTarget, outRunner func(context.Context, []string) ([]byte, error)) (map[string]any, error) {
+func describeServiceWithRunner(ctx context.Context, t DeploymentTarget, outRunner func(context.Context, []string) ([]byte, error)) (*CloudRunService, error) {
 	cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	args := BuildServiceDescribeCommand(t, "json", true)
@@ -340,119 +536,114 @@ func describeServiceWithRunner(ctx context.Context, t DeploymentTarget, outRunne
 	if err != nil {
 		return nil, fmt.Errorf("gcloud describe service failed: %w", err)
 	}
-	var doc map[string]any
-	if err := json.Unmarshal(out, &doc); err != nil || doc == nil {
+	trimmed := bytes.TrimSpace(out)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
 		return nil, errors.New("service description is not a JSON object")
 	}
-	return doc, nil
+	var doc CloudRunService
+	if err := json.Unmarshal(trimmed, &doc); err != nil {
+		return nil, fmt.Errorf("service description is not a valid JSON object: %w", err)
+	}
+	return &doc, nil
 }
 
-func asMap(parent map[string]any, key string) (map[string]any, error) {
-	v, ok := parent[key]
-	if !ok || v == nil {
-		return map[string]any{}, nil
-	}
-	m, ok := v.(map[string]any)
-	if !ok {
-		return nil, fmt.Errorf("service description %s is not an object", key)
-	}
-	return m, nil
+// DescribeRevision runs read-only `gcloud run revisions describe` and parses typed JSON.
+func DescribeRevision(ctx context.Context, revision string, t DeploymentTarget) (*CloudRunRevision, error) {
+	return describeRevisionWithRunner(ctx, revision, t, func(cctx context.Context, args []string) ([]byte, error) {
+		return exec.CommandContext(cctx, args[0], args[1:]...).Output() //nolint:gosec // validated argv
+	})
 }
 
-func verifyLatestRevision(service map[string]any, image, commit string) (string, error) {
-	status, err := asMap(service, "status")
+func describeRevisionWithRunner(ctx context.Context, revision string, t DeploymentTarget, outRunner func(context.Context, []string) ([]byte, error)) (*CloudRunRevision, error) {
+	cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	out, err := outRunner(cctx, BuildRevisionJSONDescribeCommand(revision, t))
 	if err != nil {
-		return "", err
+		return nil, fmt.Errorf("gcloud describe revision %s failed: %w", revision, err)
 	}
-	rev, _ := status["latestReadyRevisionName"].(string)
-	created, _ := status["latestCreatedRevisionName"].(string)
-	if rev == "" || rev != created {
+	trimmed := bytes.TrimSpace(out)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil, errors.New("revision description is not a JSON object")
+	}
+	var doc CloudRunRevision
+	if err := json.Unmarshal(trimmed, &doc); err != nil {
+		return nil, fmt.Errorf("revision description is not a valid JSON object: %w", err)
+	}
+	return &doc, nil
+}
+
+func hasReadyCondition(conds []CloudRunCondition) bool {
+	for _, c := range conds {
+		if c.Type == "Ready" && c.Status == "True" {
+			return true
+		}
+	}
+	return false
+}
+
+func getOrDefault(m map[string]string, k, def string) string {
+	if v, ok := m[k]; ok {
+		return v
+	}
+	return def
+}
+
+func checkRevisionScalingAnnotations(revAnn map[string]string) error {
+	if getOrDefault(revAnn, "autoscaling.knative.dev/minScale", "0") != "0" ||
+		getOrDefault(revAnn, "autoscaling.knative.dev/maxScale", "") != "5" ||
+		getOrDefault(revAnn, "run.googleapis.com/cpu-throttling", "true") != "true" {
+		return errors.New("deployed scaling or CPU policy differs from the runtime contract")
+	}
+	return nil
+}
+
+func checkServiceScalingAnnotations(svcAnn, revAnn map[string]string) error {
+	if getOrDefault(svcAnn, "run.googleapis.com/minScale", "0") != "0" ||
+		getOrDefault(svcAnn, "run.googleapis.com/maxScale", "") != "5" {
+		return errors.New("deployed scaling or CPU policy differs from the runtime contract")
+	}
+	return checkRevisionScalingAnnotations(revAnn)
+}
+
+func verifyLatestRevision(service *CloudRunService, image, commit string) (string, error) {
+	if service == nil {
+		return "", errors.New("service description is missing")
+	}
+	rev := service.Status.LatestReadyRevisionName
+	if rev == "" || rev != service.Status.LatestCreatedRevisionName {
 		return "", errors.New("latest revision is not ready")
 	}
-	conds, _ := status["conditions"].([]any)
-	ready := false
-	for _, raw := range conds {
-		c, _ := raw.(map[string]any)
-		if c["type"] == "Ready" && c["status"] == "True" {
-			ready = true
-			break
-		}
-	}
-	if !ready {
+	if !hasReadyCondition(service.Status.Conditions) {
 		return "", errors.New("service is not ready")
 	}
-	meta, err := asMap(service, "metadata")
-	if err != nil {
-		return "", err
-	}
-	gen, ok := meta["generation"].(float64)
-	obs, ok2 := status["observedGeneration"].(float64)
-	if !ok || !ok2 || gen != obs {
+	if service.Metadata.Generation == nil || service.Status.ObservedGeneration == nil || *service.Metadata.Generation != *service.Status.ObservedGeneration {
 		return "", errors.New("latest service configuration has not been observed")
 	}
-	spec, err := asMap(service, "spec")
-	if err != nil {
-		return "", err
-	}
-	tmpl, err := asMap(spec, "template")
-	if err != nil {
-		return "", err
-	}
-	tmplSpec, err := asMap(tmpl, "spec")
-	if err != nil {
-		return "", err
-	}
-	containers, _ := tmplSpec["containers"].([]any)
-	if len(containers) == 0 {
+	if len(service.Spec.Template.Spec.Containers) == 0 {
 		return "", errors.New("service template has no container")
 	}
-	c0, _ := containers[0].(map[string]any)
-	if c0["image"] != image {
+	if service.Spec.Template.Spec.Containers[0].Image != image {
 		return "", errors.New("deployed image differs from qualified digest")
 	}
-	tmplMeta, err := asMap(tmpl, "metadata")
-	if err != nil {
-		return "", err
-	}
-	labels, err := asMap(tmplMeta, "labels")
-	if err != nil {
-		return "", err
-	}
-	if labels[CommitLabel] != commit {
+	if service.Spec.Template.Metadata.Labels[CommitLabel] != commit {
 		return "", errors.New("deployed commit differs from qualified commit")
 	}
-	svcAnn, _ := asMap(meta, "annotations")
-	revAnn, _ := asMap(tmplMeta, "annotations")
-	getOr := func(m map[string]any, k, def string) string {
-		if v, ok := m[k].(string); ok {
-			return v
-		}
-		return def
-	}
-	if getOr(svcAnn, "run.googleapis.com/minScale", "0") != "0" ||
-		getOr(svcAnn, "run.googleapis.com/maxScale", "") != "5" ||
-		getOr(revAnn, "autoscaling.knative.dev/minScale", "0") != "0" ||
-		getOr(revAnn, "autoscaling.knative.dev/maxScale", "") != "5" ||
-		getOr(revAnn, "run.googleapis.com/cpu-throttling", "true") != "true" {
-		return "", errors.New("deployed scaling or CPU policy differs from the runtime contract")
+	if err := checkServiceScalingAnnotations(service.Metadata.Annotations, service.Spec.Template.Metadata.Annotations); err != nil {
+		return "", err
 	}
 	return rev, nil
 }
 
-// VerifyService confirms the expected revision owns 100% of ready traffic.
-func VerifyService(service map[string]any, image, commit string) (string, error) {
+// VerifyService confirms the expected latest revision owns 100% of ready traffic.
+func VerifyService(service *CloudRunService, image, commit string) (string, error) {
 	rev, err := verifyLatestRevision(service, image, commit)
 	if err != nil {
 		return "", err
 	}
-	status, _ := asMap(service, "status")
-	traffic, _ := status["traffic"].([]any)
-	total := 0.0
-	for _, raw := range traffic {
-		item, _ := raw.(map[string]any)
-		pct, _ := item["percent"].(float64)
-		total += pct
-		if pct > 0 && item["revisionName"] != rev {
+	total := 0
+	for _, item := range service.Status.Traffic {
+		total += item.Percent
+		if item.Percent > 0 && item.RevisionName != rev {
 			return "", errors.New("expected revision does not own all traffic")
 		}
 	}
@@ -462,30 +653,49 @@ func VerifyService(service map[string]any, image, commit string) (string, error)
 	return rev, nil
 }
 
+// VerifyServingRevision confirms a specific ready revision owns 100% of traffic during rollback without requiring it to be the latest created revision.
+func VerifyServingRevision(service *CloudRunService, revision, _ string) error {
+	if service == nil {
+		return errors.New("service description is missing")
+	}
+	if !hasReadyCondition(service.Status.Conditions) {
+		return errors.New("service is not ready")
+	}
+	if service.Metadata.Generation == nil || service.Status.ObservedGeneration == nil || *service.Metadata.Generation != *service.Status.ObservedGeneration {
+		return errors.New("latest service configuration has not been observed")
+	}
+	total := 0
+	for _, item := range service.Status.Traffic {
+		total += item.Percent
+		if item.Percent > 0 && item.RevisionName != revision {
+			return errors.New("expected revision does not own all traffic")
+		}
+	}
+	if total != 100 {
+		return errors.New("expected revision does not own all traffic")
+	}
+	return nil
+}
+
 // VerifyCandidate confirms the no-traffic candidate revision and returns its run.app tag URL.
-func VerifyCandidate(service map[string]any, image, commit, tag, serviceName string) (revision, url string, err error) {
+func VerifyCandidate(service *CloudRunService, image, commit, tag, serviceName string) (revision, url string, err error) {
 	rev, err := verifyLatestRevision(service, image, commit)
 	if err != nil {
 		return "", "", err
 	}
-	status, _ := asMap(service, "status")
-	traffic, _ := status["traffic"].([]any)
-	var matches []map[string]any
-	for _, raw := range traffic {
-		item, _ := raw.(map[string]any)
-		if item["tag"] == tag {
+	var matches []CloudRunTrafficTarget
+	for _, item := range service.Status.Traffic {
+		if item.Tag == tag {
 			matches = append(matches, item)
 		}
-		if item["revisionName"] == rev {
-			if pct, _ := item["percent"].(float64); pct > 0 {
-				return "", "", errors.New("candidate already receives production traffic")
-			}
+		if item.RevisionName == rev && item.Percent > 0 {
+			return "", "", errors.New("candidate already receives production traffic")
 		}
 	}
-	if len(matches) != 1 || matches[0]["revisionName"] != rev {
+	if len(matches) != 1 || matches[0].RevisionName != rev {
 		return "", "", errors.New("candidate tag does not address the latest ready revision")
 	}
-	rawURL, _ := matches[0]["url"].(string)
+	rawURL := matches[0].URL
 	pat, err := regexp.Compile(`^https://` + regexp.QuoteMeta(tag) + `---` + regexp.QuoteMeta(serviceName) + `-[a-z0-9-]+(?:\.[a-z0-9-]+)*\.run\.app$`)
 	if err != nil || !pat.MatchString(rawURL) {
 		return "", "", errors.New("candidate tag has no run.app URL for this service")
@@ -609,18 +819,22 @@ func ProbePublicOrigin(ctx context.Context) error {
 }
 
 // VerifyDeployment checks IMAGE_REF and GITHUB_SHA own ready traffic and serve public health/MCP.
-func VerifyDeployment(ctx context.Context, getenv func(string) string) error {
-	return verifyDeploymentWithDeps(ctx, getenv, DescribeService, ProbePublicOrigin)
+func VerifyDeployment(ctx context.Context, getenv func(string) string, out io.Writer) error {
+	return verifyDeploymentWithDeps(ctx, getenv, DescribeService, ProbePublicOrigin, out)
 }
 
 func verifyDeploymentWithDeps(
 	ctx context.Context,
 	getenv func(string) string,
-	describeFn func(context.Context, DeploymentTarget) (map[string]any, error),
+	describeFn func(context.Context, DeploymentTarget) (*CloudRunService, error),
 	probePublicFn func(context.Context) error,
+	out io.Writer,
 ) error {
 	if getenv == nil {
 		getenv = os.Getenv
+	}
+	if out == nil {
+		out = os.Stdout
 	}
 	target, err := TargetFromEnv(getenv)
 	if err != nil {
@@ -645,6 +859,6 @@ func verifyDeploymentWithDeps(
 	if err := probePublicFn(ctx); err != nil {
 		return err
 	}
-	fmt.Printf("Verified %s: %s, %s, 100%% traffic, scale-to-zero, public health/discovery/MCP\n", rev, commit, image)
-	return nil
+	_, err = fmt.Fprintf(out, "Verified %s: %s, %s, 100%% traffic, scale-to-zero, public health/discovery/MCP\n", rev, commit, image)
+	return err
 }

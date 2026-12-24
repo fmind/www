@@ -7,8 +7,8 @@
           "reason": null,
           "records": [
             {
-              "key": "response_cookies_emitted",
-              "value": "***"
+              "key": "stateful_headers_emitted",
+              "value": 0
             },
             {
               "key": "pageview_records",

@@ -7,7 +7,7 @@ Personal website and portfolio for [Médéric Hurier (Fmind)](https://www.fmind.
 ### Safety and markup trust
 
 - **Validate at boundaries**: Parse external inputs with wrapped errors and assemble the immutable startup snapshot before serving.
-- **Keep autoescaping**: Use `templ` autoescaping everywhere; only validated startup HTML and guarded JSON-LD bypass escaping.
+- **Keep autoescaping**: Use `templ` autoescaping everywhere. Only validated startup HTML and guarded JSON-LD bypass escaping.
 - **Keep MCP strict**: Reject unknown keys and invalid types on `/mcp` with no fallback defaults.
 
 ### Visual assets and design
@@ -19,10 +19,10 @@ Personal website and portfolio for [Médéric Hurier (Fmind)](https://www.fmind.
 ### Content, contracts, and operations
 
 - **Validate authored content**: Publish only validated `content/articles/<slug>.md` ([article](.agents/skills/article/SKILL.md)) and register decision tools in `internal/site/data.go:SitePages` ([site](.agents/skills/site/SKILL.md)).
-- **Preserve CLI consumer endpoints**: `fmind` (`github.com/fmind/cli`) consumes `/api/profile`, `/api/news`, `/articles/<slug>.md`, and `/mcp`; update and release `fmind` before renaming or removing them.
+- **Preserve CLI consumer endpoints**: `fmind` (`github.com/fmind/cli`) consumes `/api/profile`, `/api/news`, `/articles/<slug>.md`, and `/mcp`. Update and release `fmind` before renaming or removing them.
 - **Keep analytics cookieless**: Emit aggregate cookieless pageviews only, and load GA4 exclusively on `www.fmind.dev` after explicit consent while keeping `/privacy` and CSP aligned.
 - **Respect production controls**: Keep the scheduled scanner read-only ([SECURITY.md](SECURITY.md)), keep Cloud Run scale-to-zero unless authorized, and require deploy authority before pushing `main` (tags are immutable).
-- **Keep scratch isolated**: Tasks write only to ignored paths (`tmp/`, `static/dist/`, `coverage.out`); place ad hoc files in OS temp dirs.
+- **Keep scratch isolated**: Tasks write only to ignored paths (`tmp/`, `static/dist/`, `coverage.out`). Place ad hoc files in OS temp dirs.
 
 ## Commands
 
@@ -37,5 +37,5 @@ Personal website and portfolio for [Médéric Hurier (Fmind)](https://www.fmind.
 
 - **`cmd/` & `internal/`**: HTTP server (`cmd/www`), ops CLI (`cmd/www-ops`), site content/news/discovery (`internal/site/`), decision tools (`internal/sites/`), `templ` views (`internal/templates/`), MCP server (`internal/mcpserver/`), HTTP routing/middleware (`internal/server/`), and ops checks (`internal/ops/`).
 - **`claims/`, `tests/`, `content/`, & `assets/`**: Executable living specifications (`go-claims`), Playwright browser tests, authoritative articles and daily news, and source CSS/media locks.
-- **`scripts/` & `infra/`**: Offline PEP 723 font/image builders (`scripts/build_*.py`; excluded from the runtime image) and OpenTofu GCP configuration.
+- **`scripts/` & `infra/`**: Offline PEP 723 font/image builders (`scripts/build_*.py`, excluded from the runtime image) and OpenTofu GCP configuration.
 - **`.agents/skills/` & policies**: Repo workflows (`article`, `news`, `site`, `www-infra`, `release`, `website-analytics`, `finops-analytics`), [README.md](README.md), and [SECURITY.md](SECURITY.md).

@@ -574,7 +574,10 @@ func resolveAnalyticsWindow(days int, endDate, tzName string) (end time.Time, lo
 }
 
 // RunAnalytics reads BigQuery day partitions with free metadata/data GET calls and prints JSON report.
-func RunAnalytics(ctx context.Context, days int, endDate, tzName string) error {
+func RunAnalytics(ctx context.Context, days int, endDate, tzName string, out io.Writer) error {
+	if out == nil {
+		out = os.Stdout
+	}
 	token, err := analyticsAccessToken(ctx)
 	if err != nil {
 		return err
@@ -586,7 +589,7 @@ func RunAnalytics(ctx context.Context, days int, endDate, tzName string) error {
 		},
 		token: token,
 	}
-	return runAnalyticsWithDeps(ctx, reader, days, endDate, tzName, time.Now().UTC(), os.Stdout)
+	return runAnalyticsWithDeps(ctx, reader, days, endDate, tzName, time.Now().UTC(), out)
 }
 
 func runAnalyticsWithDeps(ctx context.Context, reader *bqReader, days int, endDate, tzName string, nowUTC time.Time, out io.Writer) error {

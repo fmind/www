@@ -13,7 +13,7 @@ func TestCheckImagesErrorPaths(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	// Missing lock file.
-	if err := CheckImageDerivatives(dir, filepath.Join(dir, "missing.json")); err == nil {
+	if err := CheckImageDerivatives(dir, filepath.Join(dir, "missing.json"), nil); err == nil {
 		t.Error("expected missing lock error")
 	}
 	// Corrupt lock JSON.
@@ -21,7 +21,7 @@ func TestCheckImagesErrorPaths(t *testing.T) {
 	if err := os.WriteFile(badLock, []byte("{bad"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckImageDerivatives(dir, badLock); err == nil {
+	if err := CheckImageDerivatives(dir, badLock, nil); err == nil {
 		t.Error("expected corrupt lock error")
 	}
 	// Missing image dir.
@@ -34,10 +34,10 @@ func TestCheckImagesErrorPaths(t *testing.T) {
 	if err := os.WriteFile(unknownKeyLock, []byte(`{"version":2,"recipe":{"algorithm":"pillow-webp-bicubic-no-upscale-v1","method":6,"quality":75},"widths":[800,1280],"quality":75,"sources":{}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckImageDerivatives(dir, unknownKeyLock); err == nil {
+	if err := CheckImageDerivatives(dir, unknownKeyLock, nil); err == nil {
 		t.Error("expected unknown top-level key in derivative lock to fail")
 	}
-	if err := CheckImageDerivatives(filepath.Join(dir, "nope"), validLock); err == nil {
+	if err := CheckImageDerivatives(filepath.Join(dir, "nope"), validLock, nil); err == nil {
 		t.Error("expected missing root dir error")
 	}
 	// Empty dir with matching empty lock passes.
@@ -45,7 +45,7 @@ func TestCheckImagesErrorPaths(t *testing.T) {
 	if err := os.MkdirAll(emptyImg, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckImageDerivatives(emptyImg, validLock); err != nil {
+	if err := CheckImageDerivatives(emptyImg, validLock, nil); err != nil {
 		t.Errorf("empty matching lock should pass: %v", err)
 	}
 	// Executable file rejected by requireReadableNonExec.
@@ -63,7 +63,7 @@ func TestCheckImagesErrorPaths(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(emptyImg, "art", "cover.webp"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckImageDerivatives(emptyImg, validLock); err == nil {
+	if err := CheckImageDerivatives(emptyImg, validLock, nil); err == nil {
 		t.Error("unlisted source image should fail")
 	}
 	// Extra target derivative fails verifyLockTargets.
@@ -91,7 +91,7 @@ func TestScanDeployedEdgeCasesAndDefaultRunner(t *testing.T) {
 	}
 
 	// Empty serving revisions rejected.
-	if _, err := ExtractServingRevisions(map[string]any{"status": map[string]any{"traffic": []any{}}}); err == nil {
+	if _, err := ExtractServingRevisions(&CloudRunService{Status: CloudRunServiceStatus{Traffic: []CloudRunTrafficTarget{}}}); err == nil {
 		t.Error("empty traffic should fail ExtractServingRevisions")
 	}
 

@@ -150,15 +150,39 @@ func BuildAuditPlan(baseURL string) []AuditSpec {
 	return specs
 }
 
+// LighthouseRuntimeError captures a Lighthouse runtimeError object.
+type LighthouseRuntimeError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// LighthouseCategory captures one Lighthouse category score.
+type LighthouseCategory struct {
+	Score *float64 `json:"score"`
+}
+
+// LighthouseReport captures the subset of a Lighthouse JSON report checked by the gate.
+type LighthouseReport struct {
+	LighthouseVersion string                        `json:"lighthouseVersion"`
+	RuntimeError      *LighthouseRuntimeError       `json:"runtimeError"`
+	RequestedURL      string                        `json:"requestedUrl"`
+	FinalDisplayedURL string                        `json:"finalDisplayedUrl"`
+	FinalURL          string                        `json:"finalUrl"`
+	Categories        map[string]LighthouseCategory `json:"categories"`
+}
+
 // InspectReport validates a Lighthouse JSON report requires score 1.0 in every category.
-func InspectReport(report map[string]any, audit AuditSpec, baseURL, expectedVersion string) ([]string, map[string]float64) {
+func InspectReport(report *LighthouseReport, audit AuditSpec, baseURL, expectedVersion string) ([]string, map[string]float64) {
 	var errs []string
 	scores := map[string]float64{}
-	if ver, _ := report["lighthouseVersion"].(string); ver != expectedVersion {
-		errs = append(errs, fmt.Sprintf("report Lighthouse version is %q, want %q", ver, expectedVersion))
+	if report == nil {
+		return []string{"report is missing"}, scores
 	}
-	if re, ok := report["runtimeError"]; ok && re != nil {
-		raw, err := json.Marshal(re, json.Deterministic(true))
+	if report.LighthouseVersion != expectedVersion {
+		errs = append(errs, fmt.Sprintf("report Lighthouse version is %q, want %q", report.LighthouseVersion, expectedVersion))
+	}
+	if report.RuntimeError != nil {
+		raw, err := json.Marshal(report.RuntimeError, json.Deterministic(true))
 		if err != nil {
 			errs = append(errs, "Lighthouse runtime error")
 		} else {
@@ -167,44 +191,40 @@ func InspectReport(report map[string]any, audit AuditSpec, baseURL, expectedVers
 	}
 	expected, _ := url.Parse(audit.URL)
 	origin, _ := url.Parse(baseURL)
-	reqStr, _ := report["requestedUrl"].(string)
-	reqURL, _ := url.Parse(reqStr)
+	reqURL, _ := url.Parse(report.RequestedURL)
 	if reqURL == nil || reqURL.String() != expected.String() {
 		errs = append(errs, "report requested URL does not match "+expected.String())
 	}
-	finalStr, _ := report["finalDisplayedUrl"].(string)
+	finalStr := report.FinalDisplayedURL
 	if finalStr == "" {
-		finalStr, _ = report["finalUrl"].(string)
+		finalStr = report.FinalURL
 	}
 	finalURL, _ := url.Parse(finalStr)
 	if finalURL == nil || finalURL.Scheme != origin.Scheme || finalURL.Host != origin.Host ||
 		finalURL.Path != expected.Path || finalURL.RawQuery != expected.RawQuery || finalURL.Fragment != "" {
 		errs = append(errs, "report final URL escaped or changed the audited page: "+finalStr)
 	}
-	cats, ok := report["categories"].(map[string]any)
-	if !ok {
+	if report.Categories == nil {
 		return append(errs, "report categories are missing or invalid"), scores
 	}
-	for name := range cats {
+	for name := range report.Categories {
 		if !slices.Contains(LighthouseCategories, name) {
 			errs = append(errs, "unexpected category: "+name)
 		}
 	}
 	for _, name := range LighthouseCategories {
-		rawCat, exists := cats[name]
+		catObj, exists := report.Categories[name]
 		if !exists {
 			errs = append(errs, "expected category is missing: "+name)
 			continue
 		}
-		catObj, _ := rawCat.(map[string]any)
-		score, ok := catObj["score"].(float64)
-		if !ok {
+		if catObj.Score == nil {
 			errs = append(errs, name+" score is missing, expected 1")
 			continue
 		}
-		scores[name] = score
-		if score != 1.0 {
-			errs = append(errs, fmt.Sprintf("%s score is %v, expected 1", name, score))
+		scores[name] = *catObj.Score
+		if *catObj.Score != 1.0 {
+			errs = append(errs, fmt.Sprintf("%s score is %v, expected 1", name, *catObj.Score))
 		}
 	}
 	return errs, scores
@@ -329,7 +349,7 @@ func runSingleLighthouse(ctx context.Context, audit AuditSpec, artifact string, 
 			res.Errors = []string{fmt.Sprintf("Lighthouse did not produce JSON (%v): %s", runErr, strings.TrimSpace(outBuf.String()))}
 			return res
 		}
-		var report map[string]any
+		var report LighthouseReport
 		if err := json.Unmarshal(raw, &report); err != nil {
 			res.Errors = []string{fmt.Sprintf("invalid Lighthouse JSON: %v", err)}
 			return res
@@ -338,7 +358,7 @@ func runSingleLighthouse(ctx context.Context, audit AuditSpec, artifact string, 
 			res.Errors = []string{fmt.Sprintf("save Lighthouse report: %v", err)}
 			return res
 		}
-		errs, scores := InspectReport(report, audit, env.baseURL, env.expectedVersion)
+		errs, scores := InspectReport(&report, audit, env.baseURL, env.expectedVersion)
 		if runErr != nil {
 			errs = append([]string{fmt.Sprintf("lighthouse exited: %v", runErr)}, errs...)
 		}
@@ -348,7 +368,7 @@ func runSingleLighthouse(ctx context.Context, audit AuditSpec, artifact string, 
 		if res.Passed {
 			return res
 		}
-		if re, _ := report["runtimeError"].(map[string]any); re["code"] != "NO_NAVSTART" {
+		if report.RuntimeError == nil || report.RuntimeError.Code != "NO_NAVSTART" {
 			return res
 		}
 	}
@@ -467,6 +487,8 @@ func runAuditWithMedianFn(
 type lighthouseDeps struct {
 	outDir        string
 	misePath      string
+	stdout        io.Writer
+	stderr        io.Writer
 	startLocalFn  func(context.Context) (string, func(), error)
 	discoverFn    func(context.Context, string) (string, string, error)
 	sitemapFn     func(context.Context, string) error
@@ -474,10 +496,12 @@ type lighthouseDeps struct {
 }
 
 // RunLighthouse executes the Lighthouse matrix against baseURL (or a local Go server when local=true).
-func RunLighthouse(ctx context.Context, baseURL string, local bool) error {
+func RunLighthouse(ctx context.Context, baseURL string, local bool, stdout, stderr io.Writer) error {
 	return runLighthouseWithDeps(ctx, baseURL, local, lighthouseDeps{
 		outDir:        filepath.Join("tmp", "lighthouse"),
 		misePath:      DefaultMiseConfigPath,
+		stdout:        stdout,
+		stderr:        stderr,
 		startLocalFn:  startLocalLighthouseServer,
 		discoverFn:    discoverLighthouseToolchain,
 		sitemapFn:     requireSitemapPaths,
@@ -486,6 +510,14 @@ func RunLighthouse(ctx context.Context, baseURL string, local bool) error {
 }
 
 func runLighthouseWithDeps(ctx context.Context, baseURL string, local bool, deps lighthouseDeps) error {
+	stdout := deps.stdout
+	if stdout == nil {
+		stdout = os.Stdout
+	}
+	stderr := deps.stderr
+	if stderr == nil {
+		stderr = os.Stderr
+	}
 	if local {
 		origin, stop, err := deps.startLocalFn(ctx)
 		if err != nil {
@@ -525,7 +557,7 @@ func runLighthouseWithDeps(ctx context.Context, baseURL string, local bool, deps
 	results := make([]AuditResult, 0, len(audits))
 	failed := 0
 	for _, audit := range audits {
-		fmt.Printf("[%d/%d] %s: %s\n", audit.Index, len(audits), audit.FormFactor, audit.Path)
+		_, _ = fmt.Fprintf(stdout, "[%d/%d] %s: %s\n", audit.Index, len(audits), audit.FormFactor, audit.Path)
 		res := runAuditWithMedianFn(ctx, audit, runEnv, deps.runSingleFunc)
 		if !res.Passed {
 			failed++
@@ -559,13 +591,13 @@ func runLighthouseWithDeps(ctx context.Context, baseURL string, local bool, deps
 	if failed > 0 {
 		for _, r := range results {
 			if !r.Passed {
-				fmt.Fprintf(os.Stderr, "lighthouse: failed %d %s %s: %v\n", r.Index, r.FormFactor, r.Path, r.Errors)
+				_, _ = fmt.Fprintf(stderr, "lighthouse: failed %d %s %s: %v\n", r.Index, r.FormFactor, r.Path, r.Errors)
 			}
 		}
 		return fmt.Errorf("strict Lighthouse qualification failed in %d audit(s)", failed)
 	}
-	fmt.Printf("Lighthouse qualification passed: %d/%d audits passed.\n", len(results), len(audits))
-	return nil
+	_, err = fmt.Fprintf(stdout, "Lighthouse qualification passed: %d/%d audits passed.\n", len(results), len(audits))
+	return err
 }
 
 func waitLocalHealth(ctx context.Context, healthURL string, srvDone <-chan struct{}, waitErr *error, stderrBuf *bytes.Buffer) error {

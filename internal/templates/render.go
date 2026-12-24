@@ -1,7 +1,6 @@
 package templates
 
 import (
-	"cmp"
 	"context"
 	_ "embed"
 	"encoding/json/jsontext"
@@ -11,7 +10,6 @@ import (
 	"io"
 	"maps"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -378,101 +376,6 @@ func splitPrefix(s, sep string) string {
 	return before
 }
 
-func sortAPIsByMonthly(apis []sites.APIComparison) []sites.APIComparison {
-	out := slices.Clone(apis)
-	slices.SortStableFunc(out, func(a, b sites.APIComparison) int {
-		return cmp.Compare(a.MonthlyUSD, b.MonthlyUSD)
-	})
-	return out
-}
-
-func availableAPIsSorted(apis []sites.APIComparison) []sites.APIComparison {
-	var out []sites.APIComparison
-	for _, r := range sortAPIsByMonthly(apis) {
-		if r.RequestIssue == "" {
-			out = append(out, r)
-		}
-	}
-	return out
-}
-
-func cacheMinimumsText(apis []sites.APIComparison) string {
-	type grp struct {
-		val   float64
-		names []string
-	}
-	var groups []grp
-	idx := make(map[float64]int)
-	for _, r := range apis {
-		v := r.Baseline.CacheMinimum
-		if i, ok := idx[v]; ok {
-			groups[i].names = append(groups[i].names, r.Baseline.Name)
-		} else {
-			idx[v] = len(groups)
-			groups = append(groups, grp{val: v, names: []string{r.Baseline.Name}})
-		}
-	}
-	slices.SortFunc(groups, func(a, b grp) int {
-		return cmp.Compare(a.val, b.val)
-	})
-	parts := make([]string, len(groups))
-	for i, g := range groups {
-		parts[i] = sites.FormatDecimal(g.val, 0) + " for " + strings.Join(g.names, ", ")
-	}
-	return strings.Join(parts, "; ")
-}
-
-func cacheRetentionsText(apis []sites.APIComparison) string {
-	type grp struct {
-		val   string
-		names []string
-	}
-	var groups []grp
-	idx := make(map[string]int)
-	for _, r := range apis {
-		v := r.Baseline.CacheRetention
-		if i, ok := idx[v]; ok {
-			groups[i].names = append(groups[i].names, r.Baseline.Name)
-		} else {
-			idx[v] = len(groups)
-			groups = append(groups, grp{val: v, names: []string{r.Baseline.Name}})
-		}
-	}
-	slices.SortFunc(groups, func(a, b grp) int {
-		return strings.Compare(a.val, b.val)
-	})
-	parts := make([]string, len(groups))
-	for i, g := range groups {
-		parts[i] = g.val + " for " + strings.Join(g.names, ", ")
-	}
-	return strings.Join(parts, "; ")
-}
-
-func breakEvenBlocker(view sites.LLMSelfHostingView) string {
-	if view.Estimate.CompatibilityIssue != "" {
-		return "Unsupported configuration"
-	}
-	if view.Estimate.ContextIssue != "" {
-		return "Exceeds model context"
-	}
-	return ""
-}
-
-func nodeOffersFlex(node sites.GKENodePool) bool {
-	_, ok := node.Price(sites.BillingFlex)
-	return ok
-}
-
-func maxContextPercent(models []sites.ModelCost) float64 {
-	m := 0.0
-	for _, mc := range models {
-		if mc.ContextPercent > m {
-			m = mc.ContextPercent
-		}
-	}
-	return m
-}
-
 func linkCountLabel(count int) string {
 	if count == 1 {
 		return "1 link"
@@ -485,24 +388,6 @@ func resultCountLabel(count int) string {
 		return "1 result"
 	}
 	return fmt.Sprintf("%d results", count)
-}
-
-func quantByID(quants []sites.Quantization, id string) sites.Quantization {
-	for _, q := range quants {
-		if q.ID == id {
-			return q
-		}
-	}
-	return sites.Quantization{}
-}
-
-func isSelectedServer(selected []sites.ServerShare, id string) bool {
-	for _, s := range selected {
-		if s.Server.ID == id {
-			return true
-		}
-	}
-	return false
 }
 
 func articleIsActive(page site.PageMetadata, prefix string) bool {

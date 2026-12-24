@@ -70,14 +70,14 @@ EOF
 	}
 
 	// InspectReport error cases.
-	errs, _ := InspectReport(map[string]any{"finalDisplayedUrl": "https://other.example/"}, audit, "http://127.0.0.1:8098", testLHVersion)
+	errs, _ := InspectReport(&LighthouseReport{FinalDisplayedURL: "https://other.example/"}, audit, "http://127.0.0.1:8098", testLHVersion)
 	if len(errs) == 0 {
 		t.Error("expected InspectReport errors for mismatched URL and missing categories")
 	}
-	errs, _ = InspectReport(map[string]any{
-		"runtimeError":      map[string]any{"code": "ERRORED_DOCUMENT_REQUEST", "message": "boom"},
-		"finalDisplayedUrl": "http://127.0.0.1:8098/",
-		"categories":        map[string]any{"performance": map[string]any{"score": 0.5}},
+	errs, _ = InspectReport(&LighthouseReport{
+		RuntimeError:      &LighthouseRuntimeError{Code: "ERRORED_DOCUMENT_REQUEST", Message: "boom"},
+		FinalDisplayedURL: "http://127.0.0.1:8098/",
+		Categories:        map[string]LighthouseCategory{"performance": {Score: new(0.5)}},
 	}, audit, "http://127.0.0.1:8098", testLHVersion)
 	if len(errs) == 0 || !strings.Contains(strings.Join(errs, " "), "Lighthouse runtime error") {
 		t.Errorf("expected runtime error in InspectReport, got %v", errs)

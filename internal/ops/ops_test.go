@@ -56,27 +56,27 @@ func TestVerifyServiceAndCandidate(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("c", 64)
 	img := "europe-west1-docker.pkg.dev/www-fmind-dev/www/www@" + digest
 	commit := strings.Repeat("d", 40)
-	svc := map[string]any{
-		"metadata": map[string]any{
-			"generation":  float64(3),
-			"annotations": map[string]any{"run.googleapis.com/minScale": "0", "run.googleapis.com/maxScale": "5"},
+	svc := &CloudRunService{
+		Metadata: CloudRunObjectMeta{
+			Generation:  new(int64(3)),
+			Annotations: map[string]string{"run.googleapis.com/minScale": "0", "run.googleapis.com/maxScale": "5"},
 		},
-		"spec": map[string]any{
-			"template": map[string]any{
-				"metadata": map[string]any{
-					"labels":      map[string]any{"commit-sha": commit},
-					"annotations": map[string]any{"autoscaling.knative.dev/minScale": "0", "autoscaling.knative.dev/maxScale": "5", "run.googleapis.com/cpu-throttling": "true"},
+		Spec: CloudRunServiceSpec{
+			Template: CloudRunTemplate{
+				Metadata: CloudRunObjectMeta{
+					Labels:      map[string]string{"commit-sha": commit},
+					Annotations: map[string]string{"autoscaling.knative.dev/minScale": "0", "autoscaling.knative.dev/maxScale": "5", "run.googleapis.com/cpu-throttling": "true"},
 				},
-				"spec": map[string]any{"containers": []any{map[string]any{"image": img}}},
+				Spec: CloudRunTemplateSpec{Containers: []CloudRunContainer{{Image: img}}},
 			},
 		},
-		"status": map[string]any{
-			"latestReadyRevisionName":   "www-manual-abc123",
-			"latestCreatedRevisionName": "www-manual-abc123",
-			"observedGeneration":        float64(3),
-			"conditions":                []any{map[string]any{"type": "Ready", "status": "True"}},
-			"traffic": []any{
-				map[string]any{"revisionName": "www-manual-abc123", "percent": float64(100)},
+		Status: CloudRunServiceStatus{
+			LatestReadyRevisionName:   "www-manual-abc123",
+			LatestCreatedRevisionName: "www-manual-abc123",
+			ObservedGeneration:        new(int64(3)),
+			Conditions:                []CloudRunCondition{{Type: "Ready", Status: "True"}},
+			Traffic: []CloudRunTrafficTarget{
+				{RevisionName: "www-manual-abc123", Percent: 100},
 			},
 		},
 	}
@@ -85,13 +85,9 @@ func TestVerifyServiceAndCandidate(t *testing.T) {
 		t.Fatalf("VerifyService: rev=%q err=%v", rev, err)
 	}
 
-	statusMap, ok := svc["status"].(map[string]any)
-	if !ok {
-		t.Fatalf("missing status map")
-	}
-	statusMap["traffic"] = []any{
-		map[string]any{"revisionName": "www-old", "percent": float64(100)},
-		map[string]any{"revisionName": "www-manual-abc123", "percent": float64(0), "tag": "manual-abc123", "url": "https://manual-abc123---www-xyz.europe-west1.run.app"},
+	svc.Status.Traffic = []CloudRunTrafficTarget{
+		{RevisionName: "www-old", Percent: 100},
+		{RevisionName: "www-manual-abc123", Percent: 0, Tag: "manual-abc123", URL: "https://manual-abc123---www-xyz.europe-west1.run.app"},
 	}
 	crev, curl, err := VerifyCandidate(svc, img, commit, "manual-abc123", "www")
 	if err != nil || crev != "www-manual-abc123" || !strings.HasPrefix(curl, "https://manual-abc123---") {
@@ -110,7 +106,7 @@ func TestDeployGateFailureAndScanDeployed(t *testing.T) {
 	err := Deploy(t.Context(), img, commit, target, func(_ context.Context, args []string) int {
 		seen = append(seen, args)
 		return 1
-	})
+	}, nil)
 	if err == nil || len(seen) != 1 {
 		t.Fatalf("expected immediate gate failure, err=%v calls=%d", err, len(seen))
 	}
@@ -203,11 +199,11 @@ func TestProbeAndSmokeContracts(t *testing.T) {
 
 func TestExtractServingRevisionsAndSmokeParsers(t *testing.T) {
 	t.Parallel()
-	revs, err := ExtractServingRevisions(map[string]any{
-		"status": map[string]any{
-			"traffic": []any{
-				map[string]any{"revisionName": "www-b", "percent": float64(0), "tag": "canary"},
-				map[string]any{"revisionName": "www-a", "percent": float64(100)},
+	revs, err := ExtractServingRevisions(&CloudRunService{
+		Status: CloudRunServiceStatus{
+			Traffic: []CloudRunTrafficTarget{
+				{RevisionName: "www-b", Percent: 0, Tag: "canary"},
+				{RevisionName: "www-a", Percent: 100},
 			},
 		},
 	})
@@ -259,13 +255,13 @@ func TestSSRFAndNewsProvenance(t *testing.T) {
 
 	// orderedNewsItems keeps existing line verbatim, rejects invented URLs, accepts unverified entries.
 	existing := []site.NewsItem{{Title: "Keep Me", URL: "https://keep.example/a", Description: "Original sentence."}}
-	output := map[string]any{
-		"items": []any{
-			map[string]any{"url": "https://keep.example/a", "title": "Tampered", "description": "Changed."},
-			map[string]any{"url": "https://new.example/b", "title": "New Tool", "description": "Releases v1."},
+	output := &NewsWriterOutput{
+		Items: []NewsWriterItem{
+			{URL: new("https://keep.example/a"), Title: new("Tampered"), Description: new("Changed.")},
+			{URL: new("https://new.example/b"), Title: new("New Tool"), Description: new("Releases v1.")},
 		},
-		"unverified": []any{
-			map[string]any{"url": "https://hold.example/c", "reason": "thin metadata"},
+		Unverified: []NewsWriterUnverified{
+			{URL: new("https://hold.example/c"), Reason: new("thin metadata")},
 		},
 	}
 	items, held, err := orderedNewsItems(output, existing, []string{"https://new.example/b", "https://hold.example/c"})
@@ -279,10 +275,10 @@ func TestSSRFAndNewsProvenance(t *testing.T) {
 		t.Fatalf("unexpected held entries: %+v", held)
 	}
 
-	invented := map[string]any{
-		"items": []any{
-			map[string]any{"url": "https://keep.example/a", "title": "Keep Me", "description": "Original sentence."},
-			map[string]any{"url": "https://evil.example/phish", "title": "Phish", "description": "Bad."},
+	invented := &NewsWriterOutput{
+		Items: []NewsWriterItem{
+			{URL: new("https://keep.example/a"), Title: new("Keep Me"), Description: new("Original sentence.")},
+			{URL: new("https://evil.example/phish"), Title: new("Phish"), Description: new("Bad.")},
 		},
 	}
 	if _, _, err := orderedNewsItems(invented, existing, []string{"https://new.example/b"}); err == nil {
@@ -319,20 +315,20 @@ func TestLighthouseAnalyticsDiffAuditAndImages(t *testing.T) {
 	}
 
 	// InspectReport passes when all categories are 1.0 and fails on < 1.0.
-	cats := map[string]any{}
+	cats := map[string]LighthouseCategory{}
 	for _, c := range LighthouseCategories {
-		cats[c] = map[string]any{"score": 1.0}
+		cats[c] = LighthouseCategory{Score: new(1.0)}
 	}
-	report := map[string]any{
-		"lighthouseVersion": lhVersion,
-		"requestedUrl":      plan[0].URL,
-		"finalDisplayedUrl": plan[0].URL,
-		"categories":        cats,
+	report := &LighthouseReport{
+		LighthouseVersion: lhVersion,
+		RequestedURL:      plan[0].URL,
+		FinalDisplayedURL: plan[0].URL,
+		Categories:        cats,
 	}
 	if errs, _ := InspectReport(report, plan[0], origin, lhVersion); len(errs) != 0 {
 		t.Fatalf("InspectReport valid failed: %v", errs)
 	}
-	cats["performance"] = map[string]any{"score": 0.99}
+	cats["performance"] = LighthouseCategory{Score: new(0.99)}
 	if errs, _ := InspectReport(report, plan[0], origin, lhVersion); len(errs) == 0 {
 		t.Fatal("expected InspectReport failure for performance < 1.0")
 	}
@@ -359,7 +355,7 @@ func TestLighthouseAnalyticsDiffAuditAndImages(t *testing.T) {
 		t.Fatalf("unexpected analytics summary: %v", sum)
 	}
 
-	if err := CheckImageDerivatives(filepath.Join(root, ArticleImageRoot), filepath.Join(root, DerivativeLockPath)); err != nil {
+	if err := CheckImageDerivatives(filepath.Join(root, ArticleImageRoot), filepath.Join(root, DerivativeLockPath), nil); err != nil {
 		t.Fatalf("CheckImageDerivatives failed on live repo: %v", err)
 	}
 	if err := CheckTempl(t.Context(), root, DefaultTemplatesDir); err != nil {

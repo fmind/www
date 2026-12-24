@@ -81,17 +81,30 @@ func newsSkipReason(result map[string]string) string {
 	return ""
 }
 
-func parseWriterItem(entry any, published map[string]site.NewsItem, expected, seen map[string]struct{}) (site.NewsItem, error) {
-	obj, ok := entry.(map[string]any)
-	if !ok {
+// NewsWriterItem represents one drafted news line emitted by the writer.
+type NewsWriterItem struct {
+	URL         *string `json:"url"`
+	Title       *string `json:"title"`
+	Description *string `json:"description"`
+}
+
+// NewsWriterUnverified represents one held-back news link emitted by the writer.
+type NewsWriterUnverified struct {
+	URL    *string `json:"url"`
+	Reason *string `json:"reason"`
+}
+
+// NewsWriterOutput is the typed JSON contract returned by the news writer.
+type NewsWriterOutput struct {
+	Items      []NewsWriterItem       `json:"items"`
+	Unverified []NewsWriterUnverified `json:"unverified"`
+}
+
+func parseWriterItem(obj NewsWriterItem, published map[string]site.NewsItem, expected, seen map[string]struct{}) (site.NewsItem, error) {
+	if obj.URL == nil || obj.Title == nil || obj.Description == nil {
 		return site.NewsItem{}, errors.New("each item needs string url, title, and description fields")
 	}
-	rawURL, okU := obj["url"].(string)
-	rawTitle, okT := obj["title"].(string)
-	rawDesc, okD := obj["description"].(string)
-	if !okU || !okT || !okD {
-		return site.NewsItem{}, errors.New("each item needs string url, title, and description fields")
-	}
+	rawURL, rawTitle, rawDesc := *obj.URL, *obj.Title, *obj.Description
 	canon, err := site.CanonicalizeURL(rawURL)
 	if err != nil {
 		return site.NewsItem{}, errors.New("item URL is not one of the listed links")
@@ -117,16 +130,11 @@ func parseWriterItem(entry any, published map[string]site.NewsItem, expected, se
 	return site.NewsItem{Title: title, URL: canon, Description: desc}, nil
 }
 
-func parseUnverifiedEntry(entry any, allowedNew, seen map[string]struct{}) ([2]string, error) {
-	obj, ok := entry.(map[string]any)
-	if !ok {
+func parseUnverifiedEntry(obj NewsWriterUnverified, allowedNew, seen map[string]struct{}) ([2]string, error) {
+	if obj.URL == nil || obj.Reason == nil {
 		return [2]string{}, errors.New("each unverified entry needs string url and reason fields")
 	}
-	rawURL, okU := obj["url"].(string)
-	rawReason, okR := obj["reason"].(string)
-	if !okU || !okR {
-		return [2]string{}, errors.New("each unverified entry needs string url and reason fields")
-	}
+	rawURL, rawReason := *obj.URL, *obj.Reason
 	canon, err := site.CanonicalizeURL(rawURL)
 	if err != nil {
 		return [2]string{}, errors.New("unverified URL cannot be held back as unverified")
@@ -149,7 +157,10 @@ func parseUnverifiedEntry(entry any, allowedNew, seen map[string]struct{}) ([2]s
 }
 
 // orderedNewsItems verifies model output accounts for every URL once, keeps published lines verbatim, and rejects invented URLs.
-func orderedNewsItems(output map[string]any, existing []site.NewsItem, allowedNewURLs []string) ([]site.NewsItem, [][2]string, error) {
+func orderedNewsItems(output *NewsWriterOutput, existing []site.NewsItem, allowedNewURLs []string) ([]site.NewsItem, [][2]string, error) {
+	if output == nil || output.Items == nil {
+		return nil, nil, errors.New("the answer has no `items` list")
+	}
 	published := make(map[string]site.NewsItem, len(existing))
 	expected := make(map[string]struct{}, len(existing)+len(allowedNewURLs))
 	for _, item := range existing {
@@ -165,13 +176,9 @@ func orderedNewsItems(output map[string]any, existing []site.NewsItem, allowedNe
 		allowedNew[u] = struct{}{}
 		expected[u] = struct{}{}
 	}
-	rawItems, ok := output["items"].([]any)
-	if !ok {
-		return nil, nil, errors.New("the answer has no `items` list")
-	}
 	seen := make(map[string]struct{}, len(expected))
-	items := make([]site.NewsItem, 0, len(rawItems))
-	for _, entry := range rawItems {
+	items := make([]site.NewsItem, 0, len(output.Items))
+	for _, entry := range output.Items {
 		item, err := parseWriterItem(entry, published, expected, seen)
 		if err != nil {
 			return nil, nil, err
@@ -179,18 +186,12 @@ func orderedNewsItems(output map[string]any, existing []site.NewsItem, allowedNe
 		items = append(items, item)
 	}
 	var held [][2]string
-	if rawHeld, present := output["unverified"]; present && rawHeld != nil {
-		heldSlice, ok := rawHeld.([]any)
-		if !ok {
-			return nil, nil, errors.New("`unverified` must be a list")
+	for _, entry := range output.Unverified {
+		pair, err := parseUnverifiedEntry(entry, allowedNew, seen)
+		if err != nil {
+			return nil, nil, err
 		}
-		for _, entry := range heldSlice {
-			pair, err := parseUnverifiedEntry(entry, allowedNew, seen)
-			if err != nil {
-				return nil, nil, err
-			}
-			held = append(held, pair)
-		}
+		held = append(held, pair)
 	}
 	missing := 0
 	for u := range expected {
@@ -283,7 +284,7 @@ func buildNewsWriterPrompt(rules string, existing []site.NewsItem, facts []map[s
 	return strings.Join(parts, "\n\n")
 }
 
-func runNewsWriter(ctx context.Context, prompt string) (map[string]any, error) {
+func runNewsWriter(ctx context.Context, prompt string) (*NewsWriterOutput, error) {
 	if len(prompt) > newsPromptLimit {
 		return nil, errors.New("the writer prompt is too long; draft fewer links at once")
 	}
@@ -303,10 +304,10 @@ func runNewsWriter(ctx context.Context, prompt string) (map[string]any, error) {
 		return nil, fmt.Errorf("agy writer failed: %w", err)
 	}
 	var env struct {
-		Status           *string        `json:"status"`
-		FinishedReason   *string        `json:"finished_reason"`
-		DeniedActions    []any          `json:"denied_actions"`
-		StructuredOutput map[string]any `json:"structured_output"`
+		Status           *string           `json:"status"`
+		FinishedReason   *string           `json:"finished_reason"`
+		DeniedActions    []any             `json:"denied_actions"`
+		StructuredOutput *NewsWriterOutput `json:"structured_output"`
 	}
 	if err := json.Unmarshal(agyOut, &env); err != nil {
 		return nil, errors.New("the agy writer printed no JSON result")

@@ -64,6 +64,38 @@ func TestNewCommandConfigAndVersion(t *testing.T) {
 	}
 }
 
+func TestRunExitCodesAndHelpDefaults(t *testing.T) {
+	t.Parallel()
+
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"www", "--help"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("--help exit = %d, want 0 (stderr=%q)", code, stderr.String())
+	}
+	for _, want := range []string{"127.0.0.1", "8080", "development"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("--help missing default %q:\n%s", want, stdout.String())
+		}
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"www", "--bogus"}, &stdout, &stderr); code != 2 {
+		t.Fatalf("--bogus exit = %d, want 2 (stderr=%q)", code, stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"www", "stray-arg"}, &stdout, &stderr); code != 2 {
+		t.Fatalf("stray-arg exit = %d, want 2 (stderr=%q)", code, stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"www", "--port", "99999"}, &stdout, &stderr); code != 1 {
+		t.Fatalf("invalid config exit = %d, want 1 (stderr=%q)", code, stderr.String())
+	}
+}
+
 func TestFlagOverridesInvalidPortEnv(t *testing.T) {
 	t.Setenv("PORT", "not-a-number")
 	var cfg site.Config
