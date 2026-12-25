@@ -162,7 +162,7 @@ func TestRunServerLifecycle(t *testing.T) {
 			t.Fatalf("runServer exited before becoming ready: %v", runErr)
 		default:
 		}
-		req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, healthURL, nil)
+		req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, healthURL, http.NoBody)
 		if reqErr != nil {
 			t.Fatal(reqErr)
 		}
@@ -231,7 +231,7 @@ func TestRunGracefulSIGTERMReturnsZero(t *testing.T) {
 			t.Fatalf("run exited before ready: code=%d stderr=%q", code, stderr.String())
 		default:
 		}
-		req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, healthURL, nil)
+		req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, healthURL, http.NoBody)
 		if reqErr != nil {
 			t.Fatal(reqErr)
 		}
@@ -288,11 +288,11 @@ func TestShutdownServerLogsErrorAndCloses(t *testing.T) {
 	reqDone := make(chan struct{})
 	go func() {
 		defer close(reqDone)
-		req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+ln.Addr().String()+"/", nil)
+		req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+ln.Addr().String()+"/", http.NoBody)
 		if reqErr != nil {
 			return
 		}
-		resp, getErr := http.DefaultClient.Do(req)
+		resp, getErr := (&http.Client{Timeout: 5 * time.Second}).Do(req)
 		if getErr == nil {
 			_ = resp.Body.Close()
 		}

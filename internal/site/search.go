@@ -126,8 +126,12 @@ func NewSearchIndex(articles []Article) *SearchIndex {
 			norm:  1 - BM25B + BM25B*float64(d.length)/avgLen,
 		}
 	}
+	stored := make([]Article, len(articles))
+	for i, a := range articles {
+		stored[i] = a.withoutBodies()
+	}
 	return &SearchIndex{
-		articles:          slices.Clone(articles),
+		articles:          stored,
 		documents:         docs,
 		documentFrequency: df,
 	}

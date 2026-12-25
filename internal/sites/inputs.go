@@ -30,13 +30,14 @@ func applyDemandPreset(presetID string, hasPreset bool, inputs HostingInputs, va
 		return inputs
 	}
 	for _, p := range DemandPresets {
-		if p.ID == presetID {
-			inputs.RequestsPerDay = p.RequestsPerDay
-			inputs.ActiveDays = p.ActiveDays
-			inputs.InputTokensRequest = p.InputTokens
-			inputs.OutputTokensRequest = p.OutputTokens
-			return inputs
+		if p.ID != presetID {
+			continue
 		}
+		inputs.RequestsPerDay = p.RequestsPerDay
+		inputs.ActiveDays = p.ActiveDays
+		inputs.InputTokensRequest = p.InputTokens
+		inputs.OutputTokensRequest = p.OutputTokens
+		return inputs
 	}
 	*validation = append(*validation, fieldLabel("preset")+" was not recognized; the validated demand inputs were kept")
 	return inputs
@@ -168,7 +169,7 @@ func autoSelectNodeAndPlan(query Query, defaults HostingInputs, preset DemandPre
 		}
 	} else {
 		rawQuant, _ := FirstValue(query, "quant")
-		keep := rawQuant != "" && rawQuant != "auto"
+		keep := mode != "simple" && rawQuant != "" && rawQuant != "auto"
 		inputs, node, err = AutomaticSetup(inputs, BillingPlan(rawPlan), keep, nil)
 	}
 	if err != nil {

@@ -156,8 +156,7 @@ func parseAcceptEncodingEntry(rawEntry string) (coding string, quality float64, 
 	return coding, quality, true
 }
 
-// PreferredEncoding selects "br", "gzip", or "" per RFC 9110 §12.5.3.
-func PreferredEncoding(acceptEncoding string) string {
+func selectContentEncoding(acceptEncoding string, allowBrotli bool) string {
 	if acceptEncoding == "" {
 		return ""
 	}
@@ -168,11 +167,12 @@ func PreferredEncoding(acceptEncoding string) string {
 		if !ok {
 			continue
 		}
-		switch coding {
-		case "*":
+		if coding == "*" {
 			qc := q
 			wildcard = &qc
-		case "br", "gzip":
+			continue
+		}
+		if coding == "gzip" || (allowBrotli && coding == "br") {
 			if cur, exists := qualities[coding]; !exists || q > cur {
 				qualities[coding] = q
 			}
@@ -187,9 +187,11 @@ func PreferredEncoding(acceptEncoding string) string {
 		}
 		return 0
 	}
-	brQ, gzipQ := pick("br"), pick("gzip")
-	if brQ > 0 && brQ >= gzipQ {
-		return "br"
+	gzipQ := pick("gzip")
+	if allowBrotli {
+		if brQ := pick("br"); brQ > 0 && brQ >= gzipQ {
+			return "br"
+		}
 	}
 	if gzipQ > 0 {
 		return "gzip"
@@ -197,39 +199,14 @@ func PreferredEncoding(acceptEncoding string) string {
 	return ""
 }
 
+// PreferredEncoding selects "br", "gzip", or "" per RFC 9110 §12.5.3.
+func PreferredEncoding(acceptEncoding string) string {
+	return selectContentEncoding(acceptEncoding, true)
+}
+
 // PreferredDynamicEncoding selects "gzip" or "" per RFC 9110 §12.5.3 for dynamic responses.
 func PreferredDynamicEncoding(acceptEncoding string) string {
-	if acceptEncoding == "" {
-		return ""
-	}
-	var gzipQ *float64
-	var wildcard *float64
-	for rawEntry := range strings.SplitSeq(strings.ToLower(acceptEncoding), ",") {
-		coding, q, ok := parseAcceptEncodingEntry(rawEntry)
-		if !ok {
-			continue
-		}
-		switch coding {
-		case "*":
-			qc := q
-			wildcard = &qc
-		case "gzip":
-			if gzipQ == nil || q > *gzipQ {
-				qc := q
-				gzipQ = &qc
-			}
-		}
-	}
-	if gzipQ != nil {
-		if *gzipQ > 0 {
-			return "gzip"
-		}
-		return ""
-	}
-	if wildcard != nil && *wildcard > 0 {
-		return "gzip"
-	}
-	return ""
+	return selectContentEncoding(acceptEncoding, false)
 }
 
 // ETagMatches applies weak comparison to an If-None-Match header (RFC 9110 §13.1.2).
@@ -360,26 +337,28 @@ func SecurityPolicy() []byte {
 	}, "\n"))
 }
 
+func compressBodyDynamic(h http.Header, r *http.Request, body []byte) ([]byte, *bytes.Buffer) {
+	if len(body) >= precompressMinBytes && h.Get("Content-Encoding") == "" {
+		if PreferredDynamicEncoding(r.Header.Get("Accept-Encoding")) == "gzip" {
+			cand := acquireGzipBuf()
+			if compressGzipInto(cand, body) {
+				h.Set("Content-Encoding", "gzip")
+				out := cand.Bytes()
+				return out, cand
+			}
+			releaseGzipBuf(cand)
+		}
+	}
+	return body, nil
+}
+
 // writeCompressed writes a dynamic response body (HTML, MCP JSON, non-precompressed Markdown),
 // applying pooled Gzip l4 when Accept-Encoding allows and len(body) >= 500 bytes.
 func writeCompressed(w http.ResponseWriter, r *http.Request, body []byte, contentType, cacheControl string, status int) {
 	h := w.Header()
 	h.Set("Cache-Control", cacheControl)
 	h.Set("Content-Type", contentType)
-	out := body
-	var gzBuf *bytes.Buffer
-	if len(body) >= precompressMinBytes && h.Get("Content-Encoding") == "" {
-		if PreferredDynamicEncoding(r.Header.Get("Accept-Encoding")) == "gzip" {
-			cand := acquireGzipBuf()
-			if compressGzipInto(cand, body) {
-				gzBuf = cand
-				out = cand.Bytes()
-				h.Set("Content-Encoding", "gzip")
-			} else {
-				releaseGzipBuf(cand)
-			}
-		}
-	}
+	out, gzBuf := compressBodyDynamic(h, r, body)
 	if gzBuf != nil {
 		defer releaseGzipBuf(gzBuf)
 	}
@@ -434,21 +413,8 @@ func (cw *compressWriter) finish() {
 	if !cw.wroteHead {
 		cw.status = http.StatusOK
 	}
-	body := cw.buf.Bytes()
 	h := cw.Header()
-	var gzBuf *bytes.Buffer
-	if len(body) >= precompressMinBytes && h.Get("Content-Encoding") == "" {
-		if PreferredDynamicEncoding(cw.req.Header.Get("Accept-Encoding")) == "gzip" {
-			cand := acquireGzipBuf()
-			if compressGzipInto(cand, body) {
-				gzBuf = cand
-				body = cand.Bytes()
-				h.Set("Content-Encoding", "gzip")
-			} else {
-				releaseGzipBuf(cand)
-			}
-		}
-	}
+	body, gzBuf := compressBodyDynamic(h, cw.req, cw.buf.Bytes())
 	if gzBuf != nil {
 		defer releaseGzipBuf(gzBuf)
 	}

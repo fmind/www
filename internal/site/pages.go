@@ -91,7 +91,7 @@ func enrichedPageStructuredData(pageType, canonical, title, description, breadcr
 	return JSONLD(graph)
 }
 
-func webPage(pageType, title, description, canonical, breadcrumbLabel string, noIndex, preloadCodeFont bool, imageSizes map[string]ImageSize) PageMetadata {
+func webPage(pageType, title, description, canonical, breadcrumbLabel string, noIndex, preloadCodeFont bool, imageSizes map[string]ImageSize) (PageMetadata, string) {
 	label := breadcrumbLabel
 	if noIndex {
 		label = ""
@@ -100,26 +100,24 @@ func webPage(pageType, title, description, canonical, breadcrumbLabel string, no
 	p.Title = title
 	p.Description = description
 	p.Canonical = canonical
-	p.StructuredData = enrichedPageStructuredData(pageType, canonical, title, description, label, imageSizes)
 	p.NoIndex = noIndex
 	p.PreloadCodeFont = preloadCodeFont
-	return p
+	return p, enrichedPageStructuredData(pageType, canonical, title, description, label, imageSizes)
 }
 
 // HomeMetadata builds metadata for the homepage.
-func HomeMetadata(structuredData string) PageMetadata {
+func HomeMetadata() PageMetadata {
 	p := websiteBase
 	p.Title = SiteMetadata.Title
 	p.Description = SiteMetadata.Description
 	p.Canonical = homeURL
-	p.StructuredData = structuredData
 	p.IsHome = true
 	p.InstantScroll = true
 	return p
 }
 
-// ConnectMetadata builds metadata for /connect.
-func ConnectMetadata(imageSizes map[string]ImageSize) PageMetadata {
+// ConnectMetadata builds metadata and JSON-LD for /connect.
+func ConnectMetadata(imageSizes map[string]ImageSize) (PageMetadata, string) {
 	return webPage(
 		"ContactPage",
 		"Connect with "+identityStr,
@@ -130,8 +128,8 @@ func ConnectMetadata(imageSizes map[string]ImageSize) PageMetadata {
 	)
 }
 
-// AgentsMetadata builds metadata for /agents.
-func AgentsMetadata(imageSizes map[string]ImageSize) PageMetadata {
+// AgentsMetadata builds metadata and JSON-LD for /agents.
+func AgentsMetadata(imageSizes map[string]ImageSize) (PageMetadata, string) {
 	return webPage(
 		"WebPage",
 		"For AI agents | "+identityStr,
@@ -142,8 +140,8 @@ func AgentsMetadata(imageSizes map[string]ImageSize) PageMetadata {
 	)
 }
 
-// PrivacyMetadata builds metadata for /privacy.
-func PrivacyMetadata(imageSizes map[string]ImageSize) PageMetadata {
+// PrivacyMetadata builds metadata and JSON-LD for /privacy.
+func PrivacyMetadata(imageSizes map[string]ImageSize) (PageMetadata, string) {
 	return webPage(
 		"WebPage",
 		"Privacy | "+identityStr,
@@ -154,8 +152,8 @@ func PrivacyMetadata(imageSizes map[string]ImageSize) PageMetadata {
 	)
 }
 
-// ScanMetadata builds metadata for /scan.
-func ScanMetadata(imageSizes map[string]ImageSize) PageMetadata {
+// ScanMetadata builds metadata and JSON-LD for /scan.
+func ScanMetadata(imageSizes map[string]ImageSize) (PageMetadata, string) {
 	return webPage(
 		"ContactPage",
 		"Scan to connect | "+identityStr,
@@ -179,7 +177,7 @@ func ArticleIndexStructuredData(imageSizes map[string]ImageSize) string {
 }
 
 // ArticleIndexMetadata builds metadata for /articles/ honoring tag and search query.
-func ArticleIndexMetadata(view ArticleIndexView, structuredData string) PageMetadata {
+func ArticleIndexMetadata(view ArticleIndexView) PageMetadata {
 	preload := ""
 	if len(view.Results) > 0 {
 		preload = view.Results[0].CardImagePath()
@@ -195,14 +193,10 @@ func ArticleIndexMetadata(view ArticleIndexView, structuredData string) PageMeta
 	case view.ActiveTag != "":
 		title = fmt.Sprintf("%s Articles | %s", view.ActiveTag, identityStr)
 	}
-	if structuredData == "" {
-		structuredData = ArticleIndexStructuredData(nil)
-	}
 	p := websiteBase
 	p.Title = title
 	p.Description = articleIndexDescription
 	p.Canonical = articlesURL
-	p.StructuredData = structuredData
 	p.PreloadImage = preload
 	p.NoIndex = view.Searching()
 	return p
@@ -239,30 +233,28 @@ func ArticleStructuredData(a Article, imageSizes map[string]ImageSize) string {
 	return JSONLD(graph)
 }
 
-// ArticleMetadata builds metadata for one article page.
-func ArticleMetadata(a *Article, structuredData string, imageSizes map[string]ImageSize) PageMetadata {
-	if structuredData == "" {
-		structuredData = ArticleStructuredData(*a, imageSizes)
-	}
+// ArticleMetadata builds metadata for one article page without retaining body strings.
+func ArticleMetadata(a *Article) PageMetadata {
+	preloadCode := strings.Contains(a.HTML, "<code")
+	stripped := a.withoutBodies()
 	return PageMetadata{
-		Article:         a,
+		Article:         &stripped,
 		Title:           a.Title + " | Fmind",
 		Description:     a.Description,
 		Canonical:       a.URL,
 		ImageURL:        a.ImageURL,
 		ImageAlt:        a.ImageAlt,
 		Kind:            "article",
-		StructuredData:  structuredData,
-		PreloadCodeFont: strings.Contains(a.HTML, "<code"),
+		PreloadCodeFont: preloadCode,
 		NoIndex:         a.Draft,
 		FeedPath:        "/articles/feed.xml",
 		FeedTitle:       "Fmind articles",
 	}
 }
 
-// NewsIndexMetadata builds metadata for /news/.
-func NewsIndexMetadata(imageSizes map[string]ImageSize) PageMetadata {
-	p := webPage(
+// NewsIndexMetadata builds metadata and JSON-LD for /news/.
+func NewsIndexMetadata(imageSizes map[string]ImageSize) (PageMetadata, string) {
+	p, sd := webPage(
 		"CollectionPage",
 		"News | "+identityStr,
 		newsIndexDescription,
@@ -272,7 +264,7 @@ func NewsIndexMetadata(imageSizes map[string]ImageSize) PageMetadata {
 	)
 	p.FeedPath = NewsFeedPath
 	p.FeedTitle = "Fmind news"
-	return p
+	return p, sd
 }
 
 // NewsEditionMetadata builds metadata for one /news/<slug>/ page.
@@ -322,8 +314,8 @@ func SiteStructuredData(page SitePage, imageSizes map[string]ImageSize) string {
 	return JSONLD(graph)
 }
 
-// SiteIndexMetadata builds metadata for /sites/.
-func SiteIndexMetadata(imageSizes map[string]ImageSize) PageMetadata {
+// SiteIndexMetadata builds metadata and JSON-LD for /sites/.
+func SiteIndexMetadata(imageSizes map[string]ImageSize) (PageMetadata, string) {
 	return webPage(
 		"CollectionPage",
 		"Sites | "+SiteMetadata.SiteName,
@@ -335,12 +327,11 @@ func SiteIndexMetadata(imageSizes map[string]ImageSize) PageMetadata {
 }
 
 // SitePageMetadata builds metadata for one decision tool page.
-func SitePageMetadata(page SitePage, structuredData string) PageMetadata {
+func SitePageMetadata(page SitePage) PageMetadata {
 	p := websiteBase
 	p.Title = page.Title + " | " + SiteMetadata.SiteName
 	p.Description = page.Description
 	p.Canonical = page.URL
-	p.StructuredData = structuredData
 	p.InstantScroll = true
 	return p
 }

@@ -292,7 +292,7 @@ func RelatedArticles(current Article, articles []Article) []Article {
 	cands := make([]Article, 0, len(articles))
 	for _, a := range articles {
 		if a.Slug != current.Slug {
-			cands = append(cands, a)
+			cands = append(cands, a.withoutBodies())
 		}
 	}
 	overlap := func(a Article) int {
@@ -517,7 +517,7 @@ func appendMDStrings(lines *[]string, indent, label string, vals []string) {
 }
 
 // RenderHomeMarkdown renders the complete public portfolio as Markdown for Accept: text/markdown.
-func RenderHomeMarkdown(articles []ArticleSummary) ([]byte, error) {
+func RenderHomeMarkdown(articles []ArticleSummary) []byte {
 	p := PortfolioSnapshot(articles)
 	lines := []string{
 		fmt.Sprintf("# %s (%s)", SiteMetadata.Name, SiteMetadata.AlternateName),
@@ -671,5 +671,5 @@ func RenderHomeMarkdown(articles []ArticleSummary) ([]byte, error) {
 		appendMDLine(&lines, "  ", "Cta url", svc.CTAURL)
 	}
 
-	return []byte(strings.Join(lines, "\n") + "\n"), nil
+	return []byte(strings.Join(lines, "\n") + "\n")
 }

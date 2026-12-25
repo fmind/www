@@ -1,7 +1,6 @@
 package templates
 
 import (
-	"context"
 	_ "embed"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -275,11 +274,6 @@ func (r *Renderer) BuildPagePropsWithJSONLD(page site.PageMetadata, safeLD SafeJ
 		Metadata:      site.SiteMetadata,
 		StylesheetURL: r.StylesheetURL(),
 	}, nil
-}
-
-// RenderComponent renders a templ component into w with ctx.
-func RenderComponent(ctx context.Context, w io.Writer, c templ.Component) error {
-	return c.Render(ctx, w)
 }
 
 var defaultConsentScript = buildConsentScript(site.SiteMetadata.GoogleAnalyticsID)

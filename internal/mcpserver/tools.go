@@ -19,7 +19,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/fmind/www/internal/site"
-	"github.com/fmind/www/internal/sites"
 )
 
 var (
@@ -124,7 +123,7 @@ func decodeToolArgs[T any](toolName string, raw []byte, out *T) error {
 		return fmt.Errorf("arguments for %s must be a JSON object", toolName)
 	}
 	if err := json.Unmarshal(trimmed, out, json.RejectUnknownMembers(true)); err != nil {
-		return sites.InputError{Msg: fmt.Sprintf("Invalid argument(s) for %s: %v", toolName, err)}
+		return fmt.Errorf("invalid argument(s) for %s: %w", toolName, err)
 	}
 	return nil
 }
@@ -392,7 +391,7 @@ func handleSearchArticles(in searchArticlesArgs, index *site.SearchIndex, tagsLi
 			filtered = append(filtered, item)
 		}
 	}
-	page := sliceArticles(filtered, offset, limit)
+	page := slicePage(filtered, offset, limit)
 	summaries := make([]site.ArticleSummary, len(page))
 	for i, item := range page {
 		summaries[i] = item.Summary()
@@ -413,16 +412,12 @@ func resolveOptionalFilter(present bool, raw string, allowed []string, label, al
 	return "", fmt.Errorf("unknown %s %q; use one of: %s", label, raw, allowedList)
 }
 
-func sliceArticles(items []site.Article, offset, limit int) []site.Article {
-	if offset >= len(items) || limit <= 0 {
-		return nil
+func slicePage[T any](items []T, offset, limit int) []T {
+	if offset < 0 {
+		offset = 0
 	}
-	return items[offset:min(offset+limit, len(items))]
-}
-
-func sliceNewsSummaries(items []site.NewsEditionSummary, offset, limit int) []site.NewsEditionSummary {
 	if offset >= len(items) || limit <= 0 {
-		return []site.NewsEditionSummary{}
+		return []T{}
 	}
 	return items[offset:min(offset+limit, len(items))]
 }
@@ -466,7 +461,7 @@ func registerArticleTools(ps *PortfolioServer, known map[string]struct{}, articl
 			}
 			res, ok := articleResults[slug]
 			if !ok {
-				return nil, sites.InputError{Msg: "Article not found. Use search_articles to find a public article slug."}
+				return nil, errors.New("article not found; use search_articles to find a public article slug")
 			}
 			return res, nil
 		},
@@ -534,7 +529,7 @@ func registerNewsTools(
 			}
 			res, ok := newsResults[slug]
 			if !ok {
-				return nil, sites.InputError{Msg: "News edition not found. Use search_news to find a published edition slug."}
+				return nil, errors.New("news edition not found; use search_news to find a published edition slug")
 			}
 			return res, nil
 		},
@@ -590,7 +585,7 @@ func handleSearchNews(in searchNewsArgs, news []site.NewsEdition, newsSummaries 
 	}
 	if !hasQuery {
 		if wantedCategory == "" && wantedMedium == "" {
-			return SearchNewsResult{Query: "", Editions: sliceNewsSummaries(newsSummaries, offset, limit), Total: len(newsSummaries)}, nil
+			return SearchNewsResult{Query: "", Editions: slicePage(newsSummaries, offset, limit), Total: len(newsSummaries)}, nil
 		}
 		page, total := site.SearchNewsPage(news, nil, wantedCategory, wantedMedium, offset, limit)
 		return SearchNewsResult{Query: "", Editions: page, Total: total}, nil

@@ -1,5 +1,7 @@
 package sites
 
+import "strings"
+
 // APIMode selects the managed API pricing mode.
 type APIMode string
 
@@ -65,8 +67,8 @@ type FrontierModel struct {
 
 // QuantizationNodes maps one precision ID to its validated node pool IDs.
 type QuantizationNodes struct {
-	Quantization string
-	NodeIDs      []string
+	Quantization string   `json:"quantization"`
+	NodeIDs      []string `json:"node_ids"`
 }
 
 // GKENodePool describes one GPU or Cloud TPU machine pool.
@@ -83,10 +85,8 @@ type GKENodePool struct {
 
 // Chip returns "TPU" for Cloud TPU machines and "GPU" otherwise.
 func (n GKENodePool) Chip() string {
-	for i := 0; i+3 <= len(n.GPU); i++ {
-		if n.GPU[i:i+3] == "TPU" {
-			return "TPU"
-		}
+	if strings.Contains(n.GPU, "TPU") {
+		return "TPU"
 	}
 	return "GPU"
 }

@@ -88,15 +88,6 @@ func addThousands(digits string) string {
 	return b.String()
 }
 
-// InputError preserves exact user-facing validation copy across HTML and MCP callers.
-type InputError struct{ Msg string }
-
-func (e InputError) Error() string { return e.Msg }
-
-func inputErrorf(format string, args ...any) error {
-	return InputError{Msg: fmt.Sprintf(format, args...)}
-}
-
 var fieldLabels = map[string]string{ //nolint:gosec // G101: UI display labels for token budget form fields, not credentials
 	"api-mode":             "API pricing mode",
 	"billing":              "Pricing plan",

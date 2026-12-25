@@ -205,6 +205,13 @@ func (a Article) MarkdownURL() string {
 	return SiteMetadata.SiteURL + a.MarkdownPath()
 }
 
+func (a Article) withoutBodies() Article {
+	a.HTML = ""
+	a.Markdown = ""
+	a.SearchText = ""
+	return a
+}
+
 // ArticleSummary is the serialized public summary of an article.
 type ArticleSummary struct {
 	Date           string   `json:"date"`
@@ -248,7 +255,6 @@ type PageMetadata struct {
 	ImageURL        string
 	ImageAlt        string
 	Kind            string
-	StructuredData  string
 	PreloadImage    string
 	PreloadCodeFont bool
 	NoIndex         bool

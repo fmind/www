@@ -189,7 +189,7 @@ func AutomaticNode(inputs HostingInputs, plan BillingPlan, pools []GKENodePool) 
 		}
 	}
 	if len(candidates) == 0 {
-		return GKENodePool{}, inputErrorf("No compatible hardware for %s under %s", model.Name, plan)
+		return GKENodePool{}, fmt.Errorf("no compatible hardware for %s under %s", model.Name, plan)
 	}
 	var workloadCands []GKENodePool
 	for _, node := range candidates {
@@ -287,7 +287,7 @@ func AutomaticSetup(inputs HostingInputs, plan BillingPlan, keepCheckpoint bool,
 	if firstErr != nil {
 		return HostingInputs{}, GKENodePool{}, firstErr
 	}
-	return HostingInputs{}, GKENodePool{}, inputErrorf("No compatible hardware for %s under %s", model.Name, plan)
+	return HostingInputs{}, GKENodePool{}, fmt.Errorf("no compatible hardware for %s under %s", model.Name, plan)
 }
 
 // WorkloadPlans returns the no-commitment plans eligible for preset.
@@ -347,7 +347,7 @@ func WorkloadSetup(inputs HostingInputs, preset DemandPreset) (BillingPlan, Host
 		if firstErr != nil {
 			return "", HostingInputs{}, GKENodePool{}, firstErr
 		}
-		return "", HostingInputs{}, GKENodePool{}, inputErrorf("No compatible hardware for %s", model.Name)
+		return "", HostingInputs{}, GKENodePool{}, fmt.Errorf("no compatible hardware for %s", model.Name)
 	}
 	return bestPlan, bestInputs, bestNode, nil
 }

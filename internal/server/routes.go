@@ -130,7 +130,7 @@ func (a *App) handleContentRoute(w http.ResponseWriter, r *http.Request, meta re
 		}
 		q := r.URL.Query()
 		view := site.ArticleIndexData(a.pageArticles, a.pageSearch, q.Get("tag"), q.Get("q"))
-		pageMeta := site.ArticleIndexMetadata(view, "")
+		pageMeta := site.ArticleIndexMetadata(view)
 		a.renderPage(w, r, meta, pageMeta, a.pages.articlesSD, http.StatusOK, func(props templates.PageProps) templ.Component {
 			return templates.ArticlesIndexPage(props, view)
 		}, "", nil)
@@ -382,7 +382,7 @@ func (a *App) renderPage(
 	}
 	buf := templ.GetBuffer()
 	defer templ.ReleaseBuffer(buf)
-	if err := templates.RenderComponent(r.Context(), buf, build(props)); err != nil {
+	if err := build(props).Render(r.Context(), buf); err != nil {
 		a.logger.ErrorContext(r.Context(), "render template failed", "path", logPath(meta.path), "error", err)
 		writeStaticBytes(w, r, []byte("Internal Server Error\n"), "text/plain; charset=utf-8", noCache, http.StatusInternalServerError, false)
 		return

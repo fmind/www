@@ -68,7 +68,7 @@ func TestRenderAllCorePagesSmoke(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseSafeJSONLD: %v", err)
 	}
-	props, err := r.BuildPagePropsWithJSONLD(site.HomeMetadata(sd), safeLD, "nonce-123", SectionScript)
+	props, err := r.BuildPagePropsWithJSONLD(site.HomeMetadata(), safeLD, "nonce-123", SectionScript)
 	if err != nil {
 		t.Fatalf("BuildPagePropsWithJSONLD: %v", err)
 	}
@@ -112,7 +112,7 @@ func TestRenderAllCorePagesSmoke(t *testing.T) {
 	}
 	for name, comp := range pages {
 		var buf bytes.Buffer
-		if err := RenderComponent(t.Context(), &buf, comp); err != nil {
+		if err := comp.Render(t.Context(), &buf); err != nil {
 			t.Errorf("%s render failed: %v", name, err)
 			continue
 		}
@@ -143,7 +143,7 @@ func TestRenderAdvancedAndArchiveBranches(t *testing.T) {
 		t.Fatalf("ParseSafeJSONLD: %v", err)
 	}
 	r := NewRenderer(assets, nil)
-	props, err := r.BuildPagePropsWithJSONLD(site.HomeMetadata(sd), safeLD, "nonce-456", CalculatorScript)
+	props, err := r.BuildPagePropsWithJSONLD(site.HomeMetadata(), safeLD, "nonce-456", CalculatorScript)
 	if err != nil {
 		t.Fatalf("BuildPagePropsWithJSONLD: %v", err)
 	}
@@ -246,7 +246,7 @@ func TestRenderAdvancedAndArchiveBranches(t *testing.T) {
 
 	for name, tc := range cases {
 		var buf bytes.Buffer
-		if err := RenderComponent(t.Context(), &buf, tc.comp); err != nil {
+		if err := tc.comp.Render(t.Context(), &buf); err != nil {
 			t.Errorf("%s render failed: %v", name, err)
 			continue
 		}

@@ -138,7 +138,7 @@ func New(cfg site.Config, opts Options) (*App, error) {
 		return nil, fmt.Errorf("load assets: %w", err)
 	}
 
-	staticRoot, err := openStaticRoot(staticDir)
+	staticRoot, err := os.OpenRoot(staticDir)
 	if err != nil {
 		return nil, fmt.Errorf("open static root %s: %w", staticDir, err)
 	}
@@ -194,7 +194,7 @@ func New(cfg site.Config, opts Options) (*App, error) {
 	var built builtPublications
 	if err := timed("publications", func() error {
 		var err error
-		built, err = buildPublications(assets, staticDir, collection, publicArticles, pageArticles, summaries, editions, bw)
+		built, err = buildPublications(assets, staticDir, publicArticles, pageArticles, summaries, editions, bw)
 		return err
 	}); err != nil {
 		_ = staticRoot.Close()
@@ -209,7 +209,7 @@ func New(cfg site.Config, opts Options) (*App, error) {
 	var renderer *templates.Renderer
 	if err := timed("renderer", func() error {
 		var err error
-		pages, renderer, err = buildPagesAndRenderer(assets, collection, editions)
+		pages, renderer, err = buildPagesAndRenderer(assets, pageArticles, editions)
 		return err
 	}); err != nil {
 		_ = staticRoot.Close()
@@ -244,11 +244,6 @@ func New(cfg site.Config, opts Options) (*App, error) {
 	// Release startup-only payloads so the steady-state heap keeps only serving state.
 	assets.Stylesheet = ""
 	assets.Files = nil
-	for i := range publicArticles {
-		publicArticles[i].HTML = ""
-		publicArticles[i].Markdown = ""
-		publicArticles[i].SearchText = ""
-	}
 	routable := make(map[string]site.Article, len(pageArticles))
 	for i := range pageArticles {
 		pageArticles[i].HTML = ""
@@ -298,14 +293,13 @@ type builtPublications struct {
 func buildPublications(
 	assets *site.ApplicationAssets,
 	staticDir string,
-	collection site.ArticleCollection,
 	publicArticles []site.Article,
 	pageArticles []site.Article,
 	summaries []site.ArticleSummary,
 	editions []site.NewsEdition,
 	bw *brotli.Writer,
 ) (builtPublications, error) {
-	mdBySlug := site.ArticleMarkdownIndex(collection.All)
+	mdBySlug := site.ArticleMarkdownIndex(pageArticles)
 	mdSnaps := make(map[string]Snapshot, len(mdBySlug))
 	for slug, text := range mdBySlug {
 		mdSnaps[slug] = newSnapshotWithBrotli([]byte(text), "", false, nil)
@@ -329,10 +323,7 @@ func buildPublications(
 	if err != nil {
 		return builtPublications{}, err
 	}
-	homeMD, err := site.RenderHomeMarkdown(summaries)
-	if err != nil {
-		return builtPublications{}, err
-	}
+	homeMD := site.RenderHomeMarkdown(summaries)
 	apiCatalog, err := site.RenderAPICatalog()
 	if err != nil {
 		return builtPublications{}, err
@@ -395,23 +386,14 @@ func buildPublications(
 	}, nil
 }
 
-func compilePageLD(meta *site.PageMetadata) (templates.SafeJSONLD, error) {
-	safe, err := templates.ParseSafeJSONLD(meta.StructuredData)
-	if err != nil {
-		return templates.SafeJSONLD{}, err
-	}
-	meta.StructuredData = ""
-	return safe, nil
-}
-
 func buildPagesAndRenderer(
 	assets *site.ApplicationAssets,
-	collection site.ArticleCollection,
+	pageArticles []site.Article,
 	editions []site.NewsEdition,
 ) (pageCatalog, *templates.Renderer, error) {
 	imageSizes := assets.ImageSizes
-	homeMeta := site.HomeMetadata(site.GetStructuredData())
-	homeSD, err := compilePageLD(&homeMeta)
+	homeMeta := site.HomeMetadata()
+	homeSD, err := templates.ParseSafeJSONLD(site.GetStructuredData())
 	if err != nil {
 		return pageCatalog{}, nil, err
 	}
@@ -423,12 +405,11 @@ func buildPagesAndRenderer(
 	siteMeta := make(map[string]site.PageMetadata, len(site.SitePages))
 	siteSD := make(map[string]templates.SafeJSONLD, len(site.SitePages))
 	for _, sp := range site.SitePages {
-		m := site.SitePageMetadata(sp, site.SiteStructuredData(sp, imageSizes))
-		sd, err := compilePageLD(&m)
+		sd, err := templates.ParseSafeJSONLD(site.SiteStructuredData(sp, imageSizes))
 		if err != nil {
 			return pageCatalog{}, nil, err
 		}
-		siteMeta[sp.Slug] = m
+		siteMeta[sp.Slug] = site.SitePageMetadata(sp)
 		siteSD[sp.Slug] = sd
 	}
 
@@ -437,21 +418,15 @@ func buildPagesAndRenderer(
 	editionSD := make(map[string]templates.SafeJSONLD, len(editions))
 	for _, ed := range editions {
 		editionsMap[ed.Slug] = ed
-		m := site.NewsEditionMetadata(ed)
-		sd, err := compilePageLD(&m)
-		if err != nil {
-			return pageCatalog{}, nil, err
-		}
-		editionMeta[ed.Slug] = m
-		editionSD[ed.Slug] = sd
+		editionMeta[ed.Slug] = site.NewsEditionMetadata(ed)
+		editionSD[ed.Slug] = templates.SafeJSONLD{}
 	}
 
-	articleMeta := make(map[string]site.PageMetadata, len(collection.All))
-	articleSD := make(map[string]templates.SafeJSONLD, len(collection.All))
-	articleHTML := make(map[string]templ.Component, len(collection.All))
-	for _, art := range collection.All {
-		m := site.ArticleMetadata(&art, site.ArticleStructuredData(art, imageSizes), imageSizes)
-		sd, err := compilePageLD(&m)
+	articleMeta := make(map[string]site.PageMetadata, len(pageArticles))
+	articleSD := make(map[string]templates.SafeJSONLD, len(pageArticles))
+	articleHTML := make(map[string]templ.Component, len(pageArticles))
+	for _, art := range pageArticles {
+		sd, err := templates.ParseSafeJSONLD(site.ArticleStructuredData(art, imageSizes))
 		if err != nil {
 			return pageCatalog{}, nil, err
 		}
@@ -459,38 +434,38 @@ func buildPagesAndRenderer(
 		if err != nil {
 			return pageCatalog{}, nil, err
 		}
-		articleMeta[art.Slug] = m
+		articleMeta[art.Slug] = site.ArticleMetadata(&art)
 		articleSD[art.Slug] = sd
 		articleHTML[art.Slug] = comp
 	}
 
-	connectMeta := site.ConnectMetadata(imageSizes)
-	connectSD, err := compilePageLD(&connectMeta)
+	connectMeta, connectRawLD := site.ConnectMetadata(imageSizes)
+	connectSD, err := templates.ParseSafeJSONLD(connectRawLD)
 	if err != nil {
 		return pageCatalog{}, nil, err
 	}
-	scanMeta := site.ScanMetadata(imageSizes)
-	scanSD, err := compilePageLD(&scanMeta)
+	scanMeta, scanRawLD := site.ScanMetadata(imageSizes)
+	scanSD, err := templates.ParseSafeJSONLD(scanRawLD)
 	if err != nil {
 		return pageCatalog{}, nil, err
 	}
-	agentsMeta := site.AgentsMetadata(imageSizes)
-	agentsSD, err := compilePageLD(&agentsMeta)
+	agentsMeta, agentsRawLD := site.AgentsMetadata(imageSizes)
+	agentsSD, err := templates.ParseSafeJSONLD(agentsRawLD)
 	if err != nil {
 		return pageCatalog{}, nil, err
 	}
-	privacyMeta := site.PrivacyMetadata(imageSizes)
-	privacySD, err := compilePageLD(&privacyMeta)
+	privacyMeta, privacyRawLD := site.PrivacyMetadata(imageSizes)
+	privacySD, err := templates.ParseSafeJSONLD(privacyRawLD)
 	if err != nil {
 		return pageCatalog{}, nil, err
 	}
-	sitesIndexMeta := site.SiteIndexMetadata(imageSizes)
-	sitesIndexSD, err := compilePageLD(&sitesIndexMeta)
+	sitesIndexMeta, sitesIndexRawLD := site.SiteIndexMetadata(imageSizes)
+	sitesIndexSD, err := templates.ParseSafeJSONLD(sitesIndexRawLD)
 	if err != nil {
 		return pageCatalog{}, nil, err
 	}
-	newsMeta := site.NewsIndexMetadata(imageSizes)
-	newsSD, err := compilePageLD(&newsMeta)
+	newsMeta, newsRawLD := site.NewsIndexMetadata(imageSizes)
+	newsSD, err := templates.ParseSafeJSONLD(newsRawLD)
 	if err != nil {
 		return pageCatalog{}, nil, err
 	}

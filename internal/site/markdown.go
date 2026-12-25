@@ -386,7 +386,7 @@ func normalizedPlainText(n ast.Node, source []byte) string {
 func collectMarkdownElements(doc ast.Node, source []byte) (headingNodes []*ast.Heading, searchParts []string, media [][2]string) {
 	appendLines := func(lines interface {
 		Len() int
-		At(int) text.Segment
+		At(i int) text.Segment
 	},
 	) {
 		for i := range lines.Len() {
@@ -628,11 +628,11 @@ func RenderMarkdown(markdown string, mediaOpts *MediaOptions) (RenderedMarkdown,
 }
 
 // RewriteMarkdownLinks makes root-relative Markdown link and image destinations absolute outside code fences.
-func RewriteMarkdownLinks(text, siteURL string) string {
-	if text == "" {
-		return text
+func RewriteMarkdownLinks(md, siteURL string) string {
+	if md == "" {
+		return md
 	}
-	lines := strings.Split(text, "\n")
+	lines := strings.Split(md, "\n")
 	inFence := false
 	fenceChar := byte(0)
 	fenceLen := 0

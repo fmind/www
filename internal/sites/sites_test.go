@@ -1,6 +1,7 @@
 package sites
 
 import (
+	"encoding/json/v2"
 	"strings"
 	"testing"
 	"time"
@@ -204,10 +205,6 @@ func TestAdvancedPilotLegacyAndValidationPaths(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), "secret-invalid-plan") {
 		t.Fatalf("unexpected billing error (must reject without echoing): %v", err)
 	}
-	// InputError.Error().
-	if got := (InputError{Msg: "boom"}).Error(); got != "boom" {
-		t.Fatalf("InputError.Error() = %q, want boom", got)
-	}
 	// ScenarioParameters in advanced mode.
 	params := ScenarioParameters(base)
 	if params["mode"] != "advanced" || params["replicas"] == "" {
@@ -409,5 +406,103 @@ func TestEconomicsComparisonsCapacityAndAPIs(t *testing.T) {
 	noMatch.BillingPlan = BillingFlex
 	if reason := unmatchedAcceleratorReason(noMatch, FrontierModels[0], "Cloud TPU", BillingFlex, GKENodePools); reason == "" {
 		t.Error("expected non-empty unmatchedAcceleratorReason")
+	}
+}
+
+func TestSimpleModeIgnoresQuantAndBreakEvenFloat64Precision(t *testing.T) {
+	t.Parallel()
+	parsed, errs := ParseInputs(Query{
+		"mode":    {"simple"},
+		"model":   {"mistral-large-4"},
+		"billing": {"on-demand"},
+		"quant":   {"fp8"},
+	})
+	if parsed.QuantizationID != "fp8" || parsed.NodePoolID != "a3-ultra" || ConfigurationIssue(parsed, true) != "" {
+		t.Fatalf("simple mode should fall back to fp8 on a3-ultra ignoring quant query: quant=%q node=%q issue=%q errs=%v",
+			parsed.QuantizationID, parsed.NodePoolID, ConfigurationIssue(parsed, true), errs)
+	}
+	if !strings.Contains(strings.Join(errs, " "), "Advanced parameters require advanced mode") {
+		t.Fatalf("expected warning for advanced parameter in simple mode, got %v", errs)
+	}
+
+	extreme, errs := ParseInputs(Query{
+		"mode":         {"advanced"},
+		"model":        {"qwen4-35b-a3b"},
+		"node":         {"a3-high"},
+		"billing":      {"on-demand"},
+		"replicas":     {"100000"},
+		"throughput":   {"50000"},
+		"utilization":  {"95"},
+		"input-tokens": {"1"},
+		"tokens":       {"1"},
+		"api-mode":     {"batch"},
+		"days":         {"31"},
+		"window":       {"24"},
+	})
+	if len(errs) != 0 {
+		t.Fatalf("unexpected validation errors on extreme bounded inputs: %v", errs)
+	}
+	est := EstimateHosting(FindModel(extreme.ModelID), FindNodePool(extreme.NodePoolID), FindQuantization(extreme.QuantizationID), extreme)
+	rows := CompareAPIs(extreme, est, CurrentAPIBaselines(time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC), extreme.InputTokensRequest))
+	foundHaiku := false
+	for _, r := range rows {
+		if r.Baseline.Name != "Claude Haiku 5.5" {
+			continue
+		}
+		foundHaiku = true
+		if r.BreakEvenRequests <= 2e16 || r.BreakEvenFits {
+			t.Fatalf("expected Claude Haiku 5.5 break-even > 2e16 and BreakEvenFits=false, got be=%g fits=%t", r.BreakEvenRequests, r.BreakEvenFits)
+		}
+	}
+	if !foundHaiku {
+		t.Fatal("Claude Haiku 5.5 missing from CompareAPIs")
+	}
+
+	cached, errs := ParseInputs(Query{
+		"mode":           {"advanced"},
+		"model":          {"qwen4-35b-a3b"},
+		"node":           {"g4-standard-48"},
+		"billing":        {"on-demand"},
+		"api-mode":       {"cached"},
+		"cache-prefix":   {"1024"},
+		"cache-requests": {"10"},
+	})
+	if len(errs) != 0 {
+		t.Fatalf("unexpected validation errors on cached inputs: %v", errs)
+	}
+	cachedEst := EstimateHosting(FindModel(cached.ModelID), FindNodePool(cached.NodePoolID), FindQuantization(cached.QuantizationID), cached)
+	cachedRows := CompareAPIs(cached, cachedEst, CurrentAPIBaselines(time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC), cached.InputTokensRequest))
+	for _, r := range cachedRows {
+		costAt, _ := APIMonthlyCost(cached, r.Baseline, r.BreakEvenRequests)
+		if costAt < cachedEst.TotalMonthlyUSD {
+			t.Errorf("%s cached cost at break-even %g (%f) < fleet (%f)", r.Baseline.Name, r.BreakEvenRequests, costAt, cachedEst.TotalMonthlyUSD)
+		}
+		if r.BreakEvenRequests > 1 {
+			costBelow, _ := APIMonthlyCost(cached, r.Baseline, r.BreakEvenRequests-1)
+			if costBelow >= cachedEst.TotalMonthlyUSD {
+				t.Errorf("%s cached cost at break-even-1 %g (%f) >= fleet (%f)", r.Baseline.Name, r.BreakEvenRequests-1, costBelow, cachedEst.TotalMonthlyUSD)
+			}
+		}
+	}
+}
+
+func TestQuantizationNodesJSONTags(t *testing.T) {
+	t.Parallel()
+	model := FrontierModel{
+		ID: "test-model",
+		QuantizationNodeIDs: []QuantizationNodes{
+			{Quantization: "fp8", NodeIDs: []string{"a3-ultra"}},
+		},
+	}
+	raw, err := json.Marshal(model)
+	if err != nil {
+		t.Fatalf("marshal FrontierModel: %v", err)
+	}
+	out := string(raw)
+	if !strings.Contains(out, `"quantization":"fp8"`) || !strings.Contains(out, `"node_ids":["a3-ultra"]`) {
+		t.Fatalf("expected snake_case quantization_node_ids keys, got %s", out)
+	}
+	if strings.Contains(out, `"Quantization"`) || strings.Contains(out, `"NodeIDs"`) {
+		t.Fatalf("unexpected PascalCase quantization_node_ids keys in %s", out)
 	}
 }

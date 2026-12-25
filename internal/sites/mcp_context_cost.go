@@ -290,17 +290,17 @@ func CompareContext(servers []string, requestsPerDay int) (ContextResult, error)
 		servers = MCPServerIDs
 	}
 	if len(servers) == 0 {
-		return ContextResult{}, inputErrorf("servers must list distinct ids from %s; omit it for all servers.", strings.Join(MCPServerIDs, ", "))
+		return ContextResult{}, fmt.Errorf("servers must list distinct ids from %s; omit it for all servers", strings.Join(MCPServerIDs, ", "))
 	}
 	seen := make(map[string]struct{}, len(servers))
 	for _, s := range servers {
 		if _, dup := seen[s]; dup || !slices.Contains(MCPServerIDs, s) {
-			return ContextResult{}, inputErrorf("servers must list distinct ids from %s; omit it for all servers.", strings.Join(MCPServerIDs, ", "))
+			return ContextResult{}, fmt.Errorf("servers must list distinct ids from %s; omit it for all servers", strings.Join(MCPServerIDs, ", "))
 		}
 		seen[s] = struct{}{}
 	}
 	if requestsPerDay < 1 || requestsPerDay > MCPMaxRequests {
-		return ContextResult{}, inputErrorf("requests_per_day must be between 1 and %d.", MCPMaxRequests)
+		return ContextResult{}, fmt.Errorf("requests_per_day must be between 1 and %d", MCPMaxRequests)
 	}
 	view := BuildContextView(servers, requestsPerDay, nil, time.Time{})
 	selectedServers := make([]ServerSnapshot, len(view.Selected))

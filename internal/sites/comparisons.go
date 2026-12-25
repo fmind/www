@@ -1,6 +1,9 @@
 package sites
 
-import "fmt"
+import (
+	"fmt"
+	"math"
+)
 
 // APIModeNote explains the rate rule applied to baseline under inputs.APIMode.
 func APIModeNote(inputs HostingInputs, b APIBaseline) string {
@@ -45,39 +48,53 @@ func APIModeNote(inputs HostingInputs, b APIBaseline) string {
 	}
 }
 
+func breakEvenRequests(inputs HostingInputs, b APIBaseline, targetUSD float64) float64 {
+	if targetUSD <= 0 {
+		return 1
+	}
+	if inputs.APIMode != APIModeCached {
+		if unitCost, _ := APIMonthlyCost(inputs, b, 1); unitCost > 0 {
+			return max(1, math.Ceil(targetUSD/unitCost))
+		}
+	}
+	low, high := 0.0, 1.0
+	for high < 1e300 {
+		if cost, _ := APIMonthlyCost(inputs, b, high); cost >= targetUSD {
+			break
+		}
+		high *= 2
+	}
+	for high-low > 1 {
+		mid := math.Floor(low + (high-low)/2)
+		if mid <= low || mid >= high {
+			break
+		}
+		if cost, _ := APIMonthlyCost(inputs, b, mid); cost >= targetUSD {
+			high = mid
+		} else {
+			low = mid
+		}
+	}
+	return math.Ceil(high)
+}
+
 // CompareAPIs prices every baseline and computes break-even request volumes via binary search.
 func CompareAPIs(inputs HostingInputs, est HostingEstimate, baselines []APIBaseline) []APIComparison {
 	rows := make([]APIComparison, len(baselines))
 	for i, b := range baselines {
 		monthly, overhead := APIMonthlyCost(inputs, b, est.RequestsMonth)
-		low, high := 0, 1
-		for {
-			cost, _ := APIMonthlyCost(inputs, b, float64(high))
-			if cost >= est.TotalMonthlyUSD || high > 1<<50 {
-				break
-			}
-			high *= 2
-		}
-		for low+1 < high {
-			mid := low + (high-low)/2
-			cost, _ := APIMonthlyCost(inputs, b, float64(mid))
-			if cost >= est.TotalMonthlyUSD {
-				high = mid
-			} else {
-				low = mid
-			}
-		}
+		be := breakEvenRequests(inputs, b, est.TotalMonthlyUSD)
 		rows[i] = APIComparison{
 			Baseline:               b,
 			MonthlyUSD:             monthly,
 			CacheOverheadUSD:       overhead,
 			PerThousandRequestsUSD: monthly / est.RequestsMonth * 1000,
-			BreakEvenRequests:      float64(high),
+			BreakEvenRequests:      be,
 			BreakEvenFits: est.CompatibilityIssue == "" &&
 				est.ContextIssue == "" &&
 				est.TopologyConfirmed &&
-				float64(high*inputs.OutputTokensRequest) <= est.CapacityTokensMonth &&
-				float64(high) <= est.CapacityRequestsDay*float64(inputs.ActiveDays),
+				be*float64(inputs.OutputTokensRequest) <= est.CapacityTokensMonth &&
+				be <= est.CapacityRequestsDay*float64(inputs.ActiveDays),
 			ModeNote:     APIModeNote(inputs, b),
 			RequestIssue: APIRequestIssue(inputs, b),
 		}

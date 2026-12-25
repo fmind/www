@@ -3,7 +3,6 @@ package server
 import (
 	"mime"
 	"net/http"
-	"os"
 	"path"
 	"path/filepath"
 	"strings"
@@ -84,8 +83,4 @@ func (a *App) serveStaticAsset(w http.ResponseWriter, r *http.Request, rawAssetP
 	}
 	// http.ServeContent handles Range (206), unsatisfiable Range (416), If-Range, Accept-Ranges, and HEAD.
 	http.ServeContent(w, serveReq, filepath.Base(rel), time.Time{}, f)
-}
-
-func openStaticRoot(staticDir string) (*os.Root, error) {
-	return os.OpenRoot(staticDir)
 }

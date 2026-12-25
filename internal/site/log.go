@@ -38,7 +38,7 @@ type traceHandler struct {
 
 func (h traceHandler) Handle(ctx context.Context, r slog.Record) error {
 	if trace := CloudTraceFromContext(ctx); trace != "" {
-		r.AddAttrs(slog.String(CloudTraceLogKey, trace))
+		r.AddAttrs(slog.String(CloudTraceLogKey, trace)) //nolint:sloglint // GCP Cloud Logging standard trace field key
 	}
 	return h.Handler.Handle(ctx, r)
 }

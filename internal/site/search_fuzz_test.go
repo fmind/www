@@ -6,15 +6,17 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"pgregory.net/rapid"
-
 	"github.com/fmind/www/internal/site"
 )
 
-func TestTokenizeAndFoldPluralProperties(t *testing.T) {
-	t.Parallel()
-	rapid.Check(t, func(t *rapid.T) {
-		input := rapid.String().Draw(t, "input")
+func FuzzTokenizeAndFoldPlural(f *testing.F) {
+	f.Add("Building Go Agents", "agents")
+	f.Add("foo_bar__baz", "class")
+	f.Add("Cloud Run & MCP!", "status")
+	f.Add("", "a")
+	f.Add("cafés Résumés", "go")
+
+	f.Fuzz(func(t *testing.T, input, word string) {
 		toks1 := site.Tokenize(input)
 		toks2 := site.Tokenize(input)
 		if !slices.Equal(toks1, toks2) {
@@ -29,7 +31,6 @@ func TestTokenizeAndFoldPluralProperties(t *testing.T) {
 			}
 		}
 
-		word := rapid.StringMatching(`[a-z]{1,12}`).Draw(t, "word")
 		folded := site.FoldPlural(word)
 		if len([]rune(word)) < site.MinimumPluralLength && folded != word {
 			t.Fatalf("short word %q was folded to %q", word, folded)
@@ -43,16 +44,20 @@ func TestTokenizeAndFoldPluralProperties(t *testing.T) {
 	})
 }
 
-func TestNormalizeAndSearchIndexProperties(t *testing.T) {
-	t.Parallel()
+func FuzzNormalizeAndSearchIndex(f *testing.F) {
 	articles := []site.Article{
 		{Slug: "go-agents", Title: "Building Go Agents", Tags: []string{"go", "ai"}, Description: "Static agents"},
 		{Slug: "sec-review", Title: "Security Review Guide", Tags: []string{"security"}, Description: "Hardening APIs"},
 		{Slug: "cloud-run", Title: "Cloud Run Operations", Tags: []string{"gcp"}, Description: "Scaling Go APIs"},
 	}
 	idx := site.NewSearchIndex(articles)
-	rapid.Check(t, func(t *rapid.T) {
-		q := rapid.String().Draw(t, "query")
+
+	f.Add("go agents")
+	f.Add("  security   review  ")
+	f.Add("")
+	f.Add(strings.Repeat("a ", 200))
+
+	f.Fuzz(func(t *testing.T, q string) {
 		norm := site.NormalizeSearchQuery(q)
 		if utf8.RuneCountInString(norm) > site.SearchQueryLimit {
 			t.Fatalf("normalized query exceeded limit: %d", utf8.RuneCountInString(norm))

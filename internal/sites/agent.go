@@ -1,6 +1,7 @@
 package sites
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -79,11 +80,11 @@ func validateMCPParams(parameters map[string]string) error {
 	}
 	if len(unknown) > 0 {
 		slices.Sort(unknown)
-		return inputErrorf("Unknown calculator parameter(s): %s; use the parameters returned by an empty call or /agents.", strings.Join(unknown, ", "))
+		return fmt.Errorf("unknown calculator parameter(s): %s; use the parameters returned by an empty call or /agents", strings.Join(unknown, ", "))
 	}
 	for _, v := range parameters {
 		if v == "" || strings.TrimSpace(v) != v {
-			return inputErrorf("Calculator parameter values must be nonempty and have no surrounding whitespace.")
+			return errors.New("calculator parameter values must be nonempty and have no surrounding whitespace")
 		}
 	}
 	if _, hasPreset := parameters["preset"]; hasPreset && parameters["mode"] != "simple" {
@@ -94,14 +95,14 @@ func validateMCPParams(parameters map[string]string) error {
 			}
 		}
 		if len(demand) > 0 {
-			return inputErrorf("preset replaces %s in advanced mode; send the preset or explicit demand.", strings.Join(demand, ", "))
+			return fmt.Errorf("preset replaces %s in advanced mode; send the preset or explicit demand", strings.Join(demand, ", "))
 		}
 	}
 	if _, legacy := LegacyWebModels[parameters["model"]]; legacy {
-		return inputErrorf("Invalid calculator parameters: Model (model) was not recognized")
+		return errors.New("invalid calculator parameters: Model (model) was not recognized")
 	}
 	if _, legacy := LegacyWebNodes[parameters["node"]]; legacy {
-		return inputErrorf("Invalid calculator parameters: GPU / TPU node (node) was not recognized")
+		return errors.New("invalid calculator parameters: GPU / TPU node (node) was not recognized")
 	}
 	return nil
 }
@@ -116,17 +117,17 @@ func validateMCPInputs(parameters map[string]string) (HostingInputs, error) {
 		for i, e := range errs {
 			reasons[i] = fallbackClausePattern.ReplaceAllString(e, "")
 		}
-		return HostingInputs{}, inputErrorf("Invalid calculator parameters: %s", strings.Join(reasons, "; "))
+		return HostingInputs{}, fmt.Errorf("invalid calculator parameters: %s", strings.Join(reasons, "; "))
 	}
 	_, hasPilot := parameters["pilot"]
 	_, hasConfirm := parameters["confirm-pilot"]
 	if hasPilot || hasConfirm {
 		if parsed.MeasuredConcurrency == 0 && parsed.MeasuredFirstToken == 0 && parsed.MeasuredCompletion == 0 {
-			return HostingInputs{}, inputErrorf("Invalid calculator parameters: pilot and confirm-pilot require recorded latency measurements (measured-concurrency, measured-first, measured-complete).")
+			return HostingInputs{}, errors.New("invalid calculator parameters: pilot and confirm-pilot require recorded latency measurements (measured-concurrency, measured-first, measured-complete)")
 		}
 		expected := PilotConfigurationID(parsed)
 		if (hasPilot && parameters["pilot"] != expected) || (hasConfirm && parameters["confirm-pilot"] != expected) {
-			return HostingInputs{}, inputErrorf("Invalid calculator parameters: pilot and confirm-pilot must match the current pilot_configuration.")
+			return HostingInputs{}, errors.New("invalid calculator parameters: pilot and confirm-pilot must match the current pilot_configuration")
 		}
 	}
 	return parsed, nil

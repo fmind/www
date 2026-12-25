@@ -43,30 +43,37 @@ func TestStructuredDataAndPagesMetadata(t *testing.T) {
 	if homeGraph[len(homeGraph)-1]["@type"] != "ProfilePage" {
 		t.Fatalf("expected ProfilePage node in home JSON-LD, got %v", homeGraph[len(homeGraph)-1]["@type"])
 	}
-	homeMeta := HomeMetadata(homeLD)
+	homeMeta := HomeMetadata()
 	if !homeMeta.IsHome || !homeMeta.InstantScroll || homeMeta.Canonical != SiteMetadata.SiteURL+"/" {
 		t.Fatalf("unexpected HomeMetadata: %+v", homeMeta)
 	}
 
 	// Verify static page metadata helpers & structured data graphs.
+	connectMeta, connectLD := ConnectMetadata(assets.ImageSizes)
+	agentsMeta, agentsLD := AgentsMetadata(assets.ImageSizes)
+	privacyMeta, privacyLD := PrivacyMetadata(assets.ImageSizes)
+	scanMeta, scanLD := ScanMetadata(assets.ImageSizes)
+	newsMeta, newsLD := NewsIndexMetadata(assets.ImageSizes)
+	sitesMeta, sitesLD := SiteIndexMetadata(assets.ImageSizes)
 	staticPages := []struct {
 		name    string
 		meta    PageMetadata
+		ld      string
 		noIndex bool
 		wantURL string
 	}{
-		{"connect", ConnectMetadata(assets.ImageSizes), false, ConnectURL},
-		{"agents", AgentsMetadata(assets.ImageSizes), false, SiteMetadata.SiteURL + "/agents"},
-		{"privacy", PrivacyMetadata(assets.ImageSizes), false, SiteMetadata.SiteURL + "/privacy"},
-		{"scan", ScanMetadata(assets.ImageSizes), true, SiteMetadata.SiteURL + "/scan"},
-		{"news-index", NewsIndexMetadata(assets.ImageSizes), false, SiteMetadata.SiteURL + "/news/"},
-		{"sites-index", SiteIndexMetadata(assets.ImageSizes), false, SiteMetadata.SiteURL + "/sites/"},
+		{"connect", connectMeta, connectLD, false, ConnectURL},
+		{"agents", agentsMeta, agentsLD, false, SiteMetadata.SiteURL + "/agents"},
+		{"privacy", privacyMeta, privacyLD, false, SiteMetadata.SiteURL + "/privacy"},
+		{"scan", scanMeta, scanLD, true, SiteMetadata.SiteURL + "/scan"},
+		{"news-index", newsMeta, newsLD, false, SiteMetadata.SiteURL + "/news/"},
+		{"sites-index", sitesMeta, sitesLD, false, SiteMetadata.SiteURL + "/sites/"},
 	}
 	for _, tc := range staticPages {
 		if tc.meta.Canonical != tc.wantURL || tc.meta.NoIndex != tc.noIndex {
 			t.Errorf("%s metadata mismatch: canonical=%q noIndex=%v", tc.name, tc.meta.Canonical, tc.meta.NoIndex)
 		}
-		mustUnmarshalJSONLD(t, tc.meta.StructuredData)
+		mustUnmarshalJSONLD(t, tc.ld)
 	}
 
 	// Verify NotFoundMetadata.
@@ -84,7 +91,7 @@ func TestStructuredDataAndPagesMetadata(t *testing.T) {
 	if siteGraph[len(siteGraph)-1]["@type"] != "WebApplication" {
 		t.Fatalf("expected WebApplication node, got %v", siteGraph[len(siteGraph)-1]["@type"])
 	}
-	spMeta := SitePageMetadata(SitePages[0], siteLD)
+	spMeta := SitePageMetadata(SitePages[0])
 	if spMeta.Canonical != SitePages[0].URL || !spMeta.InstantScroll {
 		t.Fatalf("unexpected SitePageMetadata: %+v", spMeta)
 	}
@@ -103,35 +110,43 @@ func TestStructuredDataAndPagesMetadata(t *testing.T) {
 	if artGraph[len(artGraph)-1]["@type"] != "BlogPosting" {
 		t.Fatalf("expected BlogPosting node, got %v", artGraph[len(artGraph)-1]["@type"])
 	}
-	artMeta := ArticleMetadata(&pub[0], "", assets.ImageSizes)
+	artMeta := ArticleMetadata(&pub[0])
 	if artMeta.Kind != "article" || artMeta.Canonical != pub[0].URL {
 		t.Fatalf("unexpected ArticleMetadata: %+v", artMeta)
 	}
+	if artMeta.Article.HTML != "" || artMeta.Article.Markdown != "" || artMeta.Article.SearchText != "" {
+		t.Fatalf("ArticleMetadata must strip body fields from retained Article copy")
+	}
 
 	idx := NewSearchIndex(pub)
+	for _, hit := range idx.Search(pub[0].Title) {
+		if hit.HTML != "" || hit.Markdown != "" || hit.SearchText != "" {
+			t.Fatalf("SearchIndex.Search must strip body fields from %q", hit.Slug)
+		}
+	}
 	idxLD := ArticleIndexStructuredData(assets.ImageSizes)
 	mustUnmarshalJSONLD(t, idxLD)
 
 	browseView := ArticleIndexData(pub, idx, "", "")
-	browseMeta := ArticleIndexMetadata(browseView, "")
+	browseMeta := ArticleIndexMetadata(browseView)
 	if browseMeta.NoIndex || browseMeta.PreloadImage == "" {
 		t.Fatalf("unexpected browse ArticleIndexMetadata: %+v", browseMeta)
 	}
 
 	tagView := ArticleIndexData(pub, idx, "agent", "")
-	tagMeta := ArticleIndexMetadata(tagView, idxLD)
+	tagMeta := ArticleIndexMetadata(tagView)
 	if !strings.HasPrefix(tagMeta.Title, "Agent Articles |") || tagMeta.NoIndex {
 		t.Fatalf("unexpected tag ArticleIndexMetadata: %+v", tagMeta)
 	}
 
 	searchView := ArticleIndexData(pub, idx, "", "agents")
-	searchMeta := ArticleIndexMetadata(searchView, idxLD)
+	searchMeta := ArticleIndexMetadata(searchView)
 	if !strings.HasPrefix(searchMeta.Title, "Search: agents |") || !searchMeta.NoIndex {
 		t.Fatalf("unexpected search ArticleIndexMetadata: %+v", searchMeta)
 	}
 
 	bothView := ArticleIndexData(pub, idx, "agent", "agents")
-	bothMeta := ArticleIndexMetadata(bothView, idxLD)
+	bothMeta := ArticleIndexMetadata(bothView)
 	if !strings.HasPrefix(bothMeta.Title, "Search: agents (Agent) |") || !bothMeta.NoIndex {
 		t.Fatalf("unexpected search+tag ArticleIndexMetadata: %+v", bothMeta)
 	}
@@ -172,6 +187,9 @@ func TestPublicationsMarkdownRelatedAndTags(t *testing.T) {
 		if r.Slug == pub[0].Slug {
 			t.Fatalf("RelatedArticles included current article %q", pub[0].Slug)
 		}
+		if r.HTML != "" || r.Markdown != "" || r.SearchText != "" {
+			t.Fatalf("RelatedArticles must strip body fields from %q", r.Slug)
+		}
 	}
 
 	// ArticleSections, Markdown exports, llms.txt, llms-full.txt, and RenderHomeMarkdown.
@@ -193,10 +211,7 @@ func TestPublicationsMarkdownRelatedAndTags(t *testing.T) {
 		t.Fatalf("llms-full.txt missing full article content")
 	}
 
-	homeMD, err := RenderHomeMarkdown(ArticleSummaries(pub[:2]))
-	if err != nil {
-		t.Fatalf("RenderHomeMarkdown: %v", err)
-	}
+	homeMD := RenderHomeMarkdown(ArticleSummaries(pub[:2]))
 	for _, heading := range []string{"# " + SiteMetadata.Name, "## Expertise", "## Articles", "## Services"} {
 		if !strings.Contains(string(homeMD), heading) {
 			t.Fatalf("RenderHomeMarkdown missing %q", heading)

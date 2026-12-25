@@ -8,8 +8,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-
-	"github.com/fmind/www/internal/sites"
 )
 
 type promptMeta struct {
@@ -20,16 +18,16 @@ type promptMeta struct {
 func validatePromptArgs(name string, args map[string]string, meta promptMeta) error {
 	for k := range args {
 		if _, ok := meta.maxLens[k]; !ok {
-			return sites.InputError{Msg: fmt.Sprintf("Unknown argument %q for prompt %s", k, name)}
+			return fmt.Errorf("unknown argument %q for prompt %s", k, name)
 		}
 	}
 	for _, req := range meta.required {
 		val, ok := args[req]
 		if !ok {
-			return sites.InputError{Msg: fmt.Sprintf("Missing required argument %q for prompt %s", req, name)}
+			return fmt.Errorf("missing required argument %q for prompt %s", req, name)
 		}
 		if utf8.RuneCountInString(val) > meta.maxLens[req] {
-			return sites.InputError{Msg: fmt.Sprintf("Argument %q exceeds %d characters", req, meta.maxLens[req])}
+			return fmt.Errorf("argument %q exceeds %d characters", req, meta.maxLens[req])
 		}
 		if strings.TrimSpace(val) == "" {
 			return fmt.Errorf("%s must not be empty", req)

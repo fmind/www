@@ -228,7 +228,7 @@ func RefererHost(referer string) string {
 	}
 	labels := strings.Split(host, ".")
 	last := labels[len(labels)-1]
-	allDigits := len(last) > 0
+	allDigits := last != ""
 	for i := range len(last) {
 		if last[i] < '0' || last[i] > '9' {
 			allDigits = false
