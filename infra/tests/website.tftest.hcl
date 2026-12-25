@@ -428,3 +428,16 @@ run "reject_subdomain_fallback_notification_email" {
     var.fallback_notification_email,
   ]
 }
+
+run "storage_audit_logging_enabled" {
+  command = plan
+
+  assert {
+    condition = (
+      google_project_iam_audit_config.storage.project == var.project_id &&
+      google_project_iam_audit_config.storage.service == "storage.googleapis.com" &&
+      toset([for cfg in google_project_iam_audit_config.storage.audit_log_config : cfg.log_type]) == toset(["ADMIN_READ", "DATA_READ", "DATA_WRITE"])
+    )
+    error_message = "Cloud Storage Data Access audit logging must cover ADMIN_READ, DATA_READ, and DATA_WRITE."
+  }
+}

@@ -8,3 +8,23 @@ resource "google_service_account" "cloudrun_sa" {
 }
 
 # No project roles: the runtime identity writes only stdout/stderr logs and holds no Cloud API permissions.
+
+# Audit Cloud Storage Data Access (including OpenTofu remote state bucket reads and writes).
+resource "google_project_iam_audit_config" "storage" {
+  project = var.project_id
+  service = "storage.googleapis.com"
+
+  audit_log_config {
+    log_type = "ADMIN_READ"
+  }
+
+  audit_log_config {
+    log_type = "DATA_READ"
+  }
+
+  audit_log_config {
+    log_type = "DATA_WRITE"
+  }
+
+  depends_on = [time_sleep.wait_for_apis]
+}

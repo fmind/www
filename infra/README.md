@@ -53,6 +53,7 @@
 | [google_monitoring_uptime_check_config.apex](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/monitoring_uptime_check_config) | resource |
 | [google_monitoring_uptime_check_config.health](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/monitoring_uptime_check_config) | resource |
 | [google_monitoring_uptime_check_config.mta_sts](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/monitoring_uptime_check_config) | resource |
+| [google_project_iam_audit_config.storage](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/project_iam_audit_config) | resource |
 | [google_project_iam_member.github_actions_run_viewer](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/project_iam_member) | resource |
 | [google_project_service.artifactregistry](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/project_service) | resource |
 | [google_project_service.bigquery](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/project_service) | resource |
