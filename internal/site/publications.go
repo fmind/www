@@ -239,7 +239,7 @@ func RenderLLMSTxt(articles []Article) string {
 		fmt.Sprintf("- [Agent guide](%s/agents): Connection instructions, tool examples, and data boundaries.", SiteMetadata.SiteURL),
 		fmt.Sprintf("- [API catalog](%s/.well-known/api-catalog): Public API discovery.", SiteMetadata.SiteURL),
 		fmt.Sprintf("- [Agent skill](%s/.well-known/agent-skills/index.json): Research articles and compare hosting or MCP context-cost scenarios.", SiteMetadata.SiteURL),
-		fmt.Sprintf("- [MCP server](%s/agents#mcp): Read-only portfolio tools, resources, and prompts at `%s/mcp` (Streamable HTTP, POST only).", SiteMetadata.SiteURL, SiteMetadata.SiteURL),
+		fmt.Sprintf("- [MCP server](%s/agents#mcp): Read-only portfolio tools, resources, and prompts at %s/mcp (Streamable HTTP, POST only).", SiteMetadata.SiteURL, SiteMetadata.SiteURL),
 		fmt.Sprintf("- [JSON profile](%s/api/profile): Canonical portfolio and article index.", SiteMetadata.SiteURL),
 		fmt.Sprintf("- [Profile schema](%s/api/profile/schema.json): JSON Schema for validating the profile response.", SiteMetadata.SiteURL),
 		fmt.Sprintf("- [JSON news](%s/api/news): Curated daily tech news archive as JSON.", SiteMetadata.SiteURL),
