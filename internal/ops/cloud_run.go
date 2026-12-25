@@ -278,10 +278,6 @@ func streamCmdRunner(stdout, stderr io.Writer) CmdRunner {
 	}
 }
 
-func defaultCmdRunner(ctx context.Context, args []string) int {
-	return streamCmdRunner(os.Stdout, os.Stderr)(ctx, args)
-}
-
 func currentServingRevision(svc *CloudRunService) string {
 	if svc == nil {
 		return ""

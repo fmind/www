@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -343,14 +344,15 @@ func TestProbeAndProbeMCP(t *testing.T) {
 	if err := probeOnePath(t.Context(), badSrv.Client(), badSrv.URL, "/health"); err == nil {
 		t.Fatal("probeOnePath should fail on HTTP 500")
 	}
-	// defaultCmdRunner exit codes.
-	if rc := defaultCmdRunner(t.Context(), []string{"true"}); rc != 0 {
-		t.Errorf("defaultCmdRunner(true) = %d, want 0", rc)
+	// streamCmdRunner exit codes.
+	runner := streamCmdRunner(io.Discard, io.Discard)
+	if rc := runner(t.Context(), []string{"true"}); rc != 0 {
+		t.Errorf("streamCmdRunner(true) = %d, want 0", rc)
 	}
-	if rc := defaultCmdRunner(t.Context(), []string{"false"}); rc == 0 {
-		t.Error("defaultCmdRunner(false) expected non-zero")
+	if rc := runner(t.Context(), []string{"false"}); rc == 0 {
+		t.Error("streamCmdRunner(false) expected non-zero")
 	}
-	if rc := defaultCmdRunner(t.Context(), []string{"nonexistent-binary-www-test"}); rc != 1 {
-		t.Errorf("defaultCmdRunner(missing) = %d, want 1", rc)
+	if rc := runner(t.Context(), []string{"nonexistent-binary-www-test"}); rc != 1 {
+		t.Errorf("streamCmdRunner(missing) = %d, want 1", rc)
 	}
 }

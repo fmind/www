@@ -3,6 +3,7 @@ package ops
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -76,18 +77,19 @@ func TestCheckImagesErrorPaths(t *testing.T) {
 	}
 }
 
-func TestScanDeployedEdgeCasesAndDefaultRunner(t *testing.T) {
+func TestScanDeployedEdgeCasesAndCaptureRunner(t *testing.T) {
 	t.Parallel()
-	// defaultCaptureRunner runs a harmless command and surfaces failures.
-	out, _, rc, err := defaultCaptureRunner(t.Context(), []string{"true"}, false, nil)
+	// captureRunnerWithWriters runs a harmless command and surfaces failures.
+	capture := captureRunnerWithWriters(io.Discard, io.Discard)
+	out, _, rc, err := capture(t.Context(), []string{"true"}, false, nil)
 	if err != nil || rc != 0 || out != "" {
-		t.Fatalf("defaultCaptureRunner(true) = %q %d %v", out, rc, err)
+		t.Fatalf("captureRunnerWithWriters(true) = %q %d %v", out, rc, err)
 	}
-	if _, _, rc, _ := defaultCaptureRunner(t.Context(), []string{"false"}, false, nil); rc == 0 {
-		t.Error("defaultCaptureRunner(false) expected non-zero rc")
+	if _, _, rc, _ := capture(t.Context(), []string{"false"}, false, nil); rc == 0 {
+		t.Error("captureRunnerWithWriters(false) expected non-zero rc")
 	}
-	if _, _, _, err := defaultCaptureRunner(t.Context(), []string{"nonexistent-www-ops-bin"}, false, nil); err == nil {
-		t.Error("defaultCaptureRunner(missing) expected error")
+	if _, _, _, err := capture(t.Context(), []string{"nonexistent-www-ops-bin"}, false, nil); err == nil {
+		t.Error("captureRunnerWithWriters(missing) expected error")
 	}
 
 	// Empty serving revisions rejected.

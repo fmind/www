@@ -45,10 +45,6 @@ func captureRunnerWithWriters(stdout, stderr io.Writer) CaptureRunner {
 	}
 }
 
-func defaultCaptureRunner(ctx context.Context, args []string, capture bool, env []string) (stdout, stderr string, rc int, err error) {
-	return captureRunnerWithWriters(os.Stdout, os.Stderr)(ctx, args, capture, env)
-}
-
 // ExtractServingRevisions returns sorted unique revisions receiving traffic or carrying a public tag.
 func ExtractServingRevisions(serviceData *CloudRunService) ([]string, error) {
 	if serviceData == nil || serviceData.Status.Traffic == nil {

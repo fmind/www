@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -188,9 +189,9 @@ esac
 	if err := SmokeImage(t.Context(), archive); err == nil || !strings.Contains(err.Error(), "loaded image reference") {
 		t.Errorf("SmokeImage fake docker = %v, want loaded image reference error", err)
 	}
-	// defaultCaptureRunner without capture.
-	if _, _, rc, err := defaultCaptureRunner(t.Context(), []string{"true"}, true, []string{"FOO=bar"}); err != nil || rc != 0 {
-		t.Errorf("defaultCaptureRunner capture=true failed: %d %v", rc, err)
+	// captureRunnerWithWriters with capture enabled.
+	if _, _, rc, err := captureRunnerWithWriters(io.Discard, io.Discard)(t.Context(), []string{"true"}, true, []string{"FOO=bar"}); err != nil || rc != 0 {
+		t.Errorf("captureRunnerWithWriters capture=true failed: %d %v", rc, err)
 	}
 	// Additional pure helper edge cases.
 	if IsValidRevisionName("www-UPPER", "www") || IsValidRevisionName("www-", "www") {
