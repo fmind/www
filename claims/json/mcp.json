@@ -3,20 +3,22 @@
     {
       "cases": [
         {
+          "name": "string passed for integer limit",
           "params": {
-            "tool": "delete_everything"
+            "tool": "search_articles"
           },
           "reason": null,
           "records": [
             {
               "key": "rejected_via",
-              "value": "jsonrpc_error"
+              "value": "tool_error"
             }
           ],
           "status": "implemented",
           "steps": []
         },
         {
+          "name": "unknown argument key on get_profile",
           "params": {
             "tool": "get_profile"
           },
@@ -31,14 +33,15 @@
           "steps": []
         },
         {
+          "name": "unknown tool name",
           "params": {
-            "tool": "search_articles"
+            "tool": "delete_everything"
           },
           "reason": null,
           "records": [
             {
               "key": "rejected_via",
-              "value": "tool_error"
+              "value": "jsonrpc_error"
             }
           ],
           "status": "implemented",

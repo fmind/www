@@ -83,6 +83,7 @@
     {
       "cases": [
         {
+          "name": "apex redirect",
           "params": {
             "host": "fmind.dev",
             "path": "/articles/?tag=AI"
@@ -102,6 +103,7 @@
           "steps": []
         },
         {
+          "name": "mta-sts policy and isolation",
           "params": {
             "host": "mta-sts.fmind.dev"
           },

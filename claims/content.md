@@ -10,15 +10,13 @@ Markdown content negotiation, schema-validated JSON APIs, feeds, and AST-rendere
 
 ## Overview
 
-| Status        | Claim                                                                                                                                                                                                                                  | Source                                              |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| [implemented] | [CONTENT-API: Published JSON APIs validate against their published JSON Schemas and feeds are well-formed](#content-api-published-json-apis-validate-against-their-published-json-schemas-and-feeds-are-well-formed)                   | [`claim_content_test.go`](../claim_content_test.go) |
-| [implemented] | [CONTENT-MARKDOWN: Goldmark AST media transformation renders valid HTML fragments for figures, captions, and videos](#content-markdown-goldmark-ast-media-transformation-renders-valid-html-fragments-for-figures-captions-and-videos) | [`claim_content_test.go`](../claim_content_test.go) |
-| [implemented] | [CONTENT-NEGOTIATION: Markdown negotiation, .md mirrors, and llms.txt endpoints serve valid Markdown](#content-negotiation-markdown-negotiation-md-mirrors-and-llmstxt-endpoints-serve-valid-markdown)                                 | [`claim_content_test.go`](../claim_content_test.go) |
+| Status        | ID                                                                                                                                   | Title                                                                                            | Source                                              |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ | --------------------------------------------------- |
+| [implemented] | [CONTENT-API](#content-api-published-json-apis-validate-against-their-published-json-schemas-and-feeds-are-well-formed)              | Published JSON APIs validate against their published JSON Schemas and feeds are well-formed      | [`claim_content_test.go`](../claim_content_test.go) |
+| [implemented] | [CONTENT-MARKDOWN](#content-markdown-goldmark-ast-media-transformation-renders-valid-html-fragments-for-figures-captions-and-videos) | Goldmark AST media transformation renders valid HTML fragments for figures, captions, and videos | [`claim_content_test.go`](../claim_content_test.go) |
+| [implemented] | [CONTENT-NEGOTIATION](#content-negotiation-markdown-negotiation-md-mirrors-and-llmstxt-endpoints-serve-valid-markdown)               | Markdown negotiation, .md mirrors, and llms.txt endpoints serve valid Markdown                   | [`claim_content_test.go`](../claim_content_test.go) |
 
 ## CONTENT-API: Published JSON APIs validate against their published JSON Schemas and feeds are well-formed
-
-Status: [implemented]
 
 /api/profile validates against /api/profile/schema.json, /api/news validates against /api/news/schema.json, and Atom feeds and sitemap.xml are served with 200 OK.
 
@@ -32,14 +30,9 @@ Records:
 - `schemas_validated`: `2`
 - `xml_feeds_verified`: `3`
 
-Metadata:
-
-- Source: [`claim_content_test.go`](../claim_content_test.go)
-- Tags: `api` `content`
+Status: [implemented] | Source: [`claim_content_test.go`](../claim_content_test.go) | Tags: `api` `content`
 
 ## CONTENT-MARKDOWN: Goldmark AST media transformation renders valid HTML fragments for figures, captions, and videos
-
-Status: [implemented]
 
 Standalone article images render as responsive figures with optional folded figcaptions, .mp4 references promote to video elements, and every rendered fragment passes the safe-HTML validator.
 
@@ -51,14 +44,9 @@ Records:
 
 - `fragment_valid`: `true`
 
-Metadata:
-
-- Source: [`claim_content_test.go`](../claim_content_test.go)
-- Tags: `content` `security`
+Status: [implemented] | Source: [`claim_content_test.go`](../claim_content_test.go) | Tags: `content` `security`
 
 ## CONTENT-NEGOTIATION: Markdown negotiation, .md mirrors, and llms.txt endpoints serve valid Markdown
-
-Status: [implemented]
 
 Requesting Accept: text/markdown on / serves Markdown with Vary: Accept matching the llms and .md discovery endpoints.
 
@@ -70,7 +58,4 @@ Records:
 
 - `negotiated_content_type`: `text/markdown`
 
-Metadata:
-
-- Source: [`claim_content_test.go`](../claim_content_test.go)
-- Tags: `agents` `content`
+Status: [implemented] | Source: [`claim_content_test.go`](../claim_content_test.go) | Tags: `agents` `content`

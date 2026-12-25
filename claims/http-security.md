@@ -10,16 +10,14 @@ Security headers, host canonicalization, static confinement, policy endpoints, a
 
 ## Overview
 
-| Status        | Claim                                                                                                                                                                                                     | Source                                                          |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| [implemented] | [HTTP-ANALYTICS: Cookieless pageview telemetry omits cookies, IPs, raw User-Agents, and full Referers](#http-analytics-cookieless-pageview-telemetry-omits-cookies-ips-raw-user-agents-and-full-referers) | [`claim_http_security_test.go`](../claim_http_security_test.go) |
-| [implemented] | [HTTP-HEADERS: HTML responses carry hardened security headers and unique per-request CSP nonces](#http-headers-html-responses-carry-hardened-security-headers-and-unique-per-request-csp-nonces)          | [`claim_http_security_test.go`](../claim_http_security_test.go) |
-| [implemented] | [HTTP-HOSTS: Apex host redirects to canonical www and MTA-STS host serves policy only](#http-hosts-apex-host-redirects-to-canonical-www-and-mta-sts-host-serves-policy-only)                              | [`claim_http_security_test.go`](../claim_http_security_test.go) |
-| [implemented] | [HTTP-POLICY: Security contact, legacy redirects, and os.Root static confinement hold](#http-policy-security-contact-legacy-redirects-and-osroot-static-confinement-hold)                                 | [`claim_http_security_test.go`](../claim_http_security_test.go) |
+| Status        | ID                                                                                                                  | Title                                                                                | Source                                                          |
+| ------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------- |
+| [implemented] | [HTTP-ANALYTICS](#http-analytics-cookieless-pageview-telemetry-omits-cookies-ips-raw-user-agents-and-full-referers) | Cookieless pageview telemetry omits cookies, IPs, raw User-Agents, and full Referers | [`claim_http_security_test.go`](../claim_http_security_test.go) |
+| [implemented] | [HTTP-HEADERS](#http-headers-html-responses-carry-hardened-security-headers-and-unique-per-request-csp-nonces)      | HTML responses carry hardened security headers and unique per-request CSP nonces     | [`claim_http_security_test.go`](../claim_http_security_test.go) |
+| [implemented] | [HTTP-HOSTS](#http-hosts-apex-host-redirects-to-canonical-www-and-mta-sts-host-serves-policy-only)                  | Apex host redirects to canonical www and MTA-STS host serves policy only             | [`claim_http_security_test.go`](../claim_http_security_test.go) |
+| [implemented] | [HTTP-POLICY](#http-policy-security-contact-legacy-redirects-and-osroot-static-confinement-hold)                    | Security contact, legacy redirects, and os.Root static confinement hold              | [`claim_http_security_test.go`](../claim_http_security_test.go) |
 
 ## HTTP-ANALYTICS: Cookieless pageview telemetry omits cookies, IPs, raw User-Agents, and full Referers
-
-Status: [implemented]
 
 HTML GET responses emit one structured aggregate pageview log with referrer host only and never set cookies or log visitor IP addresses, raw user agents, or query paths.
 
@@ -32,14 +30,9 @@ Records:
 - `stateful_headers_emitted`: `0`
 - `pageview_records`: `1`
 
-Metadata:
-
-- Source: [`claim_http_security_test.go`](../claim_http_security_test.go)
-- Tags: `privacy` `security`
+Status: [implemented] | Source: [`claim_http_security_test.go`](../claim_http_security_test.go) | Tags: `privacy` `security`
 
 ## HTTP-HEADERS: HTML responses carry hardened security headers and unique per-request CSP nonces
-
-Status: [implemented]
 
 Production HTML responses emit a fresh CSP nonce on every request along with HSTS preload, nosniff, DENY framing, and strict referrer and permissions policies.
 
@@ -52,44 +45,34 @@ Records:
 - `nonces_unique`: `true`
 - `hsts_preload`: `true`
 
-Metadata:
-
-- Source: [`claim_http_security_test.go`](../claim_http_security_test.go)
-- Tags: `http` `security`
+Status: [implemented] | Source: [`claim_http_security_test.go`](../claim_http_security_test.go) | Tags: `http` `security`
 
 ## HTTP-HOSTS: Apex host redirects to canonical www and MTA-STS host serves policy only
 
-Status: [implemented]
-
 Requests to fmind.dev permanently redirect to https://www.fmind.dev preserving path and query, while mta-sts.fmind.dev serves only /.well-known/mta-sts.txt.
 
-| host                | path                | Status        |
-| ------------------- | ------------------- | ------------- |
-| `fmind.dev`         | `/articles/?tag=AI` | [implemented] |
-| `mta-sts.fmind.dev` |                     | [implemented] |
+| Case                         | host                | path                | Status        |
+| ---------------------------- | ------------------- | ------------------- | ------------- |
+| apex redirect                | `fmind.dev`         | `/articles/?tag=AI` | [implemented] |
+| mta-sts policy and isolation | `mta-sts.fmind.dev` |                     | [implemented] |
 
-Case `host=fmind.dev, path=/articles/?tag=AI`:
+Case `apex redirect`:
 
 Records:
 
 - `status`: `301`
 - `location`: `https://www.fmind.dev/articles/?tag=AI`
 
-Case `host=mta-sts.fmind.dev`:
+Case `mta-sts policy and isolation`:
 
 Records:
 
 - `policy_status`: `200`
 - `other_path_status`: `404`
 
-Metadata:
-
-- Source: [`claim_http_security_test.go`](../claim_http_security_test.go)
-- Tags: `http` `security`
+Status: [implemented] | Source: [`claim_http_security_test.go`](../claim_http_security_test.go) | Tags: `http` `security`
 
 ## HTTP-POLICY: Security contact, legacy redirects, and os.Root static confinement hold
-
-Status: [implemented]
 
 Both security.txt paths advertise github@fmind.dev, legacy paths redirect with or without trailing slashes, and static file lookups reject path traversal while supporting ETag conditional requests.
 
@@ -105,7 +88,4 @@ Records:
 - `legacy_redirect_variants`: `8`
 - `traversal_status`: `404`
 
-Metadata:
-
-- Source: [`claim_http_security_test.go`](../claim_http_security_test.go)
-- Tags: `http` `security`
+Status: [implemented] | Source: [`claim_http_security_test.go`](../claim_http_security_test.go) | Tags: `http` `security`

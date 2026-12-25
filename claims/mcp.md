@@ -10,50 +10,43 @@ POST-only Streamable HTTP transport, cross-origin protection, strict argument va
 
 ## Overview
 
-| Status        | Claim                                                                                                                                                                                                                                  | Source                                      |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| [implemented] | [MCP-STRICT: MCP tools reject unknown keys, invalid types, and unknown tool names](#mcp-strict-mcp-tools-reject-unknown-keys-invalid-types-and-unknown-tool-names)                                                                     | [`claim_mcp_test.go`](../claim_mcp_test.go) |
-| [implemented] | [MCP-TOOLS: Portfolio, news, and cost-calculator MCP tools return grounded structured data](#mcp-tools-portfolio-news-and-cost-calculator-mcp-tools-return-grounded-structured-data)                                                   | [`claim_mcp_test.go`](../claim_mcp_test.go) |
-| [implemented] | [MCP-TRANSPORT: MCP endpoint enforces POST-only Streamable HTTP, cross-origin protection, and server card discovery](#mcp-transport-mcp-endpoint-enforces-post-only-streamable-http-cross-origin-protection-and-server-card-discovery) | [`claim_mcp_test.go`](../claim_mcp_test.go) |
+| Status        | ID                                                                                                                                | Title                                                                                               | Source                                      |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| [implemented] | [MCP-STRICT](#mcp-strict-mcp-tools-reject-unknown-keys-invalid-types-and-unknown-tool-names)                                      | MCP tools reject unknown keys, invalid types, and unknown tool names                                | [`claim_mcp_test.go`](../claim_mcp_test.go) |
+| [implemented] | [MCP-TOOLS](#mcp-tools-portfolio-news-and-cost-calculator-mcp-tools-return-grounded-structured-data)                              | Portfolio, news, and cost-calculator MCP tools return grounded structured data                      | [`claim_mcp_test.go`](../claim_mcp_test.go) |
+| [implemented] | [MCP-TRANSPORT](#mcp-transport-mcp-endpoint-enforces-post-only-streamable-http-cross-origin-protection-and-server-card-discovery) | MCP endpoint enforces POST-only Streamable HTTP, cross-origin protection, and server card discovery | [`claim_mcp_test.go`](../claim_mcp_test.go) |
 
 ## MCP-STRICT: MCP tools reject unknown keys, invalid types, and unknown tool names
 
-Status: [implemented]
-
 Calling any MCP tool with unexpected argument fields or wrong JSON types returns an explicit tool error rather than silently falling back to defaults.
 
-| tool                | Status        |
-| ------------------- | ------------- |
-| `delete_everything` | [implemented] |
-| `get_profile`       | [implemented] |
-| `search_articles`   | [implemented] |
+| Case                                | tool                | Status        |
+| ----------------------------------- | ------------------- | ------------- |
+| string passed for integer limit     | `search_articles`   | [implemented] |
+| unknown argument key on get_profile | `get_profile`       | [implemented] |
+| unknown tool name                   | `delete_everything` | [implemented] |
 
-Case `tool=delete_everything`:
+Case `string passed for integer limit`:
+
+Records:
+
+- `rejected_via`: `tool_error`
+
+Case `unknown argument key on get_profile`:
+
+Records:
+
+- `rejected_via`: `tool_error`
+
+Case `unknown tool name`:
 
 Records:
 
 - `rejected_via`: `jsonrpc_error`
 
-Case `tool=get_profile`:
-
-Records:
-
-- `rejected_via`: `tool_error`
-
-Case `tool=search_articles`:
-
-Records:
-
-- `rejected_via`: `tool_error`
-
-Metadata:
-
-- Source: [`claim_mcp_test.go`](../claim_mcp_test.go)
-- Tags: `mcp` `validation`
+Status: [implemented] | Source: [`claim_mcp_test.go`](../claim_mcp_test.go) | Tags: `mcp` `validation`
 
 ## MCP-TOOLS: Portfolio, news, and cost-calculator MCP tools return grounded structured data
-
-Status: [implemented]
 
 Calling get_profile, search_articles, search_news, compare_llm_hosting, and compare_mcp_context_cost succeeds with structured JSON results.
 
@@ -65,14 +58,9 @@ Records:
 
 - `tools_verified`: `5`
 
-Metadata:
-
-- Source: [`claim_mcp_test.go`](../claim_mcp_test.go)
-- Tags: `mcp`
+Status: [implemented] | Source: [`claim_mcp_test.go`](../claim_mcp_test.go) | Tags: `mcp`
 
 ## MCP-TRANSPORT: MCP endpoint enforces POST-only Streamable HTTP, cross-origin protection, and server card discovery
-
-Status: [implemented]
 
 GET and DELETE against /mcp return 405, untrusted Origin headers are rejected with 403, valid initialize requests succeed, and /.well-known/mcp/server-card.json advertises the server catalog.
 
@@ -87,7 +75,4 @@ Records:
 - `untrusted_origin_status`: `403`
 - `server_card_tools`: `12`
 
-Metadata:
-
-- Source: [`claim_mcp_test.go`](../claim_mcp_test.go)
-- Tags: `mcp` `security`
+Status: [implemented] | Source: [`claim_mcp_test.go`](../claim_mcp_test.go) | Tags: `mcp` `security`
