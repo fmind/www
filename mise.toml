@@ -53,6 +53,7 @@ node = "26.15.1"
 "npm:lighthouse" = "13.5.0"
 "npm:playwright" = "1.66.1"
 opentofu = "1.13.12"
+ruff = "0.17.8"
 # Used implicitly by arbitre (check) to lint workflow run: scripts.
 shellcheck = "0.12.0"
 terraform-docs = "0.25.1"
@@ -151,6 +152,8 @@ run = [
   "uv lock --check --offline --script scripts/build_fonts.py",
   "uv lock --check --offline --script scripts/build_images.py",
   "uv lock --check --offline --script scripts/build_portrait.py",
+  "ruff check scripts/",
+  "ruff format --check scripts/",
   "mise tasks validate",
   "mise lock --check",
   "lefthook validate",
