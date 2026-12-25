@@ -1,8 +1,28 @@
 # Docs: https://github.com/crate-ci/typos/blob/master/docs/reference.md
-# These spellings occur in verbatim survey quotes and must remain faithful.
+[files]
+ignore-hidden = false
+extend-exclude = [
+  # Git VCS objects contain arbitrary binary/hash fragments.
+  ".git/",
+  # Intentional "teh" typo fixture for news draft validation.
+  "internal/ops/news_test.go",
+  # MP4 "trak" box identifier per ISO/IEC 14496-12.
+  "internal/site/assets.go",
+]
+
+[default]
+extend-ignore-re = [
+  '\.chroma \.nd',
+  'vulnerabilit\(\?:',
+  '"(?:hsa|oly)_"',
+]
+
+# These spellings occur in verbatim survey quotes, CLI tool names, or HTTP headers.
 [default.extend-words]
 targetted = "targetted"
 Thta = "Thta"
+arbitre = "arbitre"
+referers = "referers"
 
 # SER is the singular acronym behind the standard plural SERPs.
 SER = "SER"

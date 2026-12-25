@@ -36,7 +36,8 @@ Deploy-only runs follow [README deployment](../../../README.md#deployment) witho
 ### 5. Publish MCP Registry
 
 - Store a GitHub Fine-grained PAT (Public Repositories read-only, zero extra permissions) in `dot secret --set MCP_GITHUB_TOKEN` (`gh auth token` returns a `gho_` token rejected with HTTP 401).
-- Validate: `go run github.com/modelcontextprotocol/registry/cmd/publisher@latest validate server.json`.
-- Login: `dot secret MCP_GITHUB_TOKEN -- go run github.com/modelcontextprotocol/registry/cmd/publisher@latest login github`.
-- Publish: `go run github.com/modelcontextprotocol/registry/cmd/publisher@latest publish server.json`.
+- Verify the pinned `publisher` release tag before bumping it across these commands.
+- Validate: `go run github.com/modelcontextprotocol/registry/cmd/publisher@v1.8.42 validate server.json`.
+- Login: `dot secret MCP_GITHUB_TOKEN -- go run github.com/modelcontextprotocol/registry/cmd/publisher@v1.8.42 login github`.
+- Publish: `go run github.com/modelcontextprotocol/registry/cmd/publisher@v1.8.42 publish server.json`.
 - Confirm the [latest registry entry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.fmind%2Fportfolio/versions/latest) and skill digest match live output.

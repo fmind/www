@@ -155,7 +155,7 @@ run = [
   "mise lock --check",
   "lefthook validate",
   "lychee --offline --include-fragments --no-progress {{vars.lychee_args}}",
-  "typos content/articles content/news AGENTS.md README.md SECURITY.md .agents claims/CONTEXT.md internal/site/agent_skills internal/sites/sources.md internal/sites/mcp_context_cost_sources.md",
+  "typos",
   "arbitre --strict-exit",
   "betterleaks config check --config .betterleaks.toml",
   "betterleaks git --config .betterleaks.toml --redact=100 --max-commits=100 --no-banner",
@@ -188,6 +188,7 @@ depends = ["check:scan", "check:tofu", "vuln"]
 description = "Scan Dockerfile and infrastructure for misconfigurations (trivy config)"
 env.TF_VAR_billing_account = "000000-AAAAAA-000000"
 env.TF_VAR_budget_shared_project_numbers = "[]"
+env.TF_VAR_fallback_notification_email = "alerts@example.com"
 run = "trivy config --config trivy.yaml --severity LOW,MEDIUM,HIGH,CRITICAL --skip-dirs tmp ."
 
 [tasks."check:tofu"]

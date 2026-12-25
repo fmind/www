@@ -35,7 +35,7 @@ Publish, revise, or retire articles only with owner authorization.
 
 ### 4. Run gates and release
 
-- Pass `mise run qualify`, `mise run check:links`, and `vale content/articles/<slug>.md` locally (add only legitimate exceptions to `.typos.toml`).
+- Pass `mise run qualify` and `mise run check:links` locally, and run `vale content/articles/<slug>.md` as an optional host prose check when installed (add only legitimate exceptions to `.typos.toml`).
 - Follow [release](../release/SKILL.md) when authorized.
 
 ## Rendering Behavior

@@ -16,7 +16,8 @@ gha-creds-*.json
 infra/.terraform/
 static/dist/
 tmp/
-# Local agent scratch prompts.
+# Local agent scratch prompts and host state.
+.agents/environment.json
 .agents/prompts/
 # Per-host mise overrides such as IMAGE_PLATFORM on arm64 machines.
 mise.local.toml
