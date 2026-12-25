@@ -21,6 +21,8 @@ import (
 	"time"
 
 	toml "github.com/pelletier/go-toml/v2"
+
+	"github.com/fmind/www/internal/site"
 )
 
 const (
@@ -42,10 +44,14 @@ var (
 	// LighthouseFormFactors lists audited form factors.
 	LighthouseFormFactors = []string{"desktop", "mobile"}
 	// LighthousePortfolioPaths lists every audited portfolio path.
-	LighthousePortfolioPaths = []string{
-		"/", "/connect", "/privacy", "/agents", "/articles/", "/news/", "/sites/",
-		"/sites/llm-self-hosting/", "/sites/mcp-context-cost/",
-	}
+	LighthousePortfolioPaths = func() []string {
+		paths := make([]string, 0, 7+len(site.SitePages))
+		paths = append(paths, "/", "/connect", "/privacy", "/agents", "/articles/", "/news/", "/sites/")
+		for _, p := range site.SitePages {
+			paths = append(paths, "/sites/"+p.Slug+"/")
+		}
+		return paths
+	}()
 	locTagPat           = regexp.MustCompile(`<loc>\s*([^<\s]+)\s*</loc>`)
 	pathKeyPat          = regexp.MustCompile(`[^a-zA-Z0-9]+`)
 	lighthouseSemverPat = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
@@ -231,14 +237,14 @@ func InspectReport(report *LighthouseReport, audit AuditSpec, baseURL, expectedV
 }
 
 func discoverLighthouseToolchain(ctx context.Context, expectedVersion string) (pwVersion, chromePath string, err error) {
-	lhOut, err := exec.CommandContext(ctx, "lighthouse", "--version").Output()
+	lhOut, err := execOutput(ctx, 30*time.Second, "lighthouse", "--version")
 	if err != nil {
 		return "", "", fmt.Errorf("lighthouse --version failed: %w", err)
 	}
 	if ver := strings.TrimSpace(string(lhOut)); ver != expectedVersion {
 		return "", "", fmt.Errorf("lighthouse %s is required, got %q", expectedVersion, ver)
 	}
-	pwRootOut, err := exec.CommandContext(ctx, "mise", "where", "npm:playwright").Output()
+	pwRootOut, err := execOutput(ctx, 30*time.Second, "mise", "where", "npm:playwright")
 	if err != nil {
 		return "", "", fmt.Errorf("mise where npm:playwright failed: %w", err)
 	}
@@ -253,13 +259,16 @@ func discoverLighthouseToolchain(ctx context.Context, expectedVersion string) (p
 	if err := json.Unmarshal(pkgBytes, &pkg); err != nil || pkg.Version == "" {
 		return "", "", errors.New("playwright package version is missing")
 	}
-	nodeCmd := exec.CommandContext(ctx, "node", "-e", `console.log(require("playwright").chromium.executablePath())`)
-	nodeCmd.Env = append(os.Environ(), "NODE_PATH="+filepath.Join(pwRoot, "node_modules"))
-	chromeOut, err := nodeCmd.Output()
+	nodeRes, err := runExec(ctx, execSpec{
+		name:    "node",
+		args:    []string{"-e", `console.log(require("playwright").chromium.executablePath())`},
+		env:     append(os.Environ(), "NODE_PATH="+filepath.Join(pwRoot, "node_modules")),
+		timeout: 30 * time.Second,
+	})
 	if err != nil {
 		return "", "", fmt.Errorf("resolve Playwright Chromium failed: %w", err)
 	}
-	chromePath = strings.TrimSpace(string(chromeOut))
+	chromePath = strings.TrimSpace(string(nodeRes.stdout))
 	if !filepath.IsAbs(chromePath) {
 		return "", "", errors.New("pinned Playwright Chromium is not installed; run `mise run install:browser`")
 	}
@@ -271,7 +280,7 @@ func discoverLighthouseToolchain(ctx context.Context, expectedVersion string) (p
 
 func requireSitemapPaths(ctx context.Context, baseURL string) error {
 	client := &http.Client{Timeout: 30 * time.Second}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/sitemap.xml", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/sitemap.xml", http.NoBody)
 	if err != nil {
 		return err
 	}
@@ -329,24 +338,16 @@ func runSingleLighthouse(ctx context.Context, audit AuditSpec, artifact string, 
 	for range LighthouseMaxAttempts {
 		_ = os.Remove(reportPath)
 		_ = os.Remove(tempPath)
-		cctx, cancel := context.WithTimeout(ctx, LighthouseAuditTimeout)
-		cmd := exec.CommandContext(cctx, "lighthouse", args...) //nolint:gosec // fixed argv
-		cmd.Env = append(os.Environ(), "CHROME_PATH="+env.chromePath, "FORCE_COLOR=0", "NO_COLOR=1")
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-		cmd.Cancel = func() error {
-			if cmd.Process != nil {
-				return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-			}
-			return nil
-		}
-		cmd.WaitDelay = 5 * time.Second
-		var outBuf bytes.Buffer
-		cmd.Stderr = &outBuf
-		runErr := cmd.Run()
-		cancel()
+		resExec, runErr := runExec(ctx, execSpec{
+			name:         "lighthouse",
+			args:         args,
+			env:          append(os.Environ(), "CHROME_PATH="+env.chromePath, "FORCE_COLOR=0", "NO_COLOR=1"),
+			timeout:      LighthouseAuditTimeout,
+			processGroup: true,
+		})
 		raw, readErr := os.ReadFile(tempPath) //nolint:gosec // G304: report path inside ignored tmp/lighthouse
 		if readErr != nil {
-			res.Errors = []string{fmt.Sprintf("Lighthouse did not produce JSON (%v): %s", runErr, strings.TrimSpace(outBuf.String()))}
+			res.Errors = []string{fmt.Sprintf("Lighthouse did not produce JSON (%v): %s", runErr, strings.TrimSpace(string(resExec.stderr)))}
 			return res
 		}
 		var report LighthouseReport
@@ -397,12 +398,14 @@ func median3(vals []float64) float64 {
 	return cp[len(cp)/2]
 }
 
-func startLocalLighthouseServer(ctx context.Context) (baseURL string, cleanup func(), err error) {
+func startLocalLighthouseServer(ctx context.Context, stdout, stderr io.Writer) (baseURL string, cleanup func(), err error) {
 	bin := filepath.Join("tmp", "www-lighthouse")
-	buildCmd := exec.CommandContext(ctx, "go", "build", "-o", bin, "./cmd/www") //nolint:gosec // G204: fixed local build target
-	buildCmd.Stdout = os.Stdout
-	buildCmd.Stderr = os.Stderr
-	if err := buildCmd.Run(); err != nil {
+	if _, err := runExec(ctx, execSpec{
+		name:   "go",
+		args:   []string{"build", "-o", bin, "./cmd/www"},
+		stdout: stdout,
+		stderr: stderr,
+	}); err != nil {
 		return "", nil, fmt.Errorf("build local www binary: %w", err)
 	}
 	srvCmd := exec.CommandContext(ctx, bin, "--host", "127.0.0.1", "--port", strconv.Itoa(LighthouseLocalPort), "--environment", "production") //nolint:gosec // local temp binary
@@ -421,9 +424,9 @@ func startLocalLighthouseServer(ctx context.Context) (baseURL string, cleanup fu
 		return "", nil, fmt.Errorf("start local server: %w", err)
 	}
 	srvDone := make(chan struct{})
-	var waitErr error
+	waitErrCh := make(chan error, 1)
 	go func() {
-		waitErr = srvCmd.Wait()
+		waitErrCh <- srvCmd.Wait()
 		close(srvDone)
 	}()
 	stop := func() {
@@ -441,7 +444,7 @@ func startLocalLighthouseServer(ctx context.Context) (baseURL string, cleanup fu
 		_ = os.Remove(bin)
 	}
 	origin := fmt.Sprintf("http://127.0.0.1:%d", LighthouseLocalPort)
-	if err := waitLocalHealth(ctx, origin+"/health", srvDone, &waitErr, &stderrBuf); err != nil {
+	if err := waitLocalHealth(ctx, origin+"/health", srvDone, waitErrCh, &stderrBuf); err != nil {
 		stop()
 		return "", nil, err
 	}
@@ -497,12 +500,20 @@ type lighthouseDeps struct {
 
 // RunLighthouse executes the Lighthouse matrix against baseURL (or a local Go server when local=true).
 func RunLighthouse(ctx context.Context, baseURL string, local bool, stdout, stderr io.Writer) error {
+	if stdout == nil {
+		stdout = os.Stdout
+	}
+	if stderr == nil {
+		stderr = os.Stderr
+	}
 	return runLighthouseWithDeps(ctx, baseURL, local, lighthouseDeps{
-		outDir:        filepath.Join("tmp", "lighthouse"),
-		misePath:      DefaultMiseConfigPath,
-		stdout:        stdout,
-		stderr:        stderr,
-		startLocalFn:  startLocalLighthouseServer,
+		outDir:   filepath.Join("tmp", "lighthouse"),
+		misePath: DefaultMiseConfigPath,
+		stdout:   stdout,
+		stderr:   stderr,
+		startLocalFn: func(cctx context.Context) (string, func(), error) {
+			return startLocalLighthouseServer(cctx, stdout, stderr)
+		},
 		discoverFn:    discoverLighthouseToolchain,
 		sitemapFn:     requireSitemapPaths,
 		runSingleFunc: runSingleLighthouse,
@@ -600,7 +611,7 @@ func runLighthouseWithDeps(ctx context.Context, baseURL string, local bool, deps
 	return err
 }
 
-func waitLocalHealth(ctx context.Context, healthURL string, srvDone <-chan struct{}, waitErr *error, stderrBuf *bytes.Buffer) error {
+func waitLocalHealth(ctx context.Context, healthURL string, srvDone <-chan struct{}, waitErrCh <-chan error, stderrBuf *bytes.Buffer) error {
 	deadline := time.Now().Add(120 * time.Second)
 	client := &http.Client{Timeout: 2 * time.Second}
 	timer := time.NewTimer(0)
@@ -611,13 +622,14 @@ func waitLocalHealth(ctx context.Context, healthURL string, srvDone <-chan struc
 			return ctx.Err()
 		case <-srvDone:
 			var err error
-			if waitErr != nil {
-				err = *waitErr
+			select {
+			case err = <-waitErrCh:
+			default:
 			}
 			return fmt.Errorf("local server exited before becoming healthy (%w): %s", err, strings.TrimSpace(stderrBuf.String()))
 		case <-timer.C:
 		}
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, healthURL, nil)
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, healthURL, http.NoBody)
 		resp, err := client.Do(req)
 		if err == nil {
 			_ = resp.Body.Close()

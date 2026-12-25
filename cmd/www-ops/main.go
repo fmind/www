@@ -41,22 +41,24 @@ func requireNoArgs(c *cli.Command) error {
 func deployCommands() []*cli.Command {
 	return []*cli.Command{
 		{
+			Name:         "check-head",
+			Usage:        "Check whether GITHUB_SHA is still main HEAD",
+			OnUsageError: usageError,
+			Action: func(ctx context.Context, c *cli.Command) error {
+				if err := requireNoArgs(c); err != nil {
+					return err
+				}
+				return ops.CheckMainHead(ctx, os.Getenv, c.Root().Writer)
+			},
+		},
+		{
 			Name:         "deploy",
 			Usage:        "Gate, deploy, and verify one immutable Artifact Registry digest on Cloud Run",
 			ArgsUsage:    "<digest-ref> <commit-sha>",
 			OnUsageError: usageError,
-			Flags: []cli.Flag{
-				&cli.BoolFlag{Name: "check-head", Usage: "Check whether GITHUB_SHA is still main HEAD"},
-			},
 			Action: func(ctx context.Context, c *cli.Command) error {
-				if c.Bool("check-head") {
-					if err := requireNoArgs(c); err != nil {
-						return err
-					}
-					return ops.CheckMainHead(ctx, os.Getenv, c.Root().Writer)
-				}
 				if c.NArg() != 2 {
-					return cli.Exit(errors.New("usage: www-ops deploy <digest-ref> <commit-sha> | --check-head"), 2)
+					return cli.Exit(errors.New("usage: www-ops deploy <digest-ref> <commit-sha>"), 2)
 				}
 				target, err := ops.TargetFromEnv(os.Getenv)
 				if err != nil {
@@ -107,7 +109,7 @@ func deployCommands() []*cli.Command {
 				if err != nil {
 					return err
 				}
-				return ops.ScanDeployedRevisions(ctx, target, c.String("output-dir"), nil)
+				return ops.ScanDeployedRevisions(ctx, target, c.String("output-dir"), nil, c.Root().Writer, c.Root().ErrWriter)
 			},
 		},
 	}
@@ -171,7 +173,7 @@ func repoCheckCommands() []*cli.Command {
 }
 
 func newCommand() *cli.Command {
-	cmds := make([]*cli.Command, 0, 12)
+	cmds := make([]*cli.Command, 0, 13)
 	cmds = append(cmds, deployCommands()...)
 	cmds = append(cmds,
 		&cli.Command{

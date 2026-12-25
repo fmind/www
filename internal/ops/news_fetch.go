@@ -160,7 +160,7 @@ func fetchNewsText(ctx context.Context, client *http.Client, rawURL string) (fin
 	if err := validateHTTPSURL(u); err != nil {
 		return "", "", err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, http.NoBody)
 	if err != nil {
 		return "", "", err
 	}
@@ -354,6 +354,28 @@ func checkDuplicateNewsURL(canon string, published, seen map[string]string) map[
 	return nil
 }
 
+func resolveShortenerFailure(canon, finalURL string, ferr error, published, seen map[string]string) map[string]string {
+	if finalURL == "" {
+		return map[string]string{"status": "invalid", "url": canon, "error": "shortener redirect failed"}
+	}
+	fc, cerr := site.CanonicalizeURL(finalURL)
+	if cerr != nil {
+		return map[string]string{"status": "invalid", "url": canon, "error": "shortener redirected to disallowed or invalid URL"}
+	}
+	if isShortenerHost(fc) {
+		return map[string]string{"status": "invalid", "url": canon, "error": "shortener redirect failed"}
+	}
+	if dup := checkDuplicateNewsURL(fc, published, seen); dup != nil {
+		return dup
+	}
+	seen[fc] = fc
+	res := map[string]string{"status": "fetch_error", "url": fc, "error": ferr.Error()}
+	if isSharedHost(fc) {
+		res["shared_host"] = "true"
+	}
+	return res
+}
+
 func prepareSingleNewsURL(ctx context.Context, client *http.Client, raw string, published, seen map[string]string) map[string]string {
 	canon, err := site.CanonicalizeURL(raw)
 	if err != nil {
@@ -365,7 +387,7 @@ func prepareSingleNewsURL(ctx context.Context, client *http.Client, raw string, 
 		var ferr error
 		finalURL, body, ferr = fetchNewsText(ctx, client, canon)
 		if ferr != nil {
-			return map[string]string{"status": "invalid", "url": canon, "error": "shortener redirect failed"}
+			return resolveShortenerFailure(canon, finalURL, ferr, published, seen)
 		}
 		fc, cerr := site.CanonicalizeURL(finalURL)
 		if cerr != nil {
@@ -381,11 +403,15 @@ func prepareSingleNewsURL(ctx context.Context, client *http.Client, raw string, 
 	if !fetched {
 		var ferr error
 		finalURL, body, ferr = fetchNewsText(ctx, client, canon)
-		if ferr != nil {
-			return map[string]string{"status": "fetch_error", "url": canon, "error": ferr.Error()}
-		}
 		if dup := deduplicateRedirectTarget(canon, finalURL, published, seen); dup != nil {
 			return dup
+		}
+		if ferr != nil {
+			res := map[string]string{"status": "fetch_error", "url": canon, "error": ferr.Error()}
+			if isSharedHost(canon) || (finalURL != "" && isSharedHost(finalURL)) {
+				res["shared_host"] = "true"
+			}
+			return res
 		}
 	}
 	facts := ExtractNewsFacts(canon, finalURL, body)

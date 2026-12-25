@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"regexp"
 	"strings"
 	"time"
@@ -22,7 +21,7 @@ import (
 // CheckMainHead confirms GITHUB_SHA is still the head of main.
 func CheckMainHead(ctx context.Context, getenv func(string) string, out io.Writer) error {
 	return checkMainHeadWithRunner(ctx, getenv, out, func(cctx context.Context, args []string) ([]byte, error) {
-		return exec.CommandContext(cctx, args[0], args[1:]...).Output() //nolint:gosec // validated repo
+		return execOutput(cctx, 30*time.Second, args...)
 	})
 }
 
@@ -77,7 +76,7 @@ func checkMainHeadWithRunner(ctx context.Context, getenv func(string) string, ou
 // DescribeService runs read-only `gcloud run services describe` and parses typed JSON.
 func DescribeService(ctx context.Context, t DeploymentTarget) (*CloudRunService, error) {
 	return describeServiceWithRunner(ctx, t, func(cctx context.Context, args []string) ([]byte, error) {
-		return exec.CommandContext(cctx, args[0], args[1:]...).Output() //nolint:gosec // validated argv
+		return execOutput(cctx, 60*time.Second, args...)
 	})
 }
 
@@ -103,7 +102,7 @@ func describeServiceWithRunner(ctx context.Context, t DeploymentTarget, outRunne
 // DescribeRevision runs read-only `gcloud run revisions describe` and parses typed JSON.
 func DescribeRevision(ctx context.Context, revision string, t DeploymentTarget) (*CloudRunRevision, error) {
 	return describeRevisionWithRunner(ctx, revision, t, func(cctx context.Context, args []string) ([]byte, error) {
-		return exec.CommandContext(cctx, args[0], args[1:]...).Output() //nolint:gosec // validated argv
+		return execOutput(cctx, 60*time.Second, args...)
 	})
 }
 
@@ -279,7 +278,7 @@ func readBoundedJSON(resp *http.Response, label string) (map[string]any, error) 
 }
 
 func probeOnePath(ctx context.Context, client *http.Client, origin, p string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+p, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+p, http.NoBody)
 	if err != nil {
 		return err
 	}

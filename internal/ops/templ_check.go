@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -114,12 +113,15 @@ func CheckTempl(ctx context.Context, repoRoot, relDir string) error {
 		return fmt.Errorf("no .templ files found in %q", srcDir)
 	}
 
-	cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(cctx, "templ", "generate")
-	cmd.Dir = scratch
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("templ generate failed: %w: %s", err, strings.TrimSpace(string(out)))
+	res, err := runExec(ctx, execSpec{
+		name:     "templ",
+		args:     []string{"generate"},
+		dir:      scratch,
+		combined: true,
+		timeout:  60 * time.Second,
+	})
+	if err != nil {
+		return fmt.Errorf("templ generate failed: %w: %s", err, strings.TrimSpace(string(res.stdout)))
 	}
 
 	drifted, err := compareGeneratedTempl(srcRoot, destRoot, stems, existingGen)

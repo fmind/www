@@ -135,14 +135,7 @@ def _validated_relative_path(value: object, *, field: str) -> str:
     return value
 
 
-def _parse_lock(data: object) -> DerivativeLock:
-    if not isinstance(data, dict):
-        raise TypeError("lock root must be an object")
-    if set(data.keys()) != {"version", "recipe", "widths", "sources"}:
-        raise ValueError("lock keys must be version, recipe, widths, sources")
-    if data["version"] != LOCK_VERSION or type(data["version"]) is not int:
-        raise ValueError(f"lock version must be {LOCK_VERSION}")
-    raw_recipe = data["recipe"]
+def _parse_recipe(raw_recipe: object) -> EncoderRecipe:
     if not isinstance(raw_recipe, dict) or set(raw_recipe.keys()) != {"algorithm", "method", "quality"}:
         raise ValueError("invalid recipe object")
     alg, method, quality = raw_recipe["algorithm"], raw_recipe["method"], raw_recipe["quality"]
@@ -152,31 +145,48 @@ def _parse_lock(data: object) -> DerivativeLock:
         raise ValueError("recipe method must be an int in 0..6")
     if type(quality) is not int or not 0 <= quality <= 100:
         raise ValueError("recipe quality must be an int in 0..100")
-    raw_widths = data["widths"]
+    return EncoderRecipe(alg, method, quality)
+
+
+def _parse_widths(raw_widths: object) -> tuple[int, ...]:
     if not isinstance(raw_widths, list) or not raw_widths or any(type(w) is not int or w <= 0 for w in raw_widths):
         raise ValueError("widths must be a non-empty list of positive ints")
     if raw_widths != sorted(set(raw_widths)):
         raise ValueError("widths must be ascending and unique")
-    widths = tuple(raw_widths)
+    return tuple(raw_widths)
+
+
+def _parse_lock_entry(source_name: object, raw_entry: object, widths: tuple[int, ...]) -> tuple[str, LockEntry]:
+    name = _validated_relative_path(source_name, field="source path")
+    source_path = PurePosixPath(name)
+    if not isinstance(raw_entry, dict) or set(raw_entry.keys()) != {"sha256", "targets"}:
+        raise ValueError(f'invalid lock entry for "{name}"')
+    if not _is_hex_sha256(raw_entry["sha256"]) or not isinstance(raw_entry["targets"], dict):
+        raise ValueError(f'invalid digest or targets for "{name}"')
+    valid_targets = {source_path.with_name(f"{source_path.stem}-{w}.webp").as_posix() for w in widths}
+    targets: dict[str, str] = {}
+    for target_name, target_digest in raw_entry["targets"].items():
+        _validated_relative_path(target_name, field="target path")
+        if target_name not in valid_targets or not _is_hex_sha256(target_digest):
+            raise ValueError(f'target "{target_name}" invalid for source "{name}"')
+        targets[target_name] = target_digest
+    return name, LockEntry(source_sha256=raw_entry["sha256"], targets=targets)
+
+
+def _parse_lock(data: object) -> DerivativeLock:
+    if not isinstance(data, dict):
+        raise TypeError("lock root must be an object")
+    if set(data.keys()) != {"version", "recipe", "widths", "sources"}:
+        raise ValueError("lock keys must be version, recipe, widths, sources")
+    if data["version"] != LOCK_VERSION or type(data["version"]) is not int:
+        raise ValueError(f"lock version must be {LOCK_VERSION}")
+    recipe = _parse_recipe(data["recipe"])
+    widths = _parse_widths(data["widths"])
     raw_sources = data["sources"]
     if not isinstance(raw_sources, dict):
         raise TypeError("sources must be an object")
-    sources: dict[str, LockEntry] = {}
-    for source_name, raw_entry in raw_sources.items():
-        source_path = PurePosixPath(_validated_relative_path(source_name, field="source path"))
-        if not isinstance(raw_entry, dict) or set(raw_entry.keys()) != {"sha256", "targets"}:
-            raise ValueError(f'invalid lock entry for "{source_name}"')
-        if not _is_hex_sha256(raw_entry["sha256"]) or not isinstance(raw_entry["targets"], dict):
-            raise ValueError(f'invalid digest or targets for "{source_name}"')
-        valid_targets = {source_path.with_name(f"{source_path.stem}-{w}.webp").as_posix() for w in widths}
-        targets: dict[str, str] = {}
-        for target_name, target_digest in raw_entry["targets"].items():
-            _validated_relative_path(target_name, field="target path")
-            if target_name not in valid_targets or not _is_hex_sha256(target_digest):
-                raise ValueError(f'target "{target_name}" invalid for source "{source_name}"')
-            targets[target_name] = target_digest
-        sources[source_name] = LockEntry(source_sha256=raw_entry["sha256"], targets=targets)
-    return DerivativeLock(recipe=EncoderRecipe(alg, method, quality), widths=widths, sources=sources)
+    sources = dict(_parse_lock_entry(k, v, widths) for k, v in raw_sources.items())
+    return DerivativeLock(recipe=recipe, widths=widths, sources=sources)
 
 
 def _load_lock(path: Path, *, required: bool) -> DerivativeLock:

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"regexp"
 	"strings"
 	"time"
@@ -31,7 +30,7 @@ var (
 	newsUnsafeTitlePat  = regexp.MustCompile(`[\[\]<>]|://`)
 	newsUnsafeReasonPat = regexp.MustCompile(`[\[\]<>()]|://`)
 	newsSkillFormatPat  = regexp.MustCompile(`(?m)^## Format\n((?s).*?)\n## `)
-	newsSkillStepPat    = regexp.MustCompile(`(?m)^1\. (\*\*(?:Write each line from facts|Order by developer impact)\*\*:.*)$`)
+	newsSkillRankPat    = regexp.MustCompile(`(?m)^### 3\. Write and rank\n((?s).*?)(?:\n### |\n## |\z)`)
 	safeInvalidReasons  = map[string]struct{}{
 		"shortener redirect failed":                         {},
 		"shortener redirected to disallowed or invalid URL": {},
@@ -244,15 +243,15 @@ func formatDraftPreview(identifier string, edition site.NewsEdition, publishedCo
 
 func extractNewsWriterRules(skillText string) (string, error) {
 	form := newsSkillFormatPat.FindStringSubmatch(skillText)
-	steps := newsSkillStepPat.FindAllStringSubmatch(skillText, -1)
-	if form == nil || len(steps) != 2 {
-		return "", fmt.Errorf("%s: missing the Format section or the writing and ordering steps the writer needs", newsSkillPath)
+	rank := newsSkillRankPat.FindStringSubmatch(skillText)
+	if form == nil || rank == nil || strings.TrimSpace(form[1]) == "" || strings.TrimSpace(rank[1]) == "" {
+		return "", fmt.Errorf("%s: missing the Format or Write and rank section the writer needs", newsSkillPath)
 	}
-	return strings.TrimSpace(form[1]) + "\n\n- " + steps[0][1] + "\n- " + steps[1][1], nil
+	return strings.TrimSpace(form[1]) + "\n\n" + strings.TrimSpace(rank[1]), nil
 }
 
 func buildNewsWriterPrompt(rules string, existing []site.NewsItem, facts []map[string]string, feedback, rejection string) string {
-	keys := []string{"url", "title", "description", "excerpt", "duration", "error"}
+	keys := []string{"url", "title", "description", "excerpt", "error"}
 	sources := make([]map[string]string, len(facts))
 	for i, fact := range facts {
 		m := map[string]string{}
@@ -347,30 +346,30 @@ func runNewsWriter(ctx context.Context, prompt string) (*NewsWriterOutput, error
 	inputMsg, err := json.Marshal(map[string]any{
 		"event":   "user",
 		"message": map[string]string{"content": prompt},
-	})
+	}, json.Deterministic(true))
 	if err != nil {
 		return nil, fmt.Errorf("encode writer prompt: %w", err)
 	}
 	inputMsg = append(inputMsg, '\n')
 	settings := `{"allowNonWorkspaceAccess":false,"permissions":{"deny":["read_file(*)","write_file(*)","command(*)","read_url(*)","execute_url(*)","mcp(*)"]}}`
-	cctx, cancel := context.WithTimeout(ctx, 360*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(
-		cctx, "agy",
-		"--sandbox",
-		"--disable-slash-commands",
-		"--model", newsWriterModel,
-		"--input-format", "stream-json",
-		"--output-format", "stream-json",
-		"--print-timeout", "5m",
-		"--settings", settings,
-		"--json-schema", newsWriterSchema,
-	)
-	cmd.Dir = emptyDir
-	cmd.Stdin = bytes.NewReader(inputMsg)
-	agyOut, err := cmd.Output()
+	res, err := runExec(ctx, execSpec{
+		name: "agy",
+		args: []string{
+			"--sandbox",
+			"--disable-slash-commands",
+			"--model", newsWriterModel,
+			"--input-format", "stream-json",
+			"--output-format", "stream-json",
+			"--print-timeout", "5m",
+			"--settings", settings,
+			"--json-schema", newsWriterSchema,
+		},
+		dir:     emptyDir,
+		stdin:   inputMsg,
+		timeout: 360 * time.Second,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("agy writer failed: %w", err)
 	}
-	return parseAgyStreamResult(agyOut)
+	return parseAgyStreamResult(res.stdout)
 }

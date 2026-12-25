@@ -47,8 +47,30 @@ func TestNewsURLAndFetchHelpers(t *testing.T) {
 			rec := httptest.NewRecorder()
 			switch r.URL.Host {
 			case "t.co":
-				rec.Header().Set("Location", "https://example.org/resolved")
-				rec.WriteHeader(http.StatusFound)
+				switch r.URL.Path {
+				case "/to-existing-403":
+					rec.Header().Set("Location", "https://existing.example/post?utm_source=x")
+					rec.WriteHeader(http.StatusFound)
+				case "/to-docs-403":
+					rec.Header().Set("Location", "https://docs.google.com/document/d/999")
+					rec.WriteHeader(http.StatusFound)
+				case "/to-fresh-403":
+					rec.Header().Set("Location", "https://blocked.example/article")
+					rec.WriteHeader(http.StatusFound)
+				case "/broken":
+					rec.WriteHeader(http.StatusNotFound)
+				default:
+					rec.Header().Set("Location", "https://example.org/resolved")
+					rec.WriteHeader(http.StatusFound)
+				}
+			case "docs.google.com":
+				if strings.HasPrefix(r.URL.Path, "/document/d/99") {
+					rec.WriteHeader(http.StatusForbidden)
+				} else {
+					_, _ = rec.WriteString(`<html><head><title>Doc</title></head><body>ok</body></html>`)
+				}
+			case "blocked.example", "existing.example":
+				rec.WriteHeader(http.StatusForbidden)
 			case "redirect.example":
 				switch r.URL.Path {
 				case "/to-existing":
@@ -56,6 +78,9 @@ func TestNewsURLAndFetchHelpers(t *testing.T) {
 					rec.WriteHeader(http.StatusMovedPermanently)
 				case "/to-batch":
 					rec.Header().Set("Location", "https://example.org/post?ref=nav")
+					rec.WriteHeader(http.StatusFound)
+				case "/to-docs-403":
+					rec.Header().Set("Location", "https://docs.google.com/document/d/998")
 					rec.WriteHeader(http.StatusFound)
 				default:
 					rec.Header().Set("Location", "https://example.org/fresh-target")
@@ -142,8 +167,14 @@ func TestNewsURLAndFetchHelpers(t *testing.T) {
 		"https://redirect.example/to-batch",
 		"https://redirect.example/to-fresh",
 		"https://example.org/fresh-target",
+		"https://t.co/to-existing-403",
+		"https://t.co/to-docs-403",
+		"https://t.co/to-fresh-403",
+		"https://t.co/broken",
+		"https://docs.google.com/document/d/997",
+		"https://redirect.example/to-docs-403",
 	}, newsDir)
-	if err != nil || len(results) != 11 {
+	if err != nil || len(results) != 17 {
 		t.Fatalf("prepareNewsWithClient len=%d err=%v", len(results), err)
 	}
 	if results[0]["status"] != "invalid" || results[1]["status"] != "duplicate" || results[3]["status"] != "duplicate" || results[4]["status"] != "fetch_error" || results[6]["shared_host"] != "true" {
@@ -157,6 +188,33 @@ func TestNewsURLAndFetchHelpers(t *testing.T) {
 	}
 	if results[9]["status"] != "ok" || results[10]["status"] != "duplicate" || results[10]["edition"] != "this batch" {
 		t.Errorf("final URL from non-shortener redirect should deduplicate subsequent batch URL: [9]=%+v [10]=%+v", results[9], results[10])
+	}
+	if results[11]["status"] != "duplicate" || results[11]["edition"] != "2026-12-20" || results[11]["url"] != "https://existing.example/post" {
+		t.Errorf("shortener redirect to published 403 URL should deduplicate: %+v", results[11])
+	}
+	if results[12]["status"] != "fetch_error" || results[12]["url"] != "https://docs.google.com/document/d/999" || results[12]["shared_host"] != "true" {
+		t.Errorf("shortener redirect to shared-host 403 URL should preserve url and shared_host: %+v", results[12])
+	}
+	if results[13]["status"] != "fetch_error" || results[13]["url"] != "https://blocked.example/article" || results[13]["error"] != "HTTP 403" {
+		t.Errorf("shortener redirect to fresh 403 URL should preserve resolved url and status: %+v", results[13])
+	}
+	if results[14]["status"] != "invalid" || results[14]["error"] != "shortener redirect failed" {
+		t.Errorf("shortener failing on shortener host should remain invalid: %+v", results[14])
+	}
+	for _, tc := range []struct {
+		idx int
+		url string
+	}{
+		{15, "https://docs.google.com/document/d/997"},
+		{16, "https://redirect.example/to-docs-403"},
+	} {
+		r := results[tc.idx]
+		if r["status"] != "fetch_error" || r["shared_host"] != "true" || r["url"] != tc.url {
+			t.Errorf("non-shortener shared-host 403 [%d] mismatch: %+v", tc.idx, r)
+		}
+		if reason := newsSkipReason(r); !strings.Contains(reason, "link-shared document") {
+			t.Errorf("newsSkipReason([%d]) = %q, want link-shared document", tc.idx, reason)
+		}
 	}
 	if newsSkipReason(results[0]) == "" || newsSkipReason(results[2]) != "" || newsSkipReason(results[6]) == "" {
 		t.Errorf("unexpected newsSkipReason: %q %q %q", newsSkipReason(results[0]), newsSkipReason(results[2]), newsSkipReason(results[6]))
@@ -179,9 +237,9 @@ func TestNewsDraftAndPublishFlows(t *testing.T) {
 	}
 
 	// Skill rules extraction matching real SKILL.md format.
-	skill := "## Format\nUse one line per link.\n## Procedure\n1. **Write each line from facts**: Keep them concise.\n1. **Order by developer impact**: Put best first.\n"
+	skill := "## Format\nUse one line per link.\n## Procedure\n### 3. Write and rank\n- Use only facts.\n- Rank major model releases first.\n### 4. Validate and publish\n- Run tests.\n"
 	rules, err := extractNewsWriterRules(skill)
-	if err != nil || !strings.Contains(rules, "Use one line") {
+	if err != nil || !strings.Contains(rules, "Use one line") || !strings.Contains(rules, "Rank major model releases") {
 		t.Fatalf("extractNewsWriterRules failed: %q %v", rules, err)
 	}
 	if _, err := extractNewsWriterRules("missing sections"); err == nil {
@@ -417,14 +475,14 @@ func TestNewsDraftAndPublishFlows(t *testing.T) {
 	mdOut, _, _, noNewOut, err = draftNewsWithRetriesFn(t.Context(), retryRoot, retryDir, "2026-12-22", rules, "", "", nil, facts, []string{targetURL}, func(context.Context, string) (*NewsWriterOutput, error) {
 		return &NewsWriterOutput{}, nil
 	}, nil)
-	if err == nil || !strings.Contains(err.Error(), "failed validation twice") || mdOut != "" || noNewOut {
-		t.Fatalf("expected double-validation failure, got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "failed validation twice") || !strings.Contains(err.Error(), "<untrusted_draft_preview>") || !strings.Contains(err.Error(), "</untrusted_draft_preview>") || mdOut != "" || noNewOut {
+		t.Fatalf("expected fenced double-validation failure, got %v", err)
 	}
 
 	// newPublicHTTPClient refuses loopback SSRF without contacting any server.
 	pubClient, closeIdle := newPublicHTTPClient()
 	defer closeIdle()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://127.0.0.1/", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://127.0.0.1/", http.NoBody)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -527,5 +585,22 @@ func TestNewsDraftAndPublishFlows(t *testing.T) {
 		},
 	}); err == nil || !strings.Contains(err.Error(), "validation") {
 		t.Errorf("expected invalid markdown rejection, got %v", err)
+	}
+}
+
+func TestExtractNewsWriterRulesMatchesRepoSkill(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile(filepath.Join("..", "..", newsSkillPath))
+	if err != nil {
+		t.Fatalf("read repo skill %s: %v", newsSkillPath, err)
+	}
+	rules, err := extractNewsWriterRules(string(data))
+	if err != nil {
+		t.Fatalf("extractNewsWriterRules failed on live %s: %v", newsSkillPath, err)
+	}
+	for _, want := range []string{"- [Title]", "Rank major model releases"} {
+		if !strings.Contains(rules, want) {
+			t.Errorf("extracted rules missing %q:\n%s", want, rules)
+		}
 	}
 }

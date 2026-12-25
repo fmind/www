@@ -116,7 +116,7 @@ func TestScanDeployedEdgeCasesAndDefaultRunner(t *testing.T) {
 			return "", "", 1, errors.New("unexpected")
 		}
 	}
-	err = ScanDeployedRevisions(t.Context(), DeploymentTarget{Region: "europe-west1", ProjectID: "www-fmind-dev", Repository: "app", ServiceName: "www-fmind-dev"}, outDir, runner)
+	err = ScanDeployedRevisions(t.Context(), DeploymentTarget{Region: "europe-west1", ProjectID: "www-fmind-dev", Repository: "app", ServiceName: "www-fmind-dev"}, outDir, runner, nil, nil)
 	if !trivyCalled || err == nil || !strings.Contains(err.Error(), "exit 2") {
 		t.Errorf("expected trivy to run and fail, called=%t err=%v", trivyCalled, err)
 	}
@@ -132,7 +132,7 @@ func TestScanDeployedEdgeCasesAndDefaultRunner(t *testing.T) {
 			return "", "", 1, errors.New("unexpected")
 		}
 	}
-	err = ScanDeployedRevisions(t.Context(), DeploymentTarget{Region: "europe-west1", ProjectID: "www-fmind-dev", Repository: "app", ServiceName: "www-fmind-dev"}, outDir, unpinnedRunner)
+	err = ScanDeployedRevisions(t.Context(), DeploymentTarget{Region: "europe-west1", ProjectID: "www-fmind-dev", Repository: "app", ServiceName: "www-fmind-dev"}, outDir, unpinnedRunner, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "unexpected image") {
 		t.Errorf("expected unpinned digest rejection, got %v", err)
 	}

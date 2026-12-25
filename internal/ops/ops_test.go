@@ -122,7 +122,7 @@ func TestDeployGateFailureAndScanDeployed(t *testing.T) {
 			return "", "", 0, nil
 		}
 	}
-	if err := ScanDeployedRevisions(t.Context(), target, outDir, runner); err != nil {
+	if err := ScanDeployedRevisions(t.Context(), target, outDir, runner, nil, nil); err != nil {
 		t.Fatalf("ScanDeployedRevisions failed: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(outDir, "digests.txt")); err != nil {

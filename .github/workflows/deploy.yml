@@ -86,7 +86,7 @@ jobs:
         if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: go run ./cmd/www-ops deploy --check-head
+        run: go run ./cmd/www-ops check-head
       - name: Retain browser results on failure
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -121,7 +121,7 @@ jobs:
       - name: Stop unless the commit is still the head of main
         env:
           GH_TOKEN: ${{ github.token }}
-        run: go run ./cmd/www-ops deploy --check-head && grep -qx head=true "$GITHUB_OUTPUT"
+        run: go run ./cmd/www-ops check-head && grep -qx head=true "$GITHUB_OUTPUT"
       - name: Google Auth
         id: auth
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
@@ -158,7 +158,7 @@ jobs:
       - name: Stop unless the commit is still the head of main before the rollout
         env:
           GH_TOKEN: ${{ github.token }}
-        run: go run ./cmd/www-ops deploy --check-head && grep -qx head=true "$GITHUB_OUTPUT"
+        run: go run ./cmd/www-ops check-head && grep -qx head=true "$GITHUB_OUTPUT"
       - name: Roll out and verify the image digest
         env:
           IMAGE_REF: ${{ env.AR_HOSTNAME }}/${{ env.PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.SERVICE_NAME }}@${{ steps.build.outputs.digest }}

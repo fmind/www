@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,37 +16,37 @@ import (
 // CaptureRunner runs a command with optional stdout capture and custom env.
 type CaptureRunner func(ctx context.Context, args []string, capture bool, env []string) (stdout, stderr string, rc int, err error)
 
-func defaultCaptureRunner(ctx context.Context, args []string, capture bool, env []string) (stdout, stderr string, rc int, err error) {
-	cctx, cancel := context.WithTimeout(ctx, CommandTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(cctx, args[0], args[1:]...) //nolint:gosec // fixed gcloud/trivy/mise argv
-	cmd.Stdin = nil
-	if len(env) > 0 {
-		cmd.Env = env
+func captureRunnerWithWriters(stdout, stderr io.Writer) CaptureRunner {
+	if stdout == nil {
+		stdout = os.Stdout
 	}
-	if !capture {
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		err = cmd.Run()
+	if stderr == nil {
+		stderr = os.Stderr
+	}
+	return func(ctx context.Context, args []string, capture bool, env []string) (outStr, errStr string, rc int, err error) {
+		spec := execSpec{
+			name:    args[0],
+			args:    args[1:],
+			env:     env,
+			timeout: CommandTimeout,
+		}
+		if !capture {
+			spec.stdout = stdout
+			spec.stderr = stderr
+		}
+		res, err := runExec(ctx, spec)
 		if err != nil {
-			if ee, ok := errors.AsType[*exec.ExitError](err); ok {
-				return "", "", ee.ExitCode(), nil
+			if _, ok := errors.AsType[*exec.ExitError](err); ok {
+				return string(res.stdout), string(res.stderr), res.exitCode, nil
 			}
-			return "", "", 1, err
+			return string(res.stdout), string(res.stderr), res.exitCode, err
 		}
-		return "", "", 0, nil
+		return string(res.stdout), string(res.stderr), 0, nil
 	}
-	var outBuf, errBuf strings.Builder
-	cmd.Stdout = &outBuf
-	cmd.Stderr = &errBuf
-	err = cmd.Run()
-	if err != nil {
-		if ee, ok := errors.AsType[*exec.ExitError](err); ok {
-			return outBuf.String(), errBuf.String(), ee.ExitCode(), nil
-		}
-		return outBuf.String(), errBuf.String(), 1, err
-	}
-	return outBuf.String(), errBuf.String(), 0, nil
+}
+
+func defaultCaptureRunner(ctx context.Context, args []string, capture bool, env []string) (stdout, stderr string, rc int, err error) {
+	return captureRunnerWithWriters(os.Stdout, os.Stderr)(ctx, args, capture, env)
 }
 
 // ExtractServingRevisions returns sorted unique revisions receiving traffic or carrying a public tag.
@@ -133,9 +134,9 @@ func scanSingleRevision(ctx context.Context, rev, outputDir string, t Deployment
 }
 
 // ScanDeployedRevisions resolves, records, and scans every serving or tagged Cloud Run revision.
-func ScanDeployedRevisions(ctx context.Context, t DeploymentTarget, outputDir string, runner CaptureRunner) error {
+func ScanDeployedRevisions(ctx context.Context, t DeploymentTarget, outputDir string, runner CaptureRunner, outW, errW io.Writer) error {
 	if runner == nil {
-		runner = defaultCaptureRunner
+		runner = captureRunnerWithWriters(outW, errW)
 	}
 	if err := os.MkdirAll(outputDir, 0o750); err != nil {
 		return err

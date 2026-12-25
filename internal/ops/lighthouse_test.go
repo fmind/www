@@ -55,14 +55,14 @@ func TestLighthouseHelpersAndRunWithDeps(t *testing.T) {
 		t.Fatalf("requireSitemapPaths failed: %v", err)
 	}
 	done := make(chan struct{})
-	var waitErr error
+	waitErrCh := make(chan error, 1)
 	var stderr bytes.Buffer
-	if err := waitLocalHealth(t.Context(), srv.URL+"/health", done, &waitErr, &stderr); err != nil {
+	if err := waitLocalHealth(t.Context(), srv.URL+"/health", done, waitErrCh, &stderr); err != nil {
 		t.Fatalf("waitLocalHealth failed: %v", err)
 	}
-	waitErr = errors.New("exited")
+	waitErrCh <- errors.New("exited")
 	close(done)
-	if err := waitLocalHealth(t.Context(), srv.URL+"/missing", done, &waitErr, &stderr); err == nil {
+	if err := waitLocalHealth(t.Context(), srv.URL+"/missing", done, waitErrCh, &stderr); err == nil {
 		t.Error("waitLocalHealth should fail when server exits")
 	}
 	// Closing srvDone broadcasts completion so a subsequent stop() wait never deadlocks.

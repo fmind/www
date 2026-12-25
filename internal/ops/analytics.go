@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -373,14 +372,16 @@ func SummarizeAnalytics(events []AnalyticsEvent, end time.Time, days int, loc *t
 type gcloudRunner func(ctx context.Context, args ...string) (string, error)
 
 func defaultGcloudOutput(ctx context.Context, args ...string) (string, error) {
-	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
 	full := append(slices.Clone(args), "--quiet")
-	out, err := exec.CommandContext(cctx, "gcloud", full...).Output() //nolint:gosec // fixed argv
+	res, err := runExec(ctx, execSpec{
+		name:    "gcloud",
+		args:    full,
+		timeout: 30 * time.Second,
+	})
 	if err != nil {
 		return "", errors.New("gcloud failed; check the installed CLI and existing account authorization")
 	}
-	return strings.TrimSpace(string(out)), nil
+	return strings.TrimSpace(string(res.stdout)), nil
 }
 
 func analyticsAccessToken(ctx context.Context) (string, error) {
@@ -427,7 +428,7 @@ func (r *bqReader) get(ctx context.Context, suffix string, params url.Values) ([
 	if base == "" {
 		base = analyticsEndpoint
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+suffix+"?"+params.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+suffix+"?"+params.Encode(), http.NoBody)
 	if err != nil {
 		return nil, err
 	}
@@ -477,6 +478,29 @@ type bqDupKey struct {
 	id string
 }
 
+func buildPartitionQuery(pageToken string) url.Values {
+	q := url.Values{"selectedFields": {analyticsSelect}, "maxResults": {"10000"}}
+	if pageToken != "" {
+		q.Set("pageToken", pageToken)
+	}
+	return q
+}
+
+func verifyPartitionUnchanged(ctx context.Context, reader *bqReader, suffix string, rawCount, expected int64, meta bqMetadataDoc) error {
+	afterRaw, err := reader.get(ctx, suffix, url.Values{"selectedFields": {analyticsSelect}})
+	if err != nil {
+		return err
+	}
+	var after bqMetadataDoc
+	if err := json.Unmarshal(afterRaw, &after); err != nil {
+		return err
+	}
+	if rawCount != expected || after.NumRows != meta.NumRows || after.LastModifiedTime != meta.LastModifiedTime {
+		return errors.New("analytics read incomplete or table changed")
+	}
+	return nil
+}
+
 func readPartitionRows(ctx context.Context, reader *bqReader, day time.Time, meta bqMetadataDoc, pages *int) (events []AnalyticsEvent, duplicates int, err error) {
 	suffix := "$" + day.Format("20060102")
 	expected, _ := strconv.ParseInt(meta.NumRows, 10, 64)
@@ -498,8 +522,7 @@ func readPartitionRows(ctx context.Context, reader *bqReader, day time.Time, met
 		if *pages > AnalyticsMaxPages {
 			return nil, 0, errors.New("analytics exceeds page cap")
 		}
-		q := url.Values{"selectedFields": {analyticsSelect}, "maxResults": {"10000"}, "pageToken": {pageToken}}
-		raw, err := reader.get(ctx, suffix+"/data", q)
+		raw, err := reader.get(ctx, suffix+"/data", buildPartitionQuery(pageToken))
 		if err != nil {
 			return nil, 0, err
 		}
@@ -525,16 +548,8 @@ func readPartitionRows(ctx context.Context, reader *bqReader, day time.Time, met
 		}
 		pageToken = pg.PageToken
 	}
-	afterRaw, err := reader.get(ctx, suffix, url.Values{"selectedFields": {analyticsSelect}})
-	if err != nil {
+	if err := verifyPartitionUnchanged(ctx, reader, suffix, rawCount, expected, meta); err != nil {
 		return nil, 0, err
-	}
-	var after bqMetadataDoc
-	if err := json.Unmarshal(afterRaw, &after); err != nil {
-		return nil, 0, err
-	}
-	if rawCount != expected || after.NumRows != meta.NumRows || after.LastModifiedTime != meta.LastModifiedTime {
-		return nil, 0, errors.New("analytics read incomplete or table changed")
 	}
 	return events, duplicates, nil
 }

@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -129,15 +128,16 @@ func ParsePublishedPort(output string) (int, error) {
 }
 
 func runDocker(ctx context.Context, timeout time.Duration, args ...string) (string, error) {
-	cctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	cmd := exec.CommandContext(cctx, "docker", args...) //nolint:gosec // validated docker argv
-	cmd.Stdin = nil
-	out, err := cmd.CombinedOutput()
+	res, err := runExec(ctx, execSpec{
+		name:     "docker",
+		args:     args,
+		combined: true,
+		timeout:  timeout,
+	})
 	if err != nil {
-		return string(out), fmt.Errorf("docker %s failed: %w", strings.Join(args[:min(2, len(args))], " "), err)
+		return string(res.stdout), fmt.Errorf("docker %s failed: %w", strings.Join(args[:min(2, len(args))], " "), err)
 	}
-	return string(out), nil
+	return string(res.stdout), nil
 }
 
 type dockerExecFn func(ctx context.Context, timeout time.Duration, args ...string) (string, error)
@@ -261,7 +261,7 @@ func waitHealthWithDocker(ctx context.Context, origin, name string, timeout time
 			return ctx.Err()
 		case <-timer.C:
 		}
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/health", nil)
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/health", http.NoBody)
 		resp, err := client.Do(req)
 		if err == nil {
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
@@ -285,7 +285,7 @@ func waitHealthWithDocker(ctx context.Context, origin, name string, timeout time
 }
 
 func smokeGet(ctx context.Context, client *http.Client, origin, path string, hdr map[string]string) (status int, respHdr http.Header, body []byte, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+path, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+path, http.NoBody)
 	if err != nil {
 		return 0, nil, nil, err
 	}
@@ -349,7 +349,7 @@ func assertSmokeHTTPContracts(ctx context.Context, origin string) error {
 		}
 	}
 	for _, method := range []string{http.MethodGet, http.MethodHead} {
-		req, _ := http.NewRequestWithContext(ctx, method, origin+"/mcp", nil)
+		req, _ := http.NewRequestWithContext(ctx, method, origin+"/mcp", http.NoBody)
 		req.Header.Set("Accept", "text/event-stream")
 		r, err := client.Do(req)
 		if err != nil {

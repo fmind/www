@@ -52,8 +52,9 @@ func TestOpsCommandDispatch(t *testing.T) {
 		{"www-ops", "image-smoke", "a", "b"},
 		{"www-ops", "analytics", "extra"},
 		{"www-ops", "assets-manifest", dir},
+		{"www-ops", "check-head", "extra"},
 		{"www-ops", "deploy", "only-one-arg"},
-		{"www-ops", "deploy", "--check-head", "extra"},
+		{"www-ops", "deploy", "--check-head"},
 		{"www-ops", "rollback"},
 		{"www-ops", "rollback", "a", "b"},
 		{"www-ops", "lighthouse"},
@@ -112,7 +113,7 @@ func TestOpsRepoChecksAndOfflineFailures(t *testing.T) {
 	t.Setenv("IMAGE_REF", "")
 	t.Setenv("PROJECT_ID", "INVALID PROJECT!")
 	offlineErrCases := [][]string{
-		{"www-ops", "deploy", "--check-head"},
+		{"www-ops", "check-head"},
 		{"www-ops", "deploy", "bad-ref", "bad-sha"},
 		{"www-ops", "rollback", "www-fmind-dev-00001"},
 		{"www-ops", "verify-deployment"},

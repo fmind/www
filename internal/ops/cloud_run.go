@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"regexp"
 	"strings"
 	"time"
@@ -253,25 +252,34 @@ func BuildRollbackCommand(revision string, t DeploymentTarget) ([]string, error)
 // CmdRunner abstracts subprocess execution for unit testing.
 type CmdRunner func(ctx context.Context, args []string) int
 
-func defaultCmdRunner(ctx context.Context, args []string) int {
-	cctx, cancel := context.WithTimeout(ctx, CommandTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(cctx, args[0], args[1:]...) //nolint:gosec // validated argv only
-	cmd.Stdin = nil
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	err := cmd.Run()
-	if errors.Is(cctx.Err(), context.DeadlineExceeded) {
-		fmt.Fprintf(os.Stderr, "deploy: %s timed out after %s\n", strings.Join(args[:min(4, len(args))], " "), CommandTimeout)
-		return TimeoutExit
+func streamCmdRunner(stdout, stderr io.Writer) CmdRunner {
+	if stdout == nil {
+		stdout = os.Stdout
 	}
-	if err != nil {
-		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
-			return exitErr.ExitCode()
+	if stderr == nil {
+		stderr = os.Stderr
+	}
+	return func(ctx context.Context, args []string) int {
+		res, err := runExec(ctx, execSpec{
+			name:    args[0],
+			args:    args[1:],
+			stdout:  stdout,
+			stderr:  stderr,
+			timeout: CommandTimeout,
+		})
+		if res.timedOut {
+			_, _ = fmt.Fprintf(stderr, "deploy: %s timed out after %s\n", strings.Join(args[:min(4, len(args))], " "), CommandTimeout)
+			return TimeoutExit
 		}
-		return 1
+		if err != nil {
+			return res.exitCode
+		}
+		return 0
 	}
-	return 0
+}
+
+func defaultCmdRunner(ctx context.Context, args []string) int {
+	return streamCmdRunner(os.Stdout, os.Stderr)(ctx, args)
 }
 
 func currentServingRevision(svc *CloudRunService) string {
@@ -322,11 +330,11 @@ func deployWithDeps(
 	probePublicFn func(context.Context) error,
 	stderr io.Writer,
 ) error {
-	if runner == nil {
-		runner = defaultCmdRunner
-	}
 	if stderr == nil {
 		stderr = os.Stderr
+	}
+	if runner == nil {
+		runner = streamCmdRunner(os.Stdout, stderr)
 	}
 	var rnd [6]byte
 	if _, err := rand.Read(rnd[:]); err != nil {
@@ -403,11 +411,11 @@ func rollbackWithDeps(
 	probePublicFn func(context.Context) error,
 	out io.Writer,
 ) error {
-	if runner == nil {
-		runner = defaultCmdRunner
-	}
 	if out == nil {
 		out = os.Stdout
+	}
+	if runner == nil {
+		runner = streamCmdRunner(out, os.Stderr)
 	}
 	cmd, err := BuildRollbackCommand(revision, target)
 	if err != nil {

@@ -102,12 +102,12 @@ esac
 	outDir := t.TempDir()
 	if err := ScanDeployedRevisions(t.Context(), target, outDir, func(context.Context, []string, bool, []string) (string, string, int, error) {
 		return "", "denied", 1, nil
-	}); err == nil || !strings.Contains(err.Error(), "denied") {
+	}, nil, nil); err == nil || !strings.Contains(err.Error(), "denied") {
 		t.Errorf("gcloud rc=1 = %v, want denied", err)
 	}
 	if err := ScanDeployedRevisions(t.Context(), target, outDir, func(context.Context, []string, bool, []string) (string, string, int, error) {
 		return "{bad", "", 0, nil
-	}); err == nil || !strings.Contains(err.Error(), "invalid") {
+	}, nil, nil); err == nil || !strings.Contains(err.Error(), "invalid") {
 		t.Errorf("invalid JSON from gcloud = %v, want invalid JSON error", err)
 	}
 	digest := "sha256:" + strings.Repeat("e", 64)
@@ -124,7 +124,7 @@ esac
 		default:
 			return "", "", 1, nil
 		}
-	}); err == nil || !strings.Contains(err.Error(), "check:image:digest") {
+	}, nil, nil); err == nil || !strings.Contains(err.Error(), "check:image:digest") {
 		t.Errorf("expected check:image:digest failure error, got %v", err)
 	}
 	// RunAnalytics validates date/window before invoking gcloud.
@@ -162,7 +162,7 @@ esac
 			return mustJSON(map[string]any{"status": map[string]any{"traffic": []any{map[string]any{"revisionName": "evil-1", "percent": 100}}}}), "", 0, nil
 		}
 		return "", "", 0, nil
-	}); err == nil || !strings.Contains(err.Error(), "does not match service pattern") {
+	}, nil, nil); err == nil || !strings.Contains(err.Error(), "does not match service pattern") {
 		t.Errorf("invalid revision name = %v, want service pattern error", err)
 	}
 	if err := ScanDeployedRevisions(t.Context(), target, outDir, func(_ context.Context, args []string, _ bool, _ []string) (string, string, int, error) {
@@ -176,7 +176,7 @@ esac
 		default:
 			return "", "", 0, nil
 		}
-	}); err == nil || !strings.Contains(err.Error(), "trivy failed") {
+	}, nil, nil); err == nil || !strings.Contains(err.Error(), "trivy failed") {
 		t.Errorf("trivy rc=1 = %v, want trivy failed", err)
 	}
 	// SmokeImage with fake docker runner failing at container run.

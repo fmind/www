@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -43,19 +42,19 @@ func sha256Hex(s string) string {
 }
 
 func gitBytes(ctx context.Context, stdin []byte, env []string, args ...string) ([]byte, error) {
-	cctx, cancel := context.WithTimeout(ctx, 120*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(cctx, "git", args...) //nolint:gosec // fixed git argv
-	cmd.Stdin = bytes.NewReader(stdin)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-	cmd.Env = append(cmd.Env, env...)
-	var out, errBuf bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &errBuf
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("git %s failed: %s", args[0], strings.TrimSpace(errBuf.String()))
+	fullEnv := append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	fullEnv = append(fullEnv, env...)
+	res, err := runExec(ctx, execSpec{
+		name:    "git",
+		args:    args,
+		env:     fullEnv,
+		stdin:   stdin,
+		timeout: 120 * time.Second,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("git %s failed: %s", args[0], strings.TrimSpace(string(res.stderr)))
 	}
-	return out.Bytes(), nil
+	return res.stdout, nil
 }
 
 func pruneOldDrafts(dir string, now time.Time) {
@@ -234,12 +233,14 @@ func loadExistingEditionState(newsRoot *os.Root, slug string) (base string, exis
 }
 
 func checkNewsTypos(ctx context.Context, filePath string) error {
-	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(cctx, "typos", filePath) //nolint:gosec // validated local edition path
-	out, err := cmd.CombinedOutput()
+	res, err := runExec(ctx, execSpec{
+		name:     "typos",
+		args:     []string{filePath},
+		combined: true,
+		timeout:  30 * time.Second,
+	})
 	if err != nil {
-		detail := strings.TrimSpace(string(out))
+		detail := strings.TrimSpace(string(res.stdout))
 		if detail != "" {
 			return fmt.Errorf("typos check failed: %s", safePreviewText(detail, 200))
 		}
@@ -309,7 +310,7 @@ func draftNewsWithRetriesFn(
 		}
 		safeErr := safePreviewText(verr.Error(), 200)
 		if attempt == newsWriterAttempts {
-			return "", site.NewsEdition{}, nil, false, fmt.Errorf("the writer's lines failed validation twice: %s", safeErr)
+			return "", site.NewsEdition{}, nil, false, fmt.Errorf("the writer's lines failed validation twice:\n<untrusted_draft_preview>\n%s\n</untrusted_draft_preview>", safeErr)
 		}
 		rejection = safeErr
 	}
