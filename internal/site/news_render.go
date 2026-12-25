@@ -78,13 +78,29 @@ func NewsArchiveSnapshot(editions []NewsEdition) NewsArchive {
 		URL:         SiteMetadata.SiteURL + "/news/",
 		FeedURL:     SiteMetadata.SiteURL + NewsFeedPath,
 		Updated:     UTCStamp(updated),
+		Total:       len(sums),
 		Editions:    sums,
 	}
 }
 
-// RenderNewsJSON renders the pretty-printed /api/news JSON document.
-func RenderNewsJSON(editions []NewsEdition) ([]byte, error) {
-	return marshalPrettyJSON(NewsArchiveSnapshot(editions))
+// RenderNewsArchiveJSON renders a prebuilt NewsArchive snapshot as pretty-printed JSON.
+func RenderNewsArchiveJSON(archive NewsArchive) ([]byte, error) {
+	return marshalPrettyJSON(archive)
+}
+
+// RenderNewsPageJSON renders one bounded page from archive with total, limit, and offset metadata.
+func RenderNewsPageJSON(archive NewsArchive, offset, limit int) ([]byte, error) {
+	total := len(archive.Editions)
+	pageEditions := []NewsEditionSummary{}
+	if offset < total {
+		pageEditions = archive.Editions[offset:min(offset+limit, total)]
+	}
+	page := archive
+	page.Total = total
+	page.Limit = new(limit)
+	page.Offset = new(offset)
+	page.Editions = pageEditions
+	return marshalPrettyJSON(page)
 }
 
 func editionHTML(ed NewsEdition) string {

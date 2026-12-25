@@ -36,7 +36,7 @@ func validatePromptArgs(name string, args map[string]string, meta promptMeta) er
 	return nil
 }
 
-func registerPromptsAndResources(ps *PortfolioServer, knownPrompts map[string]promptMeta, profileJSON string) {
+func registerPromptsAndResources(ps *PortfolioServer, knownPrompts map[string]promptMeta, profileJSON []byte) {
 	knownPrompts["assess_fit"] = promptMeta{required: []string{"brief"}, maxLens: map[string]int{"brief": BriefLimit}}
 	ps.prompts = append(ps.prompts, promptCard{
 		Name:        "assess_fit",
@@ -123,7 +123,7 @@ func registerPromptsAndResources(ps *PortfolioServer, knownPrompts map[string]pr
 				{
 					URI:      MCPProfileURI,
 					MIMEType: "application/json",
-					Text:     profileJSON,
+					Text:     string(profileJSON),
 				},
 			},
 		}, nil

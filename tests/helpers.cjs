@@ -7,9 +7,9 @@ const apiModelNames = [
   "Claude Haiku 5.5",
   "GPT-6 Luna",
   "Gemini 3.5 Flash-Lite",
-  "Gemini 3.8 Flash",
-  "Amazon Ergo 1.0",
-  "GPT-6.1 Terra",
+  ...(new Date().toISOString().slice(0, 10) > "2026-12-31"
+    ? ["Amazon Ergo 1.0", "GPT-6.1 Terra", "Gemini 3.8 Flash"]
+    : ["Gemini 3.8 Flash", "Amazon Ergo 1.0", "GPT-6.1 Terra"]),
   "Gemini 4 Hydrogen",
   "Claude Sonnet 5.5",
   "GPT-6.2 Sol",

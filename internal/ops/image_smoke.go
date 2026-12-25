@@ -185,6 +185,24 @@ func resolveLocalArchiveImageID(ctx context.Context, target string, dockerFn doc
 	return ParseImageID(idOut)
 }
 
+func platformEnv(platform string, base func(string) string) func(string) string {
+	return func(key string) string {
+		if key == "IMAGE_PLATFORM" {
+			return platform
+		}
+		return base(key)
+	}
+}
+
+func smokeImageForPlatform(ctx context.Context, target, platform string) error {
+	return smokeImageWithDeps(ctx, target, platformEnv(platform, os.Getenv), runDocker, func(cctx context.Context, origin, name string) error {
+		if err := waitHealthWithDocker(cctx, origin, name, 120*time.Second, runDocker); err != nil {
+			return err
+		}
+		return assertSmokeHTTPContracts(cctx, origin)
+	})
+}
+
 // SmokeImage loads or pulls an image, runs it read-only as nonroot, and asserts HTTP + MCP contracts.
 func SmokeImage(ctx context.Context, target string) error {
 	return smokeImageWithDeps(ctx, target, os.Getenv, runDocker, func(cctx context.Context, origin, name string) error {
@@ -347,6 +365,14 @@ func assertSmokeHTTPContracts(ctx context.Context, origin string) error {
 		if err != nil || st != http.StatusOK || hdr.Get("Content-Type") != "image/png" || hdr.Get("Content-Encoding") != "" || !bytes.HasPrefix(b, []byte("\x89PNG\r\n\x1a\n")) {
 			return fmt.Errorf("%s did not return an uncompressed PNG", p)
 		}
+	}
+	const fontPath = "/static/fonts/GoogleSans-Variable.woff2"
+	st, hdr, _, err := smokeGet(ctx, client, origin, fontPath, nil)
+	if err != nil {
+		return fmt.Errorf("%s request failed: %w", fontPath, err)
+	}
+	if st != http.StatusOK || !strings.HasPrefix(hdr.Get("Content-Type"), "font/woff2") {
+		return fmt.Errorf("%s did not return HTTP 200 font/woff2 (status=%d content-type=%q)", fontPath, st, hdr.Get("Content-Type"))
 	}
 	for _, method := range []string{http.MethodGet, http.MethodHead} {
 		req, _ := http.NewRequestWithContext(ctx, method, origin+"/mcp", http.NoBody)

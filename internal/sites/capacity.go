@@ -60,12 +60,8 @@ func FindQuantization(id string) Quantization {
 
 // WeightMemoryGB returns the published tensor weight memory in GB.
 func WeightMemoryGB(model FrontierModel, quant Quantization) float64 {
-	for _, pair := range model.CheckpointMemory {
-		if k, ok := pair[0].(string); ok && k == quant.ID {
-			if v, ok := pair[1].(float64); ok {
-				return v
-			}
-		}
+	if mem, ok := model.CheckpointMemory[quant.ID]; ok {
+		return mem
 	}
 	return model.ParametersB * quant.BytesPerParam
 }
@@ -78,25 +74,24 @@ func RequiredMemoryGB(model FrontierModel, quant Quantization, overheadPct float
 // NodesForModel computes minimum nodes per replica including TPU torus slice rounding.
 func NodesForModel(model FrontierModel, node GKENodePool, requiredMemory float64) int {
 	minimum := 1
-	for _, pair := range model.NodeMinimums {
-		if k, ok := pair[0].(string); ok && k == node.ID {
-			if v, ok := pair[1].(int); ok {
-				minimum = v
-				break
-			}
-		}
+	if v, ok := model.NodeMinimums[node.ID]; ok {
+		minimum = v
 	}
 	nodes := max(minimum, int(math.Ceil(requiredMemory/node.VRAMGB)))
-	if nodes > 1 && node.ID == "ct6e-standard-8t" {
-		return 1 << bits.Len(uint(nodes-1))
+	if nodes <= 1 {
+		return nodes
 	}
-	if nodes > 1 && node.ID == "tpu7x-standard-4t" {
+	switch node.SliceRule {
+	case "pow2":
+		return 1 << bits.Len(uint(nodes-1))
+	case "pow2-or-16x":
 		if nodes <= 16 {
 			return 1 << bits.Len(uint(nodes-1))
 		}
 		return int(math.Ceil(float64(nodes)/16)) * 16
+	default:
+		return nodes
 	}
-	return nodes
 }
 
 func hardwarePrecisionIssue(model FrontierModel, node GKENodePool, quant Quantization) string {
@@ -120,27 +115,22 @@ func hardwarePrecisionIssue(model FrontierModel, node GKENodePool, quant Quantiz
 			return fmt.Sprintf("The %s %s checkpoint is verified only on: %s", model.Name, prec, strings.Join(names, "; "))
 		}
 	}
-	if node.ID == "ct6e-standard-8t" && quant.ID != "fp16" {
-		return "Cloud TPU v6e Trillium requires a 16-bit BF16 checkpoint in this catalog; CUDA quantized formats are not supported on Trillium"
+	if len(node.AllowedQuantizations) > 0 && !slices.Contains(node.AllowedQuantizations, quant.ID) {
+		return node.QuantizationRestriction
 	}
-	if node.ID == "tpu7x-standard-4t" && quant.ID != "fp8" && quant.ID != "fp16" {
-		return "Cloud TPU7x Ironwood requires an FP8 or 16-bit BF16 checkpoint in this catalog; CUDA 4-bit formats are not supported on TPU"
+	if msg, blocked := node.PrecisionIssues[quant.ID]; blocked {
+		return msg
 	}
-	if quant.ID == "fp8" && node.ID == "a2-ultra-1g" {
-		return "A100 does not support the selected native FP8 W8A8 kernels; choose 16-bit or an Ada/Hopper/Blackwell GPU"
-	}
-	if quant.ID == "nvfp4" && node.ID != "g4-standard-48" && node.ID != "a4" {
+	if quant.ID == "nvfp4" && !node.SupportsNVFP4 {
 		return quant.Name + " requires Blackwell hardware in this conservative compatibility snapshot"
 	}
 	return ""
 }
 
 func topologyAndWorkloadIssue(inputs HostingInputs, model FrontierModel, node GKENodePool, quant Quantization, checkWorkload bool) string {
-	for _, pair := range model.NodeContextLimits {
-		id, ok1 := pair[0].(string)
-		limit, ok2 := pair[1].(int)
-		if checkWorkload && ok1 && ok2 && node.ID == id && inputs.InputTokensRequest+inputs.OutputTokensRequest > limit {
-			return fmt.Sprintf("The verified %s recipe on %s is limited to %s context tokens", model.Name, node.Name, FormatDecimal(float64(limit), 0))
+	if checkWorkload {
+		if lim, ok := model.NodeContextLimits[node.ID]; ok && inputs.InputTokensRequest+inputs.OutputTokensRequest > lim {
+			return fmt.Sprintf("The verified %s recipe on %s is limited to %s context tokens", model.Name, node.Name, FormatDecimal(float64(lim), 0))
 		}
 	}
 	required := RequiredMemoryGB(model, quant, inputs.MemoryOverheadPct)
@@ -148,8 +138,8 @@ func topologyAndWorkloadIssue(inputs HostingInputs, model FrontierModel, node GK
 	if nodes > 1 && !node.MultiHost {
 		return fmt.Sprintf("%s does not fit on one %s; this catalog does not support sharding across those nodes", model.Name, node.Name)
 	}
-	if node.ID == "ct6e-standard-8t" && nodes > 32 {
-		return model.Name + " exceeds the 256-chip Cloud TPU v6e Trillium pod limit"
+	if node.MaxPodNodes > 0 && nodes > node.MaxPodNodes {
+		return model.Name + " " + node.MaxPodMessage
 	}
 	if inputs.BillingPlan == BillingFlex && inputs.APIMode != APIModeBatch {
 		return "Flex-start queues bounded jobs and does not support this interactive serving comparison; select batch or reserved capacity"

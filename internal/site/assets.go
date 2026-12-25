@@ -512,7 +512,7 @@ func LoadApplicationAssets(staticDir string) (*ApplicationAssets, error) {
 	if err != nil {
 		return nil, err
 	}
-	fullCSS := versionedCSS + HighlightCSS()
+	fullCSS := versionedCSS
 	sum := sha256.Sum256([]byte(fullCSS))
 	return &ApplicationAssets{
 		RootFiles:        rootFiles,

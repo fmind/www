@@ -65,11 +65,20 @@ func TestOpsCommandDispatch(t *testing.T) {
 		{"www-ops", "news", "publish"},
 		{"www-ops", "--bogus"},
 		{"www-ops", "news", "--bogus"},
+		{"www-ops", "bad-cmd"},
+		{"www-ops", "news", "bad-sub"},
 	}
 	for _, argv := range badInvocations {
 		var stdout, stderr bytes.Buffer
 		if code := run(argv, &stdout, &stderr); code != 2 {
 			t.Errorf("run(%v) exit = %d, want 2 (stderr=%q)", argv, code, stderr.String())
+		}
+	}
+
+	for _, argv := range [][]string{{"www-ops"}, {"www-ops", "news"}} {
+		var stdout, stderr bytes.Buffer
+		if code := run(argv, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "USAGE:") {
+			t.Errorf("run(%v) exit = %d stdout=%q stderr=%q, want 0 with help", argv, code, stdout.String(), stderr.String())
 		}
 	}
 

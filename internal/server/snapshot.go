@@ -291,7 +291,7 @@ func serveSnapshot(w http.ResponseWriter, r *http.Request, snap Snapshot, conten
 	}
 	body := snap.Body
 	if len(snap.Brotli) > 0 || len(snap.Gzip) > 0 {
-		switch PreferredEncoding(r.Header.Get("Accept-Encoding")) {
+		switch PreferredEncoding(strings.Join(r.Header.Values("Accept-Encoding"), ",")) {
 		case "br":
 			if len(snap.Brotli) > 0 {
 				body = snap.Brotli
@@ -339,7 +339,7 @@ func SecurityPolicy() []byte {
 
 func compressBodyDynamic(h http.Header, r *http.Request, body []byte) ([]byte, *bytes.Buffer) {
 	if len(body) >= precompressMinBytes && h.Get("Content-Encoding") == "" {
-		if PreferredDynamicEncoding(r.Header.Get("Accept-Encoding")) == "gzip" {
+		if PreferredDynamicEncoding(strings.Join(r.Header.Values("Accept-Encoding"), ",")) == "gzip" {
 			cand := acquireGzipBuf()
 			if compressGzipInto(cand, body) {
 				h.Set("Content-Encoding", "gzip")
@@ -365,7 +365,7 @@ func writeCompressed(w http.ResponseWriter, r *http.Request, body []byte, conten
 	h.Set("Content-Length", strconv.Itoa(len(out)))
 	w.WriteHeader(status)
 	if r.Method != http.MethodHead {
-		_, _ = w.Write(out)
+		_, _ = w.Write(out) //nolint:gosec // G705: callers pass validated JSON, startup Markdown, or templ-autoescaped HTML with explicit Content-Type and nosniff
 	}
 }
 
@@ -421,7 +421,7 @@ func (cw *compressWriter) finish() {
 	h.Set("Content-Length", strconv.Itoa(len(body)))
 	cw.ResponseWriter.WriteHeader(cw.status)
 	if cw.req.Method != http.MethodHead && len(body) > 0 {
-		_, _ = io.Copy(cw.ResponseWriter, bytes.NewReader(body))
+		_, _ = cw.ResponseWriter.Write(body)
 	}
 }
 

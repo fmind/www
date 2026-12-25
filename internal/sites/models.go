@@ -1,7 +1,5 @@
 package sites
 
-import "strings"
-
 // APIMode selects the managed API pricing mode.
 type APIMode string
 
@@ -57,9 +55,9 @@ type FrontierModel struct {
 	DefaultQuantization    string              `json:"default_quantization"`
 	SupportedQuantizations []string            `json:"supported_quantizations"`
 	RequiredNodeIDs        []string            `json:"required_node_ids"`
-	NodeContextLimits      [][2]any            `json:"node_context_limits"`
-	CheckpointMemory       [][2]any            `json:"checkpoint_memory"`
-	NodeMinimums           [][2]any            `json:"node_minimums"`
+	NodeContextLimits      map[string]int      `json:"node_context_limits"`
+	CheckpointMemory       map[string]float64  `json:"checkpoint_memory"`
+	NodeMinimums           map[string]int      `json:"node_minimums"`
 	CheckpointURLs         [][2]string         `json:"checkpoint_urls"`
 	RecipeURL              string              `json:"recipe_url"`
 	QuantizationNodeIDs    []QuantizationNodes `json:"quantization_node_ids"`
@@ -73,20 +71,28 @@ type QuantizationNodes struct {
 
 // GKENodePool describes one GPU or Cloud TPU machine pool.
 type GKENodePool struct {
-	ID          string      `json:"id"`
-	Name        string      `json:"name"`
-	GPU         string      `json:"gpu"`
-	GPUCount    int         `json:"gpu_count"`
-	VRAMGB      float64     `json:"vram_gb"`
-	Prices      []NodePrice `json:"prices"`
-	Operational string      `json:"operational"`
-	MultiHost   bool        `json:"multi_host"`
+	ID                      string            `json:"id"`
+	Name                    string            `json:"name"`
+	GPU                     string            `json:"gpu"`
+	GPUCount                int               `json:"gpu_count"`
+	VRAMGB                  float64           `json:"vram_gb"`
+	Prices                  []NodePrice       `json:"prices"`
+	Operational             string            `json:"operational"`
+	MultiHost               bool              `json:"multi_host"`
+	ChipFamily              string            `json:"-"`
+	SliceRule               string            `json:"-"`
+	MaxPodNodes             int               `json:"-"`
+	MaxPodMessage           string            `json:"-"`
+	AllowedQuantizations    []string          `json:"-"`
+	QuantizationRestriction string            `json:"-"`
+	PrecisionIssues         map[string]string `json:"-"`
+	SupportsNVFP4           bool              `json:"-"`
 }
 
-// Chip returns "TPU" for Cloud TPU machines and "GPU" otherwise.
+// Chip returns the node's accelerator family ("TPU" or "GPU").
 func (n GKENodePool) Chip() string {
-	if strings.Contains(n.GPU, "TPU") {
-		return "TPU"
+	if n.ChipFamily != "" {
+		return n.ChipFamily
 	}
 	return "GPU"
 }

@@ -221,11 +221,12 @@ raw_args = true
 run = "go run ./cmd/www-ops deploy"
 
 [tasks.format]
-description = "Format Go, templ, OpenTofu, docs, and config files"
+description = "Format Go, templ, Python, OpenTofu, docs, and config files"
 run = [
   "templ fmt internal/templates",
   "templ generate",
   "golangci-lint fmt",
+  "ruff format scripts/",
   "tofu fmt -recursive infra",
   "dprint fmt --allow-no-files",
 ]
@@ -312,10 +313,16 @@ run = [
 ]
 
 [tasks.vuln]
-description = "Scan Go dependencies, stdlib, and mise npm tool locks for known vulnerabilities (requires network)"
+description = "Scan Go dependencies, stdlib, mise npm tool locks, and PEP 723 script locks for known vulnerabilities (requires network)"
 run = [
   "go run golang.org/x/vuln/cmd/govulncheck@{{vars.govulncheck_version}} ./...",
   "trivy fs --config trivy.yaml --severity HIGH,CRITICAL --scanners vuln .mise/locks",
+  # GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940): unfixed Pillow ImageMath DoS; unused by offline asset scripts.
+  # --ignore-until-fixed resumes failing automatically once upstream publishes a patched release.
+  "uv audit --preview-features audit-command --locked --ignore-until-fixed GHSA-rr9w-vmjp-9cg9 --script scripts/build_branding.py",
+  "uv audit --preview-features audit-command --locked --script scripts/build_fonts.py",
+  "uv audit --preview-features audit-command --locked --ignore-until-fixed GHSA-rr9w-vmjp-9cg9 --script scripts/build_images.py",
+  "uv audit --preview-features audit-command --locked --ignore-until-fixed GHSA-rr9w-vmjp-9cg9 --script scripts/build_portrait.py",
 ]
 
 [tasks.watch]

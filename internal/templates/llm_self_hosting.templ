@@ -167,12 +167,8 @@ templ hostingSetupAssumptions(view sites.LLMSelfHostingView) {
 				if view.SelectedQuant.ID == "nvfp4" {
 					{ " The economical NVFP4 checkpoint needs quality testing." }
 				}
-				for _, pair := range view.SelectedModel.NodeContextLimits {
-					if id, ok := pair[0].(string); ok && id == view.SelectedNode.ID {
-						if lim, ok2 := pair[1].(int); ok2 {
-							{ " The verified recipe caps this setup at " + sites.FormatDecimal(float64(lim), 0) + " context tokens; compare larger machines in advanced settings." }
-						}
-					}
+				if lim, ok := view.SelectedModel.NodeContextLimits[view.SelectedNode.ID]; ok {
+					{ " The verified recipe caps this setup at " + sites.FormatDecimal(float64(lim), 0) + " context tokens; compare larger machines in advanced settings." }
 				}
 				if view.Inputs.Mode == "simple" && view.SelectedQuant.ID != view.SelectedModel.DefaultQuantization {
 					{ " No machine on this pricing plan runs the default " + view.DefaultQuantShortName + " checkpoint, so this estimate uses " + view.SelectedQuantShortName + "." }

@@ -273,7 +273,7 @@ func BuildContextView(servers []string, requestsPerDay int, validation []string,
 		Validation:        slices.Clone(validation),
 		ScenarioURL:       site.SiteMetadata.SiteURL + MCPScenarioURL(chosenIDs, requestsPerDay),
 		SnapshotDate:      MCPContextSnapshotDate,
-		PriceDate:         ModelSnapshot,
+		PriceDate:         APIPriceSnapshot,
 		BenchmarkURL:      MCPBenchmarkTreeURL,
 	}
 }

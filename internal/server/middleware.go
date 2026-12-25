@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -33,15 +32,9 @@ const (
 
 var (
 	canonicalTarget = site.SiteMetadata.SiteURL
-	canonicalHost   = func() string {
-		u, _ := url.Parse(site.SiteMetadata.SiteURL)
-		if u == nil {
-			return "www.fmind.dev"
-		}
-		return strings.ToLower(u.Hostname())
-	}()
-	canonicalApex = strings.TrimPrefix(canonicalHost, "www.")
-	mtaSTSHost    = "mta-sts." + canonicalApex
+	canonicalHost   = site.CanonicalHost()
+	canonicalApex   = strings.TrimPrefix(canonicalHost, "www.")
+	mtaSTSHost      = "mta-sts." + canonicalApex
 
 	botTokens = []string{
 		"bot", "crawler", "spider", "slurp", "bingpreview", "facebookexternalhit", "linkedinbot",
@@ -159,17 +152,6 @@ func ensureVaryAcceptEncoding(h http.Header) {
 		}
 	}
 	h.Add("Vary", "Accept-Encoding")
-}
-
-func extractRequestHost(rawHost string) string {
-	h := strings.TrimSpace(rawHost)
-	if host, _, err := net.SplitHostPort(h); err == nil {
-		return strings.ToLower(strings.TrimRight(host, "."))
-	}
-	if strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
-		h = h[1 : len(h)-1]
-	}
-	return strings.ToLower(strings.TrimRight(h, "."))
 }
 
 func requestTraceID(h http.Header) string {
@@ -406,7 +388,7 @@ func (a *App) logPanic(r *http.Request, rec *statusRecorder, path string, pv any
 func (a *App) middleware(next func(http.ResponseWriter, *http.Request, requestMeta)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		nonce := generateNonce()
-		host := extractRequestHost(r.Host)
+		host := site.ExtractHost(r.Host)
 		if host == mtaSTSHost {
 			a.serveMTASTS(w, r, nonce)
 			return

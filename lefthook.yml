@@ -18,6 +18,10 @@ pre-commit:
       glob: "**/*.go"
       run: golangci-lint fmt -- {staged_files}
       stage_fixed: true
+    - name: format Python
+      glob: "scripts/**/*.py"
+      run: ruff format -- {staged_files}
+      stage_fixed: true
     - name: format OpenTofu
       glob: "infra/**/*.{tf,tofu,tfvars,tftest.hcl,tofutest.hcl}"
       run: tofu fmt -- {staged_files}

@@ -3,11 +3,14 @@ package site
 import (
 	"encoding/json/v2"
 	"fmt"
+	"net"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 )
 
 // Environment names the supported runtime modes.
@@ -131,4 +134,53 @@ func isASCIIDigits(s string) bool {
 		}
 	}
 	return true
+}
+
+var canonicalHost = func() string {
+	u, err := url.Parse(SiteMetadata.SiteURL)
+	if err != nil || u.Hostname() == "" {
+		return "www.fmind.dev"
+	}
+	return strings.ToLower(u.Hostname())
+}()
+
+// CanonicalHost returns the lowercase hostname of SiteMetadata.SiteURL.
+func CanonicalHost() string {
+	return canonicalHost
+}
+
+func parseHostIPv6(raw string) string {
+	addr, err := netip.ParseAddr(raw)
+	if err != nil || addr.Zone() != "" {
+		return ""
+	}
+	return strings.ToLower(addr.String())
+}
+
+// ExtractHost validates and normalizes an HTTP Host header to a lowercase host or IP literal.
+func ExtractHost(hostPort string) string {
+	h := strings.TrimSpace(hostPort)
+	if h == "" {
+		return ""
+	}
+	if host, port, err := net.SplitHostPort(h); err == nil {
+		p, perr := strconv.Atoi(port)
+		if perr != nil || p < 1 || p > 65535 || host == "" {
+			return ""
+		}
+		if strings.Contains(host, ":") {
+			return parseHostIPv6(host)
+		}
+		if strings.ContainsAny(host, "[]") {
+			return ""
+		}
+		return strings.ToLower(strings.TrimRight(host, "."))
+	}
+	if strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
+		return parseHostIPv6(h[1 : len(h)-1])
+	}
+	if strings.ContainsAny(h, ":[]") {
+		return ""
+	}
+	return strings.ToLower(strings.TrimRight(h, "."))
 }

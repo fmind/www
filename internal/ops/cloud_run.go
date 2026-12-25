@@ -193,10 +193,23 @@ func BuildRevisionJSONDescribeCommand(revision string, t DeploymentTarget) []str
 	}
 }
 
+// BuildTrivyImageGateCommand builds the direct Trivy HIGH/CRITICAL vuln+secret gate argv matching mise.toml trivy_image_gate.
+func BuildTrivyImageGateCommand(imageRef string) []string {
+	return []string{
+		"trivy", "image",
+		"--platform", "linux/amd64",
+		"--config", "trivy.yaml",
+		"--skip-dirs", "",
+		"--severity", "HIGH,CRITICAL",
+		"--scanners", "vuln,secret",
+		imageRef,
+	}
+}
+
 // BuildGateCommands returns the external digest gates CI runs before deployment.
 func BuildGateCommands(imageRef string) [][]string {
 	return [][]string{
-		{"mise", "run", "check:image:digest", imageRef},
+		BuildTrivyImageGateCommand(imageRef),
 	}
 }
 
@@ -298,13 +311,17 @@ func currentServingRevision(svc *CloudRunService) string {
 
 // Deploy runs gates, creates a no-traffic candidate, verifies it, promotes it, and verifies production.
 func Deploy(ctx context.Context, imageRef, commit string, target DeploymentTarget, runner CmdRunner, stderr io.Writer) error {
-	return deployWithDeps(ctx, imageRef, commit, target, runner, SmokeImage, DescribeService, Probe, ProbePublicOrigin, stderr)
+	amd64Smoke := func(cctx context.Context, ref string) error {
+		return smokeImageForPlatform(cctx, ref, "linux/amd64")
+	}
+	return deployWithDeps(ctx, imageRef, commit, target, runner, amd64Smoke, DescribeService, Probe, ProbePublicOrigin, stderr)
 }
 
 func runDeployGates(ctx context.Context, imageRef string, runner CmdRunner, smokeFn func(context.Context, string) error) error {
 	for _, gate := range BuildGateCommands(imageRef) {
 		if rc := runner(ctx, gate); rc != 0 {
-			return fmt.Errorf("image gate %s failed (exit %d); nothing was deployed", gate[2], rc)
+			label := strings.Join(gate[:min(2, len(gate))], " ")
+			return fmt.Errorf("image gate %s failed (exit %d); nothing was deployed", label, rc)
 		}
 	}
 	if smokeFn != nil {
@@ -336,7 +353,11 @@ func deployWithDeps(
 	if _, err := rand.Read(rnd[:]); err != nil {
 		return err
 	}
-	suffix := "manual-" + hex.EncodeToString(rnd[:])
+	prefix := "manual-"
+	if os.Getenv("GITHUB_ACTIONS") == "true" {
+		prefix = "ci-"
+	}
+	suffix := prefix + hex.EncodeToString(rnd[:])
 	commands, err := BuildDeployCommands(imageRef, commit, target, suffix)
 	if err != nil {
 		return err
@@ -434,7 +455,7 @@ func rollbackWithDeps(
 			return fmt.Errorf("revision %s image is invalid: %w", revision, err)
 		}
 	}
-	if err := checkRevisionScalingAnnotations(revDoc.Metadata.Annotations); err != nil {
+	if err := checkRollbackRevisionScalingAnnotations(revDoc.Metadata.Annotations); err != nil {
 		return err
 	}
 	if rc := runner(ctx, cmd); rc != 0 {

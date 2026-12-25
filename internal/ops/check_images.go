@@ -110,6 +110,7 @@ func scanArticleImageTree(rootDir string) (sources, targets map[string]string, e
 	allowedMedia := append(slices.Clone(site.SourceExtensions), ".mp4")
 	sources = map[string]string{}
 	targets = map[string]string{}
+	seenStems := map[string]string{}
 	err = filepath.WalkDir(rootDir, func(full string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -134,6 +135,11 @@ func scanArticleImageTree(rootDir string) (sources, targets map[string]string, e
 		}
 		if slices.Contains(site.SourceExtensions, ext) {
 			if isSourceImage(rel) {
+				stemKey := strings.ToLower(path.Dir(rel) + "/" + strings.TrimSuffix(path.Base(rel), path.Ext(rel)))
+				if prev, exists := seenStems[stemKey]; exists {
+					return fmt.Errorf("case-insensitive source stem collision between %q and %q", prev, rel)
+				}
+				seenStems[stemKey] = rel
 				sources[rel] = full
 			} else {
 				targets[rel] = full

@@ -6,13 +6,8 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
-	"net/netip"
-	"net/url"
 	"slices"
-	"strconv"
-	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -69,7 +64,7 @@ type resourceCard struct {
 	MIMEType    string `json:"mimeType"`
 }
 
-func buildArticleResults(articles []site.ArticleSummary, publications []site.Article, markdownBySlug map[string]string) map[string]ArticleResult {
+func buildArticleResults(articles []site.ArticleSummary, publications []site.Article) map[string]ArticleResult {
 	summariesBySlug := make(map[string]site.ArticleSummary, len(articles))
 	for _, s := range articles {
 		summariesBySlug[s.Slug] = s
@@ -86,27 +81,21 @@ func buildArticleResults(articles []site.ArticleSummary, publications []site.Art
 		results[a.Slug] = ArticleResult{
 			Article:      summary,
 			CanonicalURL: a.URL,
-			Markdown:     markdownBySlug[a.Slug],
 			Sections:     site.ArticleSections(a),
 		}
 	}
 	return results
 }
 
-func buildNewsResults(news []site.NewsEdition, newsMarkdownBySlug map[string]string) ([]site.NewsEditionSummary, map[string]NewsResult) {
+func buildNewsResults(news []site.NewsEdition) ([]site.NewsEditionSummary, map[string]NewsResult) {
 	summaries := make([]site.NewsEditionSummary, len(news))
 	results := make(map[string]NewsResult, len(news))
 	for i, ed := range news {
 		summary := ed.Summary(nil)
 		summaries[i] = summary
-		md := newsMarkdownBySlug[ed.Slug]
-		if md == "" {
-			md = site.RenderNewsMarkdown(ed)
-		}
 		results[ed.Slug] = NewsResult{
 			Edition:      summary,
 			CanonicalURL: ed.URL(),
-			Markdown:     md,
 		}
 	}
 	return summaries, results
@@ -151,16 +140,16 @@ func NewPortfolioServer(
 	articles []site.ArticleSummary,
 	index *site.SearchIndex,
 	publications []site.Article,
-	markdownBySlug map[string]string,
+	articleMarkdown func(slug string) (string, bool),
 	news []site.NewsEdition,
-	newsMarkdownBySlug map[string]string,
+	newsMarkdown func(slug string) (string, bool),
 	profileJSONBytes []byte,
 ) *PortfolioServer {
 	if version == "" {
 		version = "dev"
 	}
-	articleResults := buildArticleResults(articles, publications, markdownBySlug)
-	newsSummaries, newsResults := buildNewsResults(news, newsMarkdownBySlug)
+	articleResults := buildArticleResults(articles, publications)
+	newsSummaries, newsResults := buildNewsResults(news)
 
 	srv := mcp.NewServer(
 		&mcp.Implementation{
@@ -190,10 +179,10 @@ func NewPortfolioServer(
 	knownPrompts := map[string]promptMeta{}
 
 	registerPortfolioTools(ps, knownTools, articles, index)
-	registerArticleTools(ps, knownTools, articleResults)
-	registerNewsTools(ps, knownTools, news, newsSummaries, newsResults)
+	registerArticleTools(ps, knownTools, articleResults, articleMarkdown)
+	registerNewsTools(ps, knownTools, news, newsSummaries, newsResults, newsMarkdown)
 	registerCalculatorTools(ps, knownTools)
-	registerPromptsAndResources(ps, knownPrompts, string(profileJSONBytes))
+	registerPromptsAndResources(ps, knownPrompts, profileJSONBytes)
 
 	srv.AddReceivingMiddleware(invalidParamsMiddleware(knownTools, knownPrompts))
 
@@ -255,13 +244,7 @@ func (p *PortfolioServer) RenderServerCard() ([]byte, error) {
 
 // NewHTTPHandler serves stateless JSON Streamable HTTP MCP requests restricted to POST and allowed hosts/origins.
 func (p *PortfolioServer) NewHTTPHandler(logger *slog.Logger) http.Handler {
-	publicURL, _ := url.Parse(site.SiteMetadata.SiteURL)
-	publicHost := "www.fmind.dev"
-	if publicURL != nil && publicURL.Hostname() != "" {
-		publicHost = strings.ToLower(publicURL.Hostname())
-	}
-
-	allowedHosts := []string{publicHost, "localhost", "127.0.0.1", "::1"}
+	allowedHosts := []string{site.CanonicalHost(), "localhost", "127.0.0.1", "::1"}
 	cop := http.NewCrossOriginProtection()
 
 	sdkHandler := mcp.NewStreamableHTTPHandler(
@@ -298,44 +281,9 @@ func (p *PortfolioServer) NewHTTPHandler(logger *slog.Logger) http.Handler {
 }
 
 func isAllowedHost(hostHeader string, allowed []string) bool {
-	host := extractHost(hostHeader)
+	host := site.ExtractHost(hostHeader)
 	if host == "" {
 		return false
 	}
 	return slices.Contains(allowed, host)
-}
-
-func parseHostIPv6(raw string) string {
-	addr, err := netip.ParseAddr(raw)
-	if err != nil || addr.Zone() != "" {
-		return ""
-	}
-	return strings.ToLower(addr.String())
-}
-
-func extractHost(hostPort string) string {
-	h := strings.TrimSpace(hostPort)
-	if h == "" {
-		return ""
-	}
-	if host, port, err := net.SplitHostPort(h); err == nil {
-		p, perr := strconv.Atoi(port)
-		if perr != nil || p < 1 || p > 65535 || host == "" {
-			return ""
-		}
-		if strings.Contains(host, ":") {
-			return parseHostIPv6(host)
-		}
-		if strings.ContainsAny(host, "[]") {
-			return ""
-		}
-		return strings.ToLower(strings.TrimRight(host, "."))
-	}
-	if strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
-		return parseHostIPv6(h[1 : len(h)-1])
-	}
-	if strings.ContainsAny(h, ":[]") {
-		return ""
-	}
-	return strings.ToLower(strings.TrimRight(h, "."))
 }

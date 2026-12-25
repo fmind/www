@@ -122,7 +122,7 @@ func scanSingleRevision(ctx context.Context, rev, outputDir string, t Deployment
 	if eRC != 0 {
 		return "", false, fmt.Errorf("failed to generate advisory evidence for %s: %s", digest, strings.TrimSpace(eErr))
 	}
-	_, _, gRC, err := runner(ctx, []string{"mise", "run", "check:image:digest", digest}, false, nil)
+	_, _, gRC, err := runner(ctx, BuildTrivyImageGateCommand(digest), false, nil)
 	if err != nil {
 		return "", false, err
 	}
@@ -176,7 +176,7 @@ func ScanDeployedRevisions(ctx context.Context, t DeploymentTarget, outputDir st
 		}
 	}
 	if gateFailed {
-		return errors.New("one or more serving revisions failed check:image:digest")
+		return errors.New("one or more serving revisions failed trivy image gate")
 	}
 	return nil
 }

@@ -165,6 +165,9 @@ type NewsArchive struct {
 	URL         string               `json:"url"`
 	FeedURL     string               `json:"feed_url"`
 	Updated     string               `json:"updated"`
+	Total       int                  `json:"total"`
+	Limit       *int                 `json:"limit,omitempty"`
+	Offset      *int                 `json:"offset,omitempty"`
 	Editions    []NewsEditionSummary `json:"editions"`
 }
 

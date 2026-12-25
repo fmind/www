@@ -32,6 +32,7 @@ type publications struct {
 	skillBody         Snapshot
 	skillIndex        Snapshot
 	rootFiles         map[string]Snapshot
+	newsArchive       site.NewsArchive
 	newsAPI           Snapshot
 	newsSchema        Snapshot
 	newsIndexMarkdown Snapshot
@@ -65,7 +66,6 @@ type pageCatalog struct {
 	newsIndex         site.NewsIndex
 	editions          map[string]site.NewsEdition
 	editionMeta       map[string]site.PageMetadata
-	editionSD         map[string]templates.SafeJSONLD
 	editionNeighbours map[string]site.EditionNeighbours
 	articleMeta       map[string]site.PageMetadata
 	articleSD         map[string]templates.SafeJSONLD
@@ -191,16 +191,15 @@ func New(cfg site.Config, opts Options) (*App, error) {
 	})
 
 	bw := brotli.NewWriterLevel(io.Discard, compressionQualityBrotli)
-	var built builtPublications
+	var pub publications
 	if err := timed("publications", func() error {
 		var err error
-		built, err = buildPublications(assets, staticDir, publicArticles, pageArticles, summaries, editions, bw)
+		pub, err = buildPublications(assets, staticDir, publicArticles, pageArticles, summaries, editions, bw)
 		return err
 	}); err != nil {
 		_ = staticRoot.Close()
 		return nil, fmt.Errorf("build publications: %w", err)
 	}
-	pub := built.pub
 	for i := range editions {
 		editions[i].Source = ""
 	}
@@ -219,14 +218,28 @@ func New(cfg site.Config, opts Options) (*App, error) {
 	var mcpSrv *mcpserver.PortfolioServer
 	var mcpHandler http.Handler
 	if err := timed("mcp", func() error {
+		articleMD := func(slug string) (string, bool) {
+			snap, ok := pub.markdownSnapshots[slug]
+			if !ok {
+				return "", false
+			}
+			return string(snap.Body), true
+		}
+		newsMD := func(slug string) (string, bool) {
+			snap, ok := pub.newsMarkdown[slug]
+			if !ok {
+				return "", false
+			}
+			return string(snap.Body), true
+		}
 		mcpSrv = mcpserver.NewPortfolioServer(
 			version,
 			summaries,
 			publicSearch,
 			publicArticles,
-			built.markdownBySlug,
+			articleMD,
 			editions,
-			built.newsMarkdownBySlug,
+			newsMD,
 			pub.profile.Body,
 		)
 		cardBytes, err := mcpSrv.RenderServerCard()
@@ -284,12 +297,6 @@ func (a *App) Handler() http.Handler {
 	return a.middleware(a.routeRequest)
 }
 
-type builtPublications struct {
-	pub                publications
-	markdownBySlug     map[string]string
-	newsMarkdownBySlug map[string]string
-}
-
 func buildPublications(
 	assets *site.ApplicationAssets,
 	staticDir string,
@@ -298,7 +305,7 @@ func buildPublications(
 	summaries []site.ArticleSummary,
 	editions []site.NewsEdition,
 	bw *brotli.Writer,
-) (builtPublications, error) {
+) (publications, error) {
 	mdBySlug := site.ArticleMarkdownIndex(pageArticles)
 	mdSnaps := make(map[string]Snapshot, len(mdBySlug))
 	for slug, text := range mdBySlug {
@@ -317,32 +324,33 @@ func buildPublications(
 	llms := site.RenderLLMSTxt(publicArticles)
 	profileBytes, err := site.RenderProfileJSON(summaries)
 	if err != nil {
-		return builtPublications{}, err
+		return publications{}, err
 	}
 	profileSchema, err := site.RenderProfileSchema()
 	if err != nil {
-		return builtPublications{}, err
+		return publications{}, err
 	}
 	homeMD := site.RenderHomeMarkdown(summaries)
 	apiCatalog, err := site.RenderAPICatalog()
 	if err != nil {
-		return builtPublications{}, err
+		return publications{}, err
 	}
 	skillBody, skillIndex, err := site.PublicSkill()
 	if err != nil {
-		return builtPublications{}, err
+		return publications{}, err
 	}
-	newsAPI, err := site.RenderNewsJSON(editions)
+	newsArchive := site.NewsArchiveSnapshot(editions)
+	newsAPI, err := site.RenderNewsArchiveJSON(newsArchive)
 	if err != nil {
-		return builtPublications{}, err
+		return publications{}, err
 	}
 	newsSchema, err := site.RenderNewsSchema()
 	if err != nil {
-		return builtPublications{}, err
+		return publications{}, err
 	}
 	contactCard, err := site.RenderContactCard(staticDir)
 	if err != nil {
-		return builtPublications{}, err
+		return publications{}, err
 	}
 
 	rootFiles := make(map[string]Snapshot, len(assets.RootFiles))
@@ -350,39 +358,33 @@ func buildPublications(
 		rootFiles[p] = newSnapshotWithBrotli(rf.Body, "", strings.HasPrefix(rf.ContentType, "text/"), bw)
 	}
 
-	newsMDBySlug := make(map[string]string, len(editions))
 	newsMDSnaps := make(map[string]Snapshot, len(editions))
 	for _, ed := range editions {
-		text := site.RenderNewsMarkdown(ed)
-		newsMDBySlug[ed.Slug] = text
-		newsMDSnaps[ed.Slug] = newSnapshotWithBrotli([]byte(text), "", false, nil)
+		newsMDSnaps[ed.Slug] = newSnapshotWithBrotli([]byte(site.RenderNewsMarkdown(ed)), "", false, nil)
 	}
 
-	return builtPublications{
-		pub: publications{
-			related:           site.RelatedArticleIndex(pageArticles),
-			markdownSnapshots: mdSnaps,
-			profile:           newSnapshotWithBrotli(profileBytes, "", true, bw),
-			profileSchema:     newSnapshotWithBrotli(profileSchema, "", true, bw),
-			feed:              newSnapshotWithBrotli([]byte(site.RenderAtomFeed(publicArticles)), "", true, bw),
-			sitemap:           newSnapshotWithBrotli([]byte(site.RenderSitemap(publicArticles, newsModified)), "", true, bw),
-			llmsIndex:         newSnapshotWithBrotli([]byte(llms), "", true, bw),
-			llmsFull:          newSnapshotWithBrotli([]byte(site.RenderLLMSFull(llms, publicArticles, mdBySlug)), "", true, bw),
-			homeMarkdown:      newSnapshotWithBrotli(homeMD, "", false, nil),
-			apiCatalog:        newSnapshotWithBrotli(apiCatalog, "", true, bw),
-			skillBody:         newSnapshotWithBrotli(skillBody, "", true, bw),
-			skillIndex:        newSnapshotWithBrotli(skillIndex, "", true, bw),
-			rootFiles:         rootFiles,
-			newsAPI:           newSnapshotWithBrotli(newsAPI, "", true, bw),
-			newsSchema:        newSnapshotWithBrotli(newsSchema, "", true, bw),
-			newsIndexMarkdown: newSnapshotWithBrotli([]byte(site.RenderNewsIndexMarkdown(editions)), "", false, nil),
-			newsMarkdown:      newsMDSnaps,
-			newsFeed:          newSnapshotWithBrotli([]byte(site.RenderNewsFeed(editions)), "", true, bw),
-			stylesheet:        newSnapshotWithBrotli([]byte(assets.Stylesheet), `W/"`+assets.StylesheetDigest+`"`, true, bw),
-			contactCard:       newSnapshotWithBrotli(contactCard, "", true, bw),
-		},
-		markdownBySlug:     mdBySlug,
-		newsMarkdownBySlug: newsMDBySlug,
+	return publications{
+		related:           site.RelatedArticleIndex(pageArticles),
+		markdownSnapshots: mdSnaps,
+		profile:           newSnapshotWithBrotli(profileBytes, "", true, bw),
+		profileSchema:     newSnapshotWithBrotli(profileSchema, "", true, bw),
+		feed:              newSnapshotWithBrotli([]byte(site.RenderAtomFeed(publicArticles)), "", true, bw),
+		sitemap:           newSnapshotWithBrotli([]byte(site.RenderSitemap(publicArticles, newsModified)), "", true, bw),
+		llmsIndex:         newSnapshotWithBrotli([]byte(llms), "", true, bw),
+		llmsFull:          newSnapshotWithBrotli([]byte(site.RenderLLMSFull(llms, publicArticles, mdBySlug)), "", false, nil),
+		homeMarkdown:      newSnapshotWithBrotli(homeMD, "", false, nil),
+		apiCatalog:        newSnapshotWithBrotli(apiCatalog, "", true, bw),
+		skillBody:         newSnapshotWithBrotli(skillBody, "", true, bw),
+		skillIndex:        newSnapshotWithBrotli(skillIndex, "", true, bw),
+		rootFiles:         rootFiles,
+		newsArchive:       newsArchive,
+		newsAPI:           newSnapshotWithBrotli(newsAPI, "", false, nil),
+		newsSchema:        newSnapshotWithBrotli(newsSchema, "", true, bw),
+		newsIndexMarkdown: newSnapshotWithBrotli([]byte(site.RenderNewsIndexMarkdown(editions)), "", false, nil),
+		newsMarkdown:      newsMDSnaps,
+		newsFeed:          newSnapshotWithBrotli([]byte(site.RenderNewsFeed(editions)), "", true, bw),
+		stylesheet:        newSnapshotWithBrotli([]byte(assets.Stylesheet), `W/"`+assets.StylesheetDigest+`"`, true, bw),
+		contactCard:       newSnapshotWithBrotli(contactCard, "", true, bw),
 	}, nil
 }
 
@@ -415,11 +417,9 @@ func buildPagesAndRenderer(
 
 	editionsMap := make(map[string]site.NewsEdition, len(editions))
 	editionMeta := make(map[string]site.PageMetadata, len(editions))
-	editionSD := make(map[string]templates.SafeJSONLD, len(editions))
 	for _, ed := range editions {
 		editionsMap[ed.Slug] = ed
 		editionMeta[ed.Slug] = site.NewsEditionMetadata(ed)
-		editionSD[ed.Slug] = templates.SafeJSONLD{}
 	}
 
 	articleMeta := make(map[string]site.PageMetadata, len(pageArticles))
@@ -503,7 +503,6 @@ func buildPagesAndRenderer(
 		newsIndex:         site.SplitNewsIndex(editions),
 		editions:          editionsMap,
 		editionMeta:       editionMeta,
-		editionSD:         editionSD,
 		editionNeighbours: site.AdjacentEditions(editions),
 		articleMeta:       articleMeta,
 		articleSD:         articleSD,

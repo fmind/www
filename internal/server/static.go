@@ -9,6 +9,33 @@ import (
 	"time"
 )
 
+var staticMIMEFallbacks = map[string]string{
+	".woff2": "font/woff2",
+	".mp4":   "video/mp4",
+	".webp":  "image/webp",
+	".svg":   "image/svg+xml",
+	".ico":   "image/x-icon",
+	".png":   "image/png",
+	".jpg":   "image/jpeg",
+	".jpeg":  "image/jpeg",
+	".avif":  "image/avif",
+}
+
+func staticContentType(ext string) string {
+	lower := strings.ToLower(ext)
+	contentType := mime.TypeByExtension(lower)
+	if contentType == "" {
+		contentType = staticMIMEFallbacks[lower]
+	}
+	if contentType == "" {
+		return "application/octet-stream"
+	}
+	if strings.HasPrefix(contentType, "text/") && !strings.Contains(strings.ToLower(contentType), "charset=") {
+		contentType += "; charset=utf-8"
+	}
+	return contentType
+}
+
 func (a *App) serveStaticAsset(w http.ResponseWriter, r *http.Request, rawAssetPath string) {
 	rel := strings.TrimPrefix(rawAssetPath, "/")
 	assetURL := "/static/" + rel
@@ -59,12 +86,7 @@ func (a *App) serveStaticAsset(w http.ResponseWriter, r *http.Request, rawAssetP
 		return
 	}
 
-	contentType := mime.TypeByExtension(strings.ToLower(filepath.Ext(rel)))
-	if contentType == "" {
-		contentType = "application/octet-stream"
-	} else if strings.HasPrefix(contentType, "text/") && !strings.Contains(strings.ToLower(contentType), "charset=") {
-		contentType += "; charset=utf-8"
-	}
+	contentType := staticContentType(filepath.Ext(rel))
 	h := w.Header()
 	h.Set("Cache-Control", cacheControl)
 	h.Set("ETag", etag)

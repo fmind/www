@@ -58,8 +58,21 @@ func getTestServer(t *testing.T) (*PortfolioServer, http.Handler) {
 			return
 		}
 		mdBySlug := site.ArticleMarkdownIndex(col.All)
+		newsMDBySlug := make(map[string]string, len(editions))
+		for _, ed := range editions {
+			newsMDBySlug[ed.Slug] = site.RenderNewsMarkdown(ed)
+		}
 		idx := site.NewSearchIndex(publicArticles)
-		mcpSrv = NewPortfolioServer("3.0.0", summaries, idx, publicArticles, mdBySlug, editions, nil, profileJSON)
+		mcpSrv = NewPortfolioServer(
+			"3.0.0",
+			summaries,
+			idx,
+			publicArticles,
+			func(slug string) (string, bool) { md, ok := mdBySlug[slug]; return md, ok },
+			editions,
+			func(slug string) (string, bool) { md, ok := newsMDBySlug[slug]; return md, ok },
+			profileJSON,
+		)
 		mcpH = mcpSrv.NewHTTPHandler(nil)
 		if len(publicArticles) > 0 {
 			mcpArtSlug = publicArticles[0].Slug
@@ -324,6 +337,14 @@ func TestAllToolsAndPromptsHappyPath(t *testing.T) {
 		}
 		if res["structuredContent"] == nil {
 			t.Errorf("tool %s missing structuredContent", tc.name)
+			continue
+		}
+		if tc.name == "get_article" || tc.name == "get_news" {
+			sc, ok := res["structuredContent"].(map[string]any)
+			md, isStr := sc["markdown"].(string)
+			if !ok || !isStr || strings.TrimSpace(md) == "" {
+				t.Errorf("tool %s missing non-empty markdown in structuredContent: %v", tc.name, res["structuredContent"])
+			}
 		}
 	}
 
@@ -422,15 +443,15 @@ func TestMCPToolFiltersErrorsAndHostHelpers(t *testing.T) {
 	if !isAllowedHost("[::1]:8080", []string{"::1"}) || !isAllowedHost("[::1]", []string{"::1"}) {
 		t.Error("IPv6 loopback host should match")
 	}
-	if got := extractHost("[::1]:8080"); got != "::1" {
-		t.Errorf("extractHost([::1]:8080) = %q, want ::1", got)
+	if got := site.ExtractHost("[::1]:8080"); got != "::1" {
+		t.Errorf("site.ExtractHost([::1]:8080) = %q, want ::1", got)
 	}
-	if got := extractHost("LOCALHOST:8080"); got != "localhost" {
-		t.Errorf("extractHost(LOCALHOST:8080) = %q, want localhost", got)
+	if got := site.ExtractHost("LOCALHOST:8080"); got != "localhost" {
+		t.Errorf("site.ExtractHost(LOCALHOST:8080) = %q, want localhost", got)
 	}
 	for _, badHost := range []string{"[bad", "[::1]evil", "www.fmind.dev:garbage", "www.fmind.dev:1:2", "www.fmind.dev:99999"} {
-		if got := extractHost(badHost); got != "" {
-			t.Errorf("extractHost(%q) = %q, want empty (fail closed)", badHost, got)
+		if got := site.ExtractHost(badHost); got != "" {
+			t.Errorf("site.ExtractHost(%q) = %q, want empty (fail closed)", badHost, got)
 		}
 		if isAllowedHost(badHost, []string{"www.fmind.dev", "::1"}) {
 			t.Errorf("malformed host %q must be rejected", badHost)

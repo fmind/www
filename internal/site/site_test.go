@@ -291,9 +291,9 @@ func TestPublicationsAndSchemaValidation(t *testing.T) {
 	}
 	validateAgainstSchema(t, profileJSON, profileSchemaJSON)
 
-	newsJSON, err := RenderNewsJSON(editions)
+	newsJSON, err := RenderNewsArchiveJSON(NewsArchiveSnapshot(editions))
 	if err != nil {
-		t.Fatalf("RenderNewsJSON: %v", err)
+		t.Fatalf("RenderNewsArchiveJSON: %v", err)
 	}
 	newsSchemaJSON, err := RenderNewsSchema()
 	if err != nil {
@@ -365,6 +365,50 @@ func TestPrefersMarkdown(t *testing.T) {
 	for _, tc := range cases {
 		if got := PrefersMarkdown(tc.accept); got != tc.want {
 			t.Errorf("PrefersMarkdown(%q) = %v, want %v", tc.accept, got, tc.want)
+		}
+	}
+}
+
+func TestCSSParityChromaAndBrandColors(t *testing.T) {
+	t.Parallel()
+	cssBytes, err := os.ReadFile(filepath.Join(repoRoot(t), "assets/css/input.css"))
+	if err != nil {
+		t.Fatalf("read assets/css/input.css: %v", err)
+	}
+	cssText := string(cssBytes)
+
+	classPat := regexp.MustCompile(`\.chroma\s+\.([a-z0-9]+)\b`)
+	inCSS := map[string]struct{}{}
+	for _, m := range classPat.FindAllStringSubmatch(cssText, -1) {
+		if m[1] == "line" {
+			continue
+		}
+		inCSS[m[1]] = struct{}{}
+	}
+	for cls := range styledClasses {
+		if _, ok := inCSS[cls]; !ok {
+			t.Errorf("styledClasses entry %q missing from assets/css/input.css", cls)
+		}
+	}
+	for cls := range inCSS {
+		if _, ok := styledClasses[cls]; !ok {
+			t.Errorf("assets/css/input.css .chroma .%s missing from styledClasses", cls)
+		}
+	}
+
+	companyPat := regexp.MustCompile(`\[data-company='([^']+)'\]\s*\{\s*border-left-color:\s*(#[0-9a-fA-F]{6});`)
+	companyColors := map[string]string{}
+	for _, m := range companyPat.FindAllStringSubmatch(cssText, -1) {
+		companyColors[m[1]] = strings.ToLower(m[2])
+	}
+	for _, exp := range Experiences {
+		got, ok := companyColors[exp.Company]
+		if !ok {
+			t.Errorf("company %q missing [data-company] rule in assets/css/input.css", exp.Company)
+			continue
+		}
+		if !strings.EqualFold(got, exp.BrandColor) {
+			t.Errorf("company %q brand color in CSS = %s, want %s", exp.Company, got, strings.ToLower(exp.BrandColor))
 		}
 	}
 }

@@ -506,3 +506,199 @@ func TestQuantizationNodesJSONTags(t *testing.T) {
 		t.Fatalf("unexpected PascalCase quantization_node_ids keys in %s", out)
 	}
 }
+
+func TestAPIRolloverOrdering(t *testing.T) {
+	t.Parallel()
+	pre := []string{
+		"Claude Haiku 5.5",
+		"GPT-6 Luna",
+		"Gemini 3.5 Flash-Lite",
+		"Gemini 3.8 Flash",
+		"Amazon Ergo 1.0",
+		"GPT-6.1 Terra",
+		"Gemini 4 Hydrogen",
+		"Claude Sonnet 5.5",
+		"GPT-6.2 Sol",
+		"Gemini 4 Neon",
+		"Gemini 4 Carbon",
+		"Claude Opus 5.5",
+		"Claude Fable 5.2",
+		"GPT-6.2 Astra",
+	}
+	post := []string{
+		"Claude Haiku 5.5",
+		"GPT-6 Luna",
+		"Gemini 3.5 Flash-Lite",
+		"Amazon Ergo 1.0",
+		"GPT-6.1 Terra",
+		"Gemini 3.8 Flash",
+		"Gemini 4 Hydrogen",
+		"Claude Sonnet 5.5",
+		"GPT-6.2 Sol",
+		"Gemini 4 Neon",
+		"Gemini 4 Carbon",
+		"Claude Opus 5.5",
+		"Claude Fable 5.2",
+		"GPT-6.2 Astra",
+	}
+	for _, tc := range []struct {
+		name string
+		now  time.Time
+		want []string
+	}{
+		{"2026-12-31", time.Date(2026, 12, 31, 23, 59, 0, 0, time.UTC), pre},
+		{"2027-01-01", time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC), post},
+	} {
+		hosting := BuildLLMSelfHostingView(Query{"mode": {"simple"}, "preset": {"department"}}, tc.now)
+		gotHosting := make([]string, len(hosting.SortedAPIs))
+		for i, row := range hosting.SortedAPIs {
+			gotHosting[i] = row.Baseline.Name
+		}
+		if diff := cmp.Diff(tc.want, gotHosting); diff != "" {
+			t.Errorf("%s BuildLLMSelfHostingView API order mismatch (-want +got):\n%s", tc.name, diff)
+		}
+		ctxView := BuildContextView(MCPServerIDs, MCPDefaultRequests, nil, tc.now)
+		gotCtx := make([]string, len(ctxView.Models))
+		for i, row := range ctxView.Models {
+			gotCtx[i] = row.Name
+		}
+		if diff := cmp.Diff(tc.want, gotCtx); diff != "" {
+			t.Errorf("%s BuildContextView API order mismatch (-want +got):\n%s", tc.name, diff)
+		}
+	}
+}
+
+func TestCatalogInvariantsAndTupleWireShape(t *testing.T) {
+	t.Parallel()
+	nodeIDs := map[string]bool{}
+	for _, n := range GKENodePools {
+		if n.ID == "" || nodeIDs[n.ID] {
+			t.Fatalf("duplicate or empty node pool ID: %q", n.ID)
+		}
+		nodeIDs[n.ID] = true
+		if n.Chip() != "GPU" && n.Chip() != "TPU" {
+			t.Errorf("node %s unexpected chip family %q", n.ID, n.Chip())
+		}
+		if n.SliceRule != "" && n.SliceRule != "pow2" && n.SliceRule != "pow2-or-16x" {
+			t.Errorf("node %s unexpected slice rule %q", n.ID, n.SliceRule)
+		}
+	}
+	quantIDs := map[string]bool{}
+	for _, q := range Quantizations {
+		if q.ID == "" || quantIDs[q.ID] {
+			t.Fatalf("duplicate or empty quantization ID: %q", q.ID)
+		}
+		quantIDs[q.ID] = true
+	}
+	for _, n := range GKENodePools {
+		for _, qid := range n.AllowedQuantizations {
+			if !quantIDs[qid] {
+				t.Errorf("node %s references unknown allowed quantization %q", n.ID, qid)
+			}
+		}
+		for qid := range n.PrecisionIssues {
+			if !quantIDs[qid] {
+				t.Errorf("node %s precision issue references unknown quantization %q", n.ID, qid)
+			}
+		}
+	}
+	for _, m := range FrontierModels {
+		if !quantIDs[m.DefaultQuantization] {
+			t.Errorf("model %s unknown default quantization %q", m.ID, m.DefaultQuantization)
+		}
+		for _, qid := range m.SupportedQuantizations {
+			if !quantIDs[qid] {
+				t.Errorf("model %s unknown supported quantization %q", m.ID, qid)
+			}
+		}
+		for _, nid := range m.RequiredNodeIDs {
+			if !nodeIDs[nid] {
+				t.Errorf("model %s unknown required node %q", m.ID, nid)
+			}
+		}
+		for _, qn := range m.QuantizationNodeIDs {
+			if !quantIDs[qn.Quantization] {
+				t.Errorf("model %s quantization_node_ids unknown quant %q", m.ID, qn.Quantization)
+			}
+			for _, nid := range qn.NodeIDs {
+				if !nodeIDs[nid] {
+					t.Errorf("model %s quantization_node_ids unknown node %q", m.ID, nid)
+				}
+			}
+		}
+		for qid, mem := range m.CheckpointMemory {
+			if !quantIDs[qid] || mem <= 0 {
+				t.Errorf("model %s invalid checkpoint memory entry %q: %v", m.ID, qid, mem)
+			}
+		}
+		for nid, lim := range m.NodeContextLimits {
+			if !nodeIDs[nid] || lim <= 0 {
+				t.Errorf("model %s invalid node context limit %q: %d", m.ID, nid, lim)
+			}
+		}
+		for nid, minN := range m.NodeMinimums {
+			if !nodeIDs[nid] || minN < 1 {
+				t.Errorf("model %s invalid node minimum %q: %d", m.ID, nid, minN)
+			}
+		}
+	}
+
+	// Catalog maps serialize as self-describing JSON objects in MCP compare_llm_hosting.
+	model := FrontierModel{
+		ID:                "object-test",
+		CheckpointMemory:  map[string]float64{"fp8": 39.7},
+		NodeContextLimits: map[string]int{"a3-ultra": 262144},
+		NodeMinimums:      map[string]int{"a4": 2},
+	}
+	raw, err := json.Marshal(model, json.Deterministic(true))
+	if err != nil {
+		t.Fatalf("marshal model: %v", err)
+	}
+	out := string(raw)
+	for _, want := range []string{
+		`"checkpoint_memory":{"fp8":39.7}`,
+		`"node_context_limits":{"a3-ultra":262144}`,
+		`"node_minimums":{"a4":2}`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("marshal model missing %s in %s", want, out)
+		}
+	}
+	poolRaw, err := json.Marshal(FindNodePool("ct6e-standard-8t"))
+	if err != nil {
+		t.Fatalf("marshal node pool: %v", err)
+	}
+	for _, forbidden := range []string{"ChipFamily", "SliceRule", "MaxPodNodes", "AllowedQuantizations", "PrecisionIssues", "SupportsNVFP4"} {
+		if strings.Contains(string(poolRaw), forbidden) {
+			t.Errorf("internal node metadata %s leaked into JSON: %s", forbidden, string(poolRaw))
+		}
+	}
+}
+
+func TestGemini4CacheWriteTransition(t *testing.T) {
+	t.Parallel()
+	pre := CurrentAPIBaselines(time.Date(2027, 1, 11, 23, 59, 0, 0, time.UTC), 0)
+	post := CurrentAPIBaselines(time.Date(2027, 1, 12, 0, 0, 0, 0, time.UTC), 0)
+	want := map[string][2]float64{
+		"Gemini 4 Hydrogen": {1.5, 1.875},
+		"Gemini 4 Neon":     {3.0, 3.75},
+		"Gemini 4 Carbon":   {4.0, 5.0},
+	}
+	for _, row := range pre {
+		if pair, ok := want[row.Name]; ok {
+			if row.CacheWritePerMillion != pair[0] {
+				t.Errorf("%s pre-2027-01-12 cache write = %v, want %v", row.Name, row.CacheWritePerMillion, pair[0])
+			}
+			if row.VerifiedOn != APIPriceSnapshot {
+				t.Errorf("%s VerifiedOn = %q, want %q", row.Name, row.VerifiedOn, APIPriceSnapshot)
+			}
+		}
+	}
+	for _, row := range post {
+		if pair, ok := want[row.Name]; ok {
+			if row.CacheWritePerMillion != pair[1] {
+				t.Errorf("%s post-2027-01-12 cache write = %v, want %v", row.Name, row.CacheWritePerMillion, pair[1])
+			}
+		}
+	}
+}

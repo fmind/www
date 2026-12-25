@@ -248,6 +248,9 @@ func TestOpsEdgeCasesForCriticalContracts(t *testing.T) {
 			}
 			w.Header().Set("Content-Type", "image/png")
 			_, _ = w.Write([]byte("\x89PNG\r\n\x1a\n"))
+		case "/static/fonts/GoogleSans-Variable.woff2":
+			w.Header().Set("Content-Type", "font/woff2")
+			_, _ = w.Write([]byte("wOF2"))
 		case "/health":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"status":"ok"}`))

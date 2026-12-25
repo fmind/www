@@ -232,17 +232,60 @@ func loadExistingEditionState(newsRoot *os.Root, slug string) (base string, exis
 	return base, current.Items, fmt.Sprintf("+++\nupdated = %q\n+++\n\n", site.UTCStamp(stamp)), nil
 }
 
+func formatTyposJSONError(output []byte) (string, bool) {
+	const maxItems = 5
+	seen := map[string]struct{}{}
+	var items []string
+	for line := range bytes.SplitSeq(output, []byte("\n")) {
+		trimmed := bytes.TrimSpace(line)
+		if len(trimmed) == 0 || trimmed[0] != '{' {
+			continue
+		}
+		var diag struct {
+			Type        string   `json:"type"`
+			Typo        string   `json:"typo"`
+			Corrections []string `json:"corrections"`
+		}
+		if err := json.Unmarshal(trimmed, &diag); err != nil || diag.Type != "typo" || diag.Typo == "" {
+			continue
+		}
+		if _, dup := seen[diag.Typo]; dup {
+			continue
+		}
+		seen[diag.Typo] = struct{}{}
+		entry := fmt.Sprintf("typo %q", diag.Typo)
+		if len(diag.Corrections) > 0 {
+			entry += " (suggestions: " + strings.Join(diag.Corrections, ", ") + ")"
+		}
+		items = append(items, entry)
+		if len(items) == maxItems {
+			break
+		}
+	}
+	if len(items) == 0 {
+		return "", false
+	}
+	return safePreviewText(strings.Join(items, "; "), 200), true
+}
+
 func checkNewsTypos(ctx context.Context, filePath string) error {
+	args := []string{"--format", "json"}
+	if _, statErr := os.Stat(".typos.toml"); statErr == nil {
+		args = append(args, "--config", ".typos.toml")
+	}
+	args = append(args, filePath)
 	res, err := runExec(ctx, execSpec{
 		name:     "typos",
-		args:     []string{filePath},
-		combined: true,
+		args:     args,
+		combined: false,
 		timeout:  30 * time.Second,
 	})
 	if err != nil {
-		detail := strings.TrimSpace(string(res.stdout))
-		if detail != "" {
-			return fmt.Errorf("typos check failed: %s", safePreviewText(detail, 200))
+		if diag, ok := formatTyposJSONError(res.stdout); ok {
+			return errors.New(diag)
+		}
+		if stderr := strings.TrimSpace(string(res.stderr)); stderr != "" {
+			return fmt.Errorf("typos check failed (%s): %w", safePreviewText(stderr, 200), err)
 		}
 		return fmt.Errorf("typos check failed: %w", err)
 	}

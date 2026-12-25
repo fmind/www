@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -145,6 +146,19 @@ func checkRevisionScalingAnnotations(revAnn map[string]string) error {
 		getOrDefault(revAnn, "autoscaling.knative.dev/maxScale", "") != "5" ||
 		getOrDefault(revAnn, "run.googleapis.com/cpu-throttling", "true") != "true" {
 		return errors.New("deployed scaling or CPU policy differs from the runtime contract")
+	}
+	return nil
+}
+
+func checkRollbackRevisionScalingAnnotations(revAnn map[string]string) error {
+	if getOrDefault(revAnn, "autoscaling.knative.dev/minScale", "0") != "0" ||
+		getOrDefault(revAnn, "run.googleapis.com/cpu-throttling", "true") != "true" {
+		return errors.New("rollback revision scaling or CPU policy differs from scale-to-zero contract")
+	}
+	rawMax := getOrDefault(revAnn, "autoscaling.knative.dev/maxScale", "")
+	maxScale, err := strconv.Atoi(rawMax)
+	if err != nil || maxScale < 1 {
+		return errors.New("rollback revision maxScale must be a positive integer")
 	}
 	return nil
 }

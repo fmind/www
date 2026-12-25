@@ -428,3 +428,118 @@ body > #consent:not([hidden]) ~ footer {
   background-color: var(--color-primary);
   height: 1.5rem;
 }
+
+/* Server-side Chroma syntax highlighting (Fmind light palette).
+   Keep class coverage in sync with styledClasses in internal/site/highlighting.go. */
+.chroma {
+  color: var(--color-base-content);
+  background-color: var(--color-base-200);
+  -webkit-text-size-adjust: none;
+}
+
+.chroma ::selection {
+  color: inherit;
+  background-color: var(--color-selection);
+}
+
+.chroma .line {
+  display: flex;
+}
+
+.chroma .err,
+.chroma .ne,
+.chroma .gr {
+  color: var(--color-error);
+  font-weight: bold;
+}
+
+.chroma .gt {
+  color: var(--color-error);
+}
+
+.chroma .gd {
+  color: var(--color-error);
+  background-color: #fad2cf;
+}
+
+.chroma .go,
+.chroma .c,
+.chroma .ch,
+.chroma .cm,
+.chroma .c1,
+.chroma .cs {
+  color: var(--color-muted);
+}
+
+.chroma .gp,
+.chroma .nf,
+.chroma .fm,
+.chroma .se,
+.chroma .si,
+.chroma .sr,
+.chroma .gh {
+  color: var(--color-primary);
+}
+
+.chroma .k,
+.chroma .kd,
+.chroma .kn,
+.chroma .kp,
+.chroma .kr,
+.chroma .nt,
+.chroma .ow,
+.chroma .gu {
+  color: var(--color-primary);
+  font-weight: bold;
+}
+
+.chroma .kc,
+.chroma .no {
+  color: var(--color-warning);
+  font-weight: bold;
+}
+
+.chroma .m,
+.chroma .mb,
+.chroma .mf,
+.chroma .mh,
+.chroma .mi,
+.chroma .il,
+.chroma .mo {
+  color: var(--color-warning);
+}
+
+.chroma .kt,
+.chroma .na,
+.chroma .nc,
+.chroma .nd,
+.chroma .nn,
+.chroma .nb,
+.chroma .bp,
+.chroma .cp,
+.chroma .cpf,
+.chroma .ge {
+  color: var(--color-secondary);
+}
+
+.chroma .s,
+.chroma .sa,
+.chroma .sb,
+.chroma .sc,
+.chroma .sd,
+.chroma .s2,
+.chroma .sh,
+.chroma .sx,
+.chroma .s1,
+.chroma .ss {
+  color: var(--color-success);
+}
+
+.chroma .gi {
+  color: var(--color-success);
+  background-color: #ceead6;
+}
+
+.chroma .gs {
+  font-weight: bold;
+}

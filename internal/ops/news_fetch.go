@@ -393,6 +393,9 @@ func prepareSingleNewsURL(ctx context.Context, client *http.Client, raw string, 
 		if cerr != nil {
 			return map[string]string{"status": "invalid", "url": canon, "error": "shortener redirected to disallowed or invalid URL"}
 		}
+		if isShortenerHost(fc) {
+			return map[string]string{"status": "invalid", "url": canon, "error": "shortener redirect failed"}
+		}
 		canon = fc
 		fetched = true
 	}

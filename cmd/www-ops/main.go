@@ -237,8 +237,16 @@ func newCommand() *cli.Command {
 		Version:        opsVersion(),
 		ExitErrHandler: func(context.Context, *cli.Command, error) {},
 		OnUsageError:   usageError,
+		Action:         subcommandFallback,
 		Commands:       cmds,
 	}
+}
+
+func subcommandFallback(_ context.Context, c *cli.Command) error {
+	if c.NArg() > 0 {
+		return cli.Exit(fmt.Errorf("unknown command %q", c.Args().First()), 2)
+	}
+	return cli.ShowSubcommandHelp(c)
 }
 
 func signalContext() (context.Context, func(), func() int) {
@@ -308,6 +316,7 @@ func newsCommand() *cli.Command {
 		Name:         "news",
 		Usage:        "Prepare, draft, or publish daily news editions",
 		OnUsageError: usageError,
+		Action:       subcommandFallback,
 		Commands: []*cli.Command{
 			{
 				Name:         "prepare",

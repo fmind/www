@@ -422,7 +422,7 @@ func slicePage[T any](items []T, offset, limit int) []T {
 	return items[offset:min(offset+limit, len(items))]
 }
 
-func registerArticleTools(ps *PortfolioServer, known map[string]struct{}, articleResults map[string]ArticleResult) {
+func registerArticleTools(ps *PortfolioServer, known map[string]struct{}, articleResults map[string]ArticleResult, articleMarkdown func(string) (string, bool)) {
 	addTypedTool(ps, known, "list_projects", "List projects",
 		"List open-source projects and educational YouTube series.",
 		toolSchemaFor[emptyArgs](nil),
@@ -463,6 +463,11 @@ func registerArticleTools(ps *PortfolioServer, known map[string]struct{}, articl
 			if !ok {
 				return nil, errors.New("article not found; use search_articles to find a public article slug")
 			}
+			if articleMarkdown != nil {
+				if md, found := articleMarkdown(slug); found {
+					res.Markdown = md
+				}
+			}
 			return res, nil
 		},
 	)
@@ -474,6 +479,7 @@ func registerNewsTools(
 	news []site.NewsEdition,
 	newsSummaries []site.NewsEditionSummary,
 	newsResults map[string]NewsResult,
+	newsMarkdown func(string) (string, bool),
 ) {
 	categoriesList := strings.Join(site.NewsCategories, ", ")
 	mediaList := strings.Join(site.NewsMedia, ", ")
@@ -530,6 +536,11 @@ func registerNewsTools(
 			res, ok := newsResults[slug]
 			if !ok {
 				return nil, errors.New("news edition not found; use search_news to find a published edition slug")
+			}
+			if newsMarkdown != nil {
+				if md, found := newsMarkdown(slug); found {
+					res.Markdown = md
+				}
 			}
 			return res, nil
 		},

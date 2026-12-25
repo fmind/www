@@ -4,11 +4,15 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -118,15 +122,15 @@ esac
 			return mustJSON(map[string]any{"status": map[string]any{"traffic": []any{map[string]any{"revisionName": "www-1", "percent": 100}}}}), "", 0, nil
 		case args[0] == "gcloud" && args[2] == "revisions":
 			return target.ImageRepository() + "@" + digest + "\n", "", 0, nil
-		case args[0] == "trivy":
+		case args[0] == "trivy" && slices.Contains(args, "--format"):
 			return "{}", "", 0, nil
-		case args[0] == "mise":
+		case args[0] == "trivy":
 			return "", "", 1, nil // gate failed
 		default:
 			return "", "", 1, nil
 		}
-	}, nil, nil); err == nil || !strings.Contains(err.Error(), "check:image:digest") {
-		t.Errorf("expected check:image:digest failure error, got %v", err)
+	}, nil, nil); err == nil || !strings.Contains(err.Error(), "trivy image gate") {
+		t.Errorf("expected trivy image gate failure error, got %v", err)
 	}
 	// RunAnalytics validates date/window before invoking gcloud.
 	origPath := os.Getenv("PATH")
@@ -211,5 +215,107 @@ esac
 	}
 	if err := ProbeMCP(t.Context(), healthy.URL, 2*time.Second); err == nil || !strings.Contains(err.Error(), "www server") {
 		t.Errorf("ProbeMCP non-MCP JSON = %v, want www server error", err)
+	}
+
+	// Non-typo typos failure (e.g. broken .typos.toml) preserves stderr and wraps *exec.ExitError.
+	writeExe("typos", `echo "error: failed to parse .typos.toml" >&2; exit 1`)
+	typoErr := checkNewsTypos(t.Context(), filepath.Join(t.TempDir(), "draft.md"))
+	_, hasExitErr := errors.AsType[*exec.ExitError](typoErr)
+	if typoErr == nil || !strings.Contains(typoErr.Error(), "failed to parse .typos.toml") || !hasExitErr {
+		t.Errorf("checkNewsTypos stderr/wrap mismatch: err=%v hasExitErr=%t", typoErr, hasExitErr)
+	}
+
+	// Remote deploy smoke gate pins linux/amd64 even when IMAGE_PLATFORM is linux/arm64.
+	t.Setenv("IMAGE_PLATFORM", "linux/arm64")
+	var pullArgs []string
+	smokeErr := smokeImageWithDeps(
+		t.Context(),
+		"europe-west1-docker.pkg.dev/www-fmind-dev/app/www-fmind-dev@sha256:"+strings.Repeat("a", 64),
+		platformEnv("linux/amd64", os.Getenv),
+		func(_ context.Context, _ time.Duration, args ...string) (string, error) {
+			if len(args) > 0 && args[0] == "pull" {
+				pullArgs = slices.Clone(args)
+				return "", errors.New("stop after pull")
+			}
+			return "", nil
+		},
+		nil,
+	)
+	if smokeErr == nil || !strings.Contains(smokeErr.Error(), "stop after pull") {
+		t.Errorf("unexpected smokeImageWithDeps error: %v", smokeErr)
+	}
+	if !slices.Contains(pullArgs, "--platform") || !slices.Contains(pullArgs, "linux/amd64") || slices.Contains(pullArgs, "linux/arm64") {
+		t.Errorf("expected remote deploy smoke pull pinned to linux/amd64, got %v", pullArgs)
+	}
+}
+
+func TestCheckImagesStemCollisionAndGateParity(t *testing.T) {
+	t.Parallel()
+	// Case-insensitive source stem collision in the same article directory fails.
+	imgRoot := t.TempDir()
+	artDir := filepath.Join(imgRoot, "demo-article")
+	if err := os.MkdirAll(artDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"Cover.png", "cover.webp"} {
+		if err := os.WriteFile(filepath.Join(artDir, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := scanArticleImageTree(imgRoot); err == nil || !strings.Contains(err.Error(), "stem collision") {
+		t.Fatalf("expected case-insensitive stem collision error, got %v", err)
+	}
+
+	// BuildTrivyImageGateCommand matches the exact trivy_image_gate tokens in mise.toml.
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	miseBytes, err := os.ReadFile(filepath.Join(root, DefaultMiseConfigPath))
+	if err != nil {
+		t.Fatalf("read mise.toml: %v", err)
+	}
+	rawGate := ""
+	for line := range strings.SplitSeq(string(miseBytes), "\n") {
+		if after, ok := strings.CutPrefix(strings.TrimSpace(line), "trivy_image_gate = "); ok {
+			unq, uerr := strconv.Unquote(strings.TrimSpace(after))
+			if uerr != nil {
+				t.Fatalf("unquote trivy_image_gate %q: %v", after, uerr)
+			}
+			rawGate = unq
+			break
+		}
+	}
+	if rawGate == "" {
+		t.Fatal("trivy_image_gate not found in mise.toml")
+	}
+	wantTokens := strings.Fields(rawGate)
+	for i, tok := range wantTokens {
+		if tok == "''" {
+			wantTokens[i] = ""
+		}
+	}
+	gateCmd := BuildTrivyImageGateCommand("europe-west1-docker.pkg.dev/www-fmind-dev/app/www-fmind-dev@sha256:" + strings.Repeat("a", 64))
+	if !slices.Equal(gateCmd[4:len(gateCmd)-1], wantTokens) {
+		t.Errorf("BuildTrivyImageGateCommand flags = %q, want exact mise.toml trivy_image_gate tokens %q", gateCmd[4:len(gateCmd)-1], wantTokens)
+	}
+
+	// checkRollbackRevisionScalingAnnotations allows any positive maxScale while keeping minScale/CPU strict.
+	if err := checkRollbackRevisionScalingAnnotations(map[string]string{
+		"autoscaling.knative.dev/minScale":  "0",
+		"autoscaling.knative.dev/maxScale":  "3",
+		"run.googleapis.com/cpu-throttling": "true",
+	}); err != nil {
+		t.Errorf("expected positive maxScale=3 to be allowed on rollback: %v", err)
+	}
+	for _, bad := range []map[string]string{
+		{"autoscaling.knative.dev/minScale": "1", "autoscaling.knative.dev/maxScale": "5", "run.googleapis.com/cpu-throttling": "true"},
+		{"autoscaling.knative.dev/minScale": "0", "autoscaling.knative.dev/maxScale": "5", "run.googleapis.com/cpu-throttling": "false"},
+		{"autoscaling.knative.dev/minScale": "0", "autoscaling.knative.dev/maxScale": "0", "run.googleapis.com/cpu-throttling": "true"},
+		{"autoscaling.knative.dev/minScale": "0", "run.googleapis.com/cpu-throttling": "true"},
+	} {
+		if err := checkRollbackRevisionScalingAnnotations(bad); err == nil {
+			t.Errorf("expected rollback scaling check to reject %+v", bad)
+		}
 	}
 }

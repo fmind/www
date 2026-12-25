@@ -71,7 +71,7 @@ Cloud Run serves [www.fmind.dev](https://www.fmind.dev/) in `www-fmind-dev` (`eu
 
 [`infra/`](infra/) and [www-infra](.agents/skills/www-infra/SKILL.md) manage Cloud Run, Artifact Registry, keyless Workload Identity Federation, alerts, and remote state (`gs://www-fmind-dev-tfstate/infra/state`).
 
-Pushing to `main` runs `mise run qualify`, pushes a non-root image with SBOM and provenance, and runs `mise run deploy <digest-ref> <commit-sha>` (Trivy gate, smoke test, candidate checks, 100% cutover, tag cleanup, and `test:deployed`).
+Pushing to `main` runs `mise run qualify`, pushes a non-root image with SBOM and provenance, and runs `mise run deploy <digest-ref> <commit-sha>` (Trivy gate, smoke test, candidate verification, 100% cutover, tag cleanup, and promoted service/public-origin/MCP verification).
 
 ```bash
 mise run deploy europe-west1-docker.pkg.dev/www-fmind-dev/app/www-fmind-dev@sha256:<64-lowercase-hex> <40-lowercase-hex-commit>

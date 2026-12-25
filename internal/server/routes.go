@@ -3,6 +3,7 @@ package server
 import (
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,6 +29,10 @@ var brandingAssets = map[string]struct{}{
 
 func isReadMethod(method string) bool {
 	return method == http.MethodGet || method == http.MethodHead
+}
+
+func prefersMarkdown(r *http.Request) bool {
+	return site.PrefersMarkdown(strings.Join(r.Header.Values("Accept"), ","))
 }
 
 func (a *App) handleInfraRoute(w http.ResponseWriter, r *http.Request, meta requestMeta) bool {
@@ -141,7 +146,7 @@ func (a *App) handleContentRoute(w http.ResponseWriter, r *http.Request, meta re
 			redirectKeepingQuery(w, r, "/news/", meta.rawQuery)
 			return true
 		}
-		if site.PrefersMarkdown(r.Header.Get("Accept")) {
+		if prefersMarkdown(r) {
 			serveMarkdownSnapshot(w, r, a.pub.newsIndexMarkdown, site.SiteMetadata.SiteURL+"/news/", true, false)
 			return true
 		}
@@ -184,14 +189,13 @@ func (a *App) handleSnapshotRoute(w http.ResponseWriter, r *http.Request, p stri
 	case "/api/profile/schema.json":
 		serveSnapshot(w, r, a.pub.profileSchema, schemaType, hourCache, true, nil, true)
 	case "/api/news":
-		serveSnapshot(w, r, a.pub.newsAPI, jsonType, hourCache, true,
-			map[string]string{"Link": `</api/news/schema.json>; rel="describedby"; type="application/schema+json"`}, true)
+		a.handleNewsAPI(w, r)
 	case "/api/news/schema.json":
 		serveSnapshot(w, r, a.pub.newsSchema, schemaType, hourCache, true, nil, true)
 	case "/llms.txt":
 		serveSnapshot(w, r, a.pub.llmsIndex, textType, hourCache, true, nil, true)
 	case "/llms-full.txt":
-		serveSnapshot(w, r, a.pub.llmsFull, textType, hourCache, true, map[string]string{"X-Robots-Tag": "noindex"}, true)
+		serveSnapshot(w, r, a.pub.llmsFull, textType, hourCache, true, map[string]string{"X-Robots-Tag": "noindex"}, false)
 	case "/sitemap.xml":
 		serveSnapshot(w, r, a.pub.sitemap, "application/xml; charset=utf-8", hourCache, false, nil, true)
 	case "/articles/feed.xml":
@@ -214,8 +218,82 @@ func (a *App) handleSnapshotRoute(w http.ResponseWriter, r *http.Request, p stri
 	return true
 }
 
+func parseASCIIUint(raw string) (int, bool) {
+	if raw == "" || len(raw) > 9 {
+		return 0, false
+	}
+	for i := range len(raw) {
+		if raw[i] < '0' || raw[i] > '9' {
+			return 0, false
+		}
+	}
+	v, err := strconv.Atoi(raw)
+	return v, err == nil
+}
+
+func parseNewsPagination(q url.Values) (usePagination bool, offset, limit int, ok bool) {
+	rawLimits, hasLimit := q["limit"]
+	rawOffsets, hasOffset := q["offset"]
+	if !hasLimit && !hasOffset {
+		return false, 0, 0, true
+	}
+	limit = 20
+	if hasLimit {
+		if len(rawLimits) != 1 {
+			return true, 0, 0, false
+		}
+		v, valid := parseASCIIUint(rawLimits[0])
+		if !valid || v < 1 || v > 100 {
+			return true, 0, 0, false
+		}
+		limit = v
+	}
+	if hasOffset {
+		if len(rawOffsets) != 1 {
+			return true, 0, 0, false
+		}
+		v, valid := parseASCIIUint(rawOffsets[0])
+		if !valid || v < 0 {
+			return true, 0, 0, false
+		}
+		offset = v
+	}
+	return true, offset, limit, true
+}
+
+func (a *App) handleNewsAPI(w http.ResponseWriter, r *http.Request) {
+	const jsonType = "application/json; charset=utf-8"
+	const schemaLink = `</api/news/schema.json>; rel="describedby"; type="application/schema+json"`
+	usePagination, offset, limit, ok := parseNewsPagination(r.URL.Query())
+	if !usePagination {
+		serveSnapshot(w, r, a.pub.newsAPI, jsonType, hourCache, true, map[string]string{"Link": schemaLink}, false)
+		return
+	}
+	if !ok {
+		writeStaticBytes(w, r, []byte("{\"error\":\"invalid pagination parameters: limit must be 1..100 and offset must be >= 0\"}\n"), jsonType, noCache, http.StatusBadRequest, true)
+		return
+	}
+	body, err := site.RenderNewsPageJSON(a.pub.newsArchive, offset, limit)
+	if err != nil {
+		a.logger.ErrorContext(r.Context(), "render paginated news API failed", "error", err)
+		writeStaticBytes(w, r, []byte("Internal Server Error\n"), "text/plain; charset=utf-8", noCache, http.StatusInternalServerError, true)
+		return
+	}
+	links := []string{schemaLink}
+	if offset > 0 {
+		links = append(links, "</api/news?limit="+strconv.Itoa(limit)+"&offset="+strconv.Itoa(max(0, offset-limit))+`>; rel="prev"`)
+	}
+	if offset+limit < a.pub.newsArchive.Total {
+		links = append(links, "</api/news?limit="+strconv.Itoa(limit)+"&offset="+strconv.Itoa(offset+limit)+`>; rel="next"`)
+	}
+	h := w.Header()
+	h.Set("Access-Control-Allow-Origin", "*")
+	h.Set("Link", strings.Join(links, ", "))
+	writeCompressed(w, r, body, jsonType, hourCache, http.StatusOK)
+}
+
 func (a *App) handleHome(w http.ResponseWriter, r *http.Request, meta requestMeta) {
-	if site.PrefersMarkdown(r.Header.Get("Accept")) {
+	if prefersMarkdown(r) {
 		extra := map[string]string{
 			"Vary": "Accept",
 			"Link": `<` + site.SiteMetadata.SiteURL + `/>; rel="canonical", ` + site.AgentLinks,
@@ -244,7 +322,7 @@ func (a *App) handleArticle(w http.ResponseWriter, r *http.Request, meta request
 			a.renderNotFound(w, r, meta)
 			return
 		}
-		if site.PrefersMarkdown(r.Header.Get("Accept")) {
+		if prefersMarkdown(r) {
 			serveMarkdownSnapshot(w, r, a.pub.markdownSnapshots[slug], article.URL, true, false)
 			return
 		}
@@ -296,7 +374,7 @@ func (a *App) handleNewsEdition(w http.ResponseWriter, r *http.Request, meta req
 			a.renderNotFound(w, r, meta)
 			return
 		}
-		if site.PrefersMarkdown(r.Header.Get("Accept")) {
+		if prefersMarkdown(r) {
 			serveMarkdownSnapshot(w, r, a.pub.newsMarkdown[slug], ed.URL(), true, true)
 			return
 		}
@@ -305,7 +383,7 @@ func (a *App) handleNewsEdition(w http.ResponseWriter, r *http.Request, meta req
 			"Vary": "Accept",
 			"Link": `<` + ed.MarkdownPath() + `>; rel="alternate"; type="text/markdown"`,
 		}
-		a.renderPage(w, r, meta, a.pages.editionMeta[slug], a.pages.editionSD[slug], http.StatusOK, func(props templates.PageProps) templ.Component {
+		a.renderPage(w, r, meta, a.pages.editionMeta[slug], templates.SafeJSONLD{}, http.StatusOK, func(props templates.PageProps) templ.Component {
 			return templates.NewsEditionPage(props, ed, neighbours.Older, neighbours.Newer, site.NewsFeedPath)
 		}, "", extra)
 		return

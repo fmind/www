@@ -8,6 +8,7 @@ prefilter = '''
 !("git.sha" in attributes) && (
   startsWithAny(trimPrefix(attributes["path"], "./"), [
     ".git/",
+    ".ruff_cache/",
     "bin/",
     "dist/",
     "infra/.terraform/",

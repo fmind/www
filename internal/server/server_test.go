@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/andybalholm/brotli"
+	"github.com/google/jsonschema-go/jsonschema"
 
 	"github.com/fmind/www/internal/site"
 )
@@ -193,11 +194,11 @@ func TestSecurityHeadersRedirectsAndMTASTS(t *testing.T) {
 	}
 
 	// IPv6 host extraction.
-	if got := extractRequestHost("[::1]:8080"); got != "::1" {
-		t.Fatalf("extractRequestHost([::1]:8080) = %q, want ::1", got)
+	if got := site.ExtractHost("[::1]:8080"); got != "::1" {
+		t.Fatalf("site.ExtractHost([::1]:8080) = %q, want ::1", got)
 	}
-	if got := extractRequestHost("[::1]"); got != "::1" {
-		t.Fatalf("extractRequestHost([::1]) = %q, want ::1", got)
+	if got := site.ExtractHost("[::1]"); got != "::1" {
+		t.Fatalf("site.ExtractHost([::1]) = %q, want ::1", got)
 	}
 }
 
@@ -790,5 +791,122 @@ func TestNewsArticlesSitesStaticAndMiddlewareEdgeCases(t *testing.T) {
 	}
 	if got := sanitizeURIBytes("a b"); got != "a%20b" {
 		t.Errorf("sanitizeURIBytes = %q, want a%%20b", got)
+	}
+
+	// Explicit static MIME fallbacks cover modern web assets regardless of OS mime.types.
+	for ext, wantPrefix := range map[string]string{
+		".woff2":       "font/woff2",
+		".mp4":         "video/mp4",
+		".webp":        "image/webp",
+		".svg":         "image/svg+xml",
+		".unknownext0": "application/octet-stream",
+	} {
+		if got := staticContentType(ext); !strings.HasPrefix(got, wantPrefix) {
+			t.Errorf("staticContentType(%q) = %q, want prefix %q", ext, got, wantPrefix)
+		}
+	}
+	if got := staticContentType(".ico"); got != "image/x-icon" && got != "image/vnd.microsoft.icon" {
+		t.Errorf("staticContentType(.ico) = %q, want image/x-icon or image/vnd.microsoft.icon", got)
+	}
+	if got := staticMIMEFallbacks[".ico"]; got != "image/x-icon" {
+		t.Errorf("staticMIMEFallbacks[.ico] = %q, want image/x-icon", got)
+	}
+
+	// Split/multiple Accept and Accept-Encoding header lines follow RFC 9110 §5.3.
+	splitAcceptReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", http.NoBody)
+	splitAcceptReq.Host = "www.fmind.dev"
+	splitAcceptReq.Header.Add("Accept", "text/html;q=0.5")
+	splitAcceptReq.Header.Add("Accept", "text/markdown;q=1.0")
+	splitAcceptRec := httptest.NewRecorder()
+	h.ServeHTTP(splitAcceptRec, splitAcceptReq)
+	if splitAcceptRec.Code != 200 || !strings.HasPrefix(splitAcceptRec.Header().Get("Content-Type"), "text/markdown") {
+		t.Errorf("split Accept markdown negotiation got %d ct=%q", splitAcceptRec.Code, splitAcceptRec.Header().Get("Content-Type"))
+	}
+
+	splitEncReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/profile", http.NoBody)
+	splitEncReq.Host = "www.fmind.dev"
+	splitEncReq.Header.Add("Accept-Encoding", "deflate")
+	splitEncReq.Header.Add("Accept-Encoding", "br")
+	splitEncRec := httptest.NewRecorder()
+	h.ServeHTTP(splitEncRec, splitEncReq)
+	if splitEncRec.Code != 200 || splitEncRec.Header().Get("Content-Encoding") != "br" {
+		t.Errorf("split Accept-Encoding /api/profile got %d enc=%q", splitEncRec.Code, splitEncRec.Header().Get("Content-Encoding"))
+	}
+
+	dynEncReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/news", http.NoBody)
+	dynEncReq.Host = "www.fmind.dev"
+	dynEncReq.Header.Add("Accept-Encoding", "deflate")
+	dynEncReq.Header.Add("Accept-Encoding", "gzip")
+	dynEncRec := httptest.NewRecorder()
+	h.ServeHTTP(dynEncRec, dynEncReq)
+	if dynEncRec.Code != 200 || dynEncRec.Header().Get("Content-Encoding") != "gzip" {
+		t.Errorf("split Accept-Encoding /api/news got %d enc=%q", dynEncRec.Code, dynEncRec.Header().Get("Content-Encoding"))
+	}
+
+	// /api/news pagination: unpaginated preserves full archive with total; paginated slices, links, and validates schema.
+	unpagedRec := doReq(t, h, http.MethodGet, "/api/news", "www.fmind.dev", nil)
+	var unpaged struct {
+		Total    int   `json:"total"`
+		Limit    *int  `json:"limit"`
+		Offset   *int  `json:"offset"`
+		Editions []any `json:"editions"`
+	}
+	if err := json.Unmarshal(unpagedRec.Body.Bytes(), &unpaged); err != nil {
+		t.Fatalf("unmarshal unpaginated /api/news: %v", err)
+	}
+	if unpaged.Total != len(unpaged.Editions) || unpaged.Total < 20 || unpaged.Limit != nil || unpaged.Offset != nil {
+		t.Fatalf("unexpected unpaginated /api/news metadata: total=%d len=%d limit=%v offset=%v", unpaged.Total, len(unpaged.Editions), unpaged.Limit, unpaged.Offset)
+	}
+
+	pageRec := doReq(t, h, http.MethodGet, "/api/news?limit=5&offset=10", "www.fmind.dev", nil)
+	if pageRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/news?limit=5&offset=10 got %d", pageRec.Code)
+	}
+	linkHdr := pageRec.Header().Get("Link")
+	if !strings.Contains(linkHdr, `rel="prev"`) || !strings.Contains(linkHdr, `rel="next"`) || !strings.Contains(linkHdr, `rel="describedby"`) {
+		t.Errorf("paginated /api/news Link header missing rels: %q", linkHdr)
+	}
+	var paged struct {
+		Total    int   `json:"total"`
+		Limit    *int  `json:"limit"`
+		Offset   *int  `json:"offset"`
+		Editions []any `json:"editions"`
+	}
+	if err := json.Unmarshal(pageRec.Body.Bytes(), &paged); err != nil {
+		t.Fatalf("unmarshal paginated /api/news: %v", err)
+	}
+	if paged.Total != unpaged.Total || len(paged.Editions) != 5 || paged.Limit == nil || *paged.Limit != 5 || paged.Offset == nil || *paged.Offset != 10 {
+		t.Fatalf("unexpected paginated /api/news payload: total=%d len=%d limit=%v offset=%v", paged.Total, len(paged.Editions), paged.Limit, paged.Offset)
+	}
+	schemaRec := doReq(t, h, http.MethodGet, "/api/news/schema.json", "www.fmind.dev", nil)
+	var newsSchema jsonschema.Schema
+	if err := json.Unmarshal(schemaRec.Body.Bytes(), &newsSchema); err != nil {
+		t.Fatalf("unmarshal /api/news/schema.json: %v", err)
+	}
+	resolved, err := newsSchema.Resolve(nil)
+	if err != nil {
+		t.Fatalf("resolve /api/news/schema.json: %v", err)
+	}
+	var pagedAny any
+	if err := json.Unmarshal(pageRec.Body.Bytes(), &pagedAny); err != nil {
+		t.Fatalf("unmarshal paginated payload for schema check: %v", err)
+	}
+	if err := resolved.Validate(pagedAny); err != nil {
+		t.Fatalf("paginated /api/news failed schema validation: %v", err)
+	}
+
+	emptyRec := doReq(t, h, http.MethodGet, "/api/news?offset=99999", "www.fmind.dev", nil)
+	var emptyPage struct {
+		Total    int   `json:"total"`
+		Editions []any `json:"editions"`
+	}
+	if err := json.Unmarshal(emptyRec.Body.Bytes(), &emptyPage); err != nil || emptyRec.Code != http.StatusOK || emptyPage.Editions == nil || len(emptyPage.Editions) != 0 || emptyPage.Total != unpaged.Total {
+		t.Fatalf("out-of-range offset got code=%d body=%s err=%v", emptyRec.Code, emptyRec.Body.String(), err)
+	}
+	for _, badQuery := range []string{"?limit=0", "?limit=101", "?limit=abc", "?offset=-1", "?limit=1&limit=2"} {
+		badRec := doReq(t, h, http.MethodGet, "/api/news"+badQuery, "www.fmind.dev", nil)
+		if badRec.Code != http.StatusBadRequest {
+			t.Errorf("GET /api/news%s got %d, want 400", badQuery, badRec.Code)
+		}
 	}
 }
