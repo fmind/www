@@ -1,17 +1,21 @@
 # https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/monitoring_alert_policy
-# Observability: notification channel, uptime checks, and alert policies.
+# Observability: notification channels, uptime checks, and alert policies.
 #
 # Cost (Cloud Monitoring pricing, November 2026): uptime checks run from six
 # locations every five minutes, about 156k executions a month across all three,
 # inside the free million per project. Alerting charges start no sooner than September
 # 2027 at $0.35 per metric reference a month; uptime-metric policies are exempt,
-# so the 5xx, log-match, instance-saturation, and latency conditions would then
-# cost about $1.40 a month.
+# so the 5xx, log-match, instance-saturation, latency, and request-flood conditions
+# would then cost about $1.75 a month.
 
 locals {
   # Alert emails link these public runbooks directly on main.
   runbook_deployment = "https://github.com/fmind/www/blob/main/README.md#deployment"
   runbook_infra      = "https://github.com/fmind/www/blob/main/.agents/skills/www-infra/SKILL.md"
+  alert_notification_channels = [
+    google_monitoring_notification_channel.email.name,
+    google_monitoring_notification_channel.email_fallback.name,
+  ]
   uptime_check_ids = [
     google_monitoring_uptime_check_config.health.uptime_check_id,
     google_monitoring_uptime_check_config.apex.uptime_check_id,
@@ -26,6 +30,17 @@ resource "google_monitoring_notification_channel" "email" {
   type         = "email"
   labels = {
     email_address = var.notification_email
+  }
+
+  depends_on = [time_sleep.wait_for_apis]
+}
+
+# Off-domain fallback channel so alerts still arrive during a fmind.dev DNS or mail outage.
+resource "google_monitoring_notification_channel" "email_fallback" {
+  display_name = "Médéric Hurier (Fallback Email)"
+  type         = "email"
+  labels = {
+    email_address = var.fallback_notification_email
   }
 
   depends_on = [time_sleep.wait_for_apis]
@@ -146,9 +161,7 @@ resource "google_monitoring_alert_policy" "uptime_health" {
     }
   }
 
-  notification_channels = [
-    google_monitoring_notification_channel.email.name
-  ]
+  notification_channels = local.alert_notification_channels
 
   alert_strategy {
     auto_close = "172800s"
@@ -205,9 +218,7 @@ resource "google_monitoring_alert_policy" "tls_expiry" {
     }
   }
 
-  notification_channels = [
-    google_monitoring_notification_channel.email.name
-  ]
+  notification_channels = local.alert_notification_channels
 
   alert_strategy {
     auto_close = "172800s"
@@ -249,9 +260,7 @@ resource "google_monitoring_alert_policy" "cloudrun_5xx_errors" {
     }
   }
 
-  notification_channels = [
-    google_monitoring_notification_channel.email.name
-  ]
+  notification_channels = local.alert_notification_channels
 
   alert_strategy {
     auto_close = "172800s" # 2 days
@@ -288,9 +297,7 @@ resource "google_monitoring_alert_policy" "error_logs" {
     }
   }
 
-  notification_channels = [
-    google_monitoring_notification_channel.email.name
-  ]
+  notification_channels = local.alert_notification_channels
 
   alert_strategy {
     notification_rate_limit {
@@ -348,9 +355,7 @@ resource "google_monitoring_alert_policy" "instance_saturation" {
     }
   }
 
-  notification_channels = [
-    google_monitoring_notification_channel.email.name
-  ]
+  notification_channels = local.alert_notification_channels
 
   alert_strategy {
     auto_close = "172800s"
@@ -397,9 +402,7 @@ resource "google_monitoring_alert_policy" "request_latency" {
     }
   }
 
-  notification_channels = [
-    google_monitoring_notification_channel.email.name
-  ]
+  notification_channels = local.alert_notification_channels
 
   alert_strategy {
     auto_close = "172800s"
@@ -413,6 +416,53 @@ resource "google_monitoring_alert_policy" "request_latency" {
 
       1. Check `run.googleapis.com/request_latencies`, `container/instance_count`, and cold-start `application startup timed` logs in Cloud Logging.
       2. Inspect slow paths and concurrency spikes. If a recent revision regressed latency, roll back with `mise run rollback <revision>` (README, Deployment).
+    EOT
+    links {
+      display_name = "README: Deployment"
+      url          = local.runbook_deployment
+    }
+    links {
+      display_name = "Infra skill"
+      url          = local.runbook_infra
+    }
+  }
+}
+
+# Alert on sustained high request rates (>50 req/s for 5 minutes) to surface
+# scraper or 404 floods driving Cloud Logging and BigQuery ingestion costs.
+resource "google_monitoring_alert_policy" "request_flood" {
+  display_name = "Cloud Run Request Flood - ${var.service_name}"
+  combiner     = "OR"
+  severity     = "WARNING"
+  conditions {
+    display_name = "Request rate > 50 req/s for 5 minutes"
+    condition_threshold {
+      filter          = "resource.type = \"cloud_run_revision\" AND resource.labels.service_name = \"${var.service_name}\" AND metric.type = \"run.googleapis.com/request_count\""
+      duration        = "300s"
+      comparison      = "COMPARISON_GT"
+      threshold_value = 50
+      aggregations {
+        alignment_period     = "60s"
+        per_series_aligner   = "ALIGN_RATE"
+        cross_series_reducer = "REDUCE_SUM"
+      }
+    }
+  }
+
+  notification_channels = local.alert_notification_channels
+
+  alert_strategy {
+    auto_close = "172800s"
+  }
+
+  documentation {
+    mime_type = "text/markdown"
+    subject   = "${var.service_name} sustained more than 50 requests/s for 5 minutes"
+    content   = <<-EOT
+      Cloud Run sustained more than 50 requests per second for 5 minutes.
+
+      1. Check request rate, top paths, status codes, and user agents in Cloud Logging to separate scraper or 404 floods driving logging and BigQuery ingestion costs from legitimate traffic spikes.
+      2. Confirm active instance count, 429 aborts, and BigQuery ingestion volume before adjusting scaling or filtering rules.
     EOT
     links {
       display_name = "README: Deployment"

@@ -44,6 +44,22 @@ variable "budget_shared_project_numbers" {
   }
 }
 
+variable "fallback_notification_email" {
+  description = "Off-domain fallback email address for alert and budget notifications (supplied at plan/apply via TF_VAR_fallback_notification_email, never committed)"
+  type        = string
+  sensitive   = true
+
+  validation {
+    condition     = can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", var.fallback_notification_email))
+    error_message = "fallback_notification_email must be a valid email address."
+  }
+
+  validation {
+    condition     = !can(regex("(?i)@(?:[^@\\s]+\\.)?fmind\\.dev$", var.fallback_notification_email))
+    error_message = "fallback_notification_email must use a domain outside fmind.dev so alerts still arrive during a fmind.dev DNS or mail outage."
+  }
+}
+
 variable "github_repository" {
   description = "The GitHub repository in the format owner/repo"
   type        = string

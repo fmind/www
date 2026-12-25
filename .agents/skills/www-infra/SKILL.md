@@ -5,7 +5,7 @@ description: Change www.fmind.dev GCP resources under infra/ with OpenTofu while
 
 # Infrastructure
 
-`infra/` owns Cloud Run, custom domain mappings, Artifact Registry, keyless CI identities, monitoring, billing budget/export, and aggregate analytics (`gs://fmind-dev-tfstate/infra/state`).
+`infra/` owns Cloud Run, custom domain mappings, Artifact Registry, keyless CI identities, monitoring, billing budget/export, and aggregate analytics (`gs://www-fmind-dev-tfstate/infra/state`).
 
 The bootstrap bucket and the dedicated `fmind.dev` Cloud DNS zone live outside this repository.
 
@@ -21,8 +21,8 @@ CI owns the serving image and traffic while OpenTofu ignores both, so keep resou
 ### 2. Pin identity and review a saved plan
 
 - Verify the active account and pin `www-fmind-dev`, `europe-west1`, and quota project.
-- Export `TF_VAR_billing_account` from `gcloud billing projects describe www-fmind-dev` and preserve `TF_VAR_budget_shared_project_numbers` in `mise.local.toml`.
-- Never commit or print billing values.
+- Export `TF_VAR_billing_account` from `gcloud billing projects describe www-fmind-dev` and preserve `TF_VAR_budget_shared_project_numbers` and off-domain `TF_VAR_fallback_notification_email` in `mise.local.toml`.
+- Never commit or print billing values or private fallback email addresses.
 - Write the plan to an OS temp directory and inspect every action (provider bumps require a no-op or explained plan).
 - Stop on unexpected replacement, deletion, IAM expansion, or spend.
 

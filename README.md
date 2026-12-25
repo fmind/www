@@ -88,7 +88,7 @@ See [release](.agents/skills/release/SKILL.md) for semver releases and MCP Regis
 - **Analytics**: Cookieless BigQuery HTML GET events queried via [website-analytics](.agents/skills/website-analytics/SKILL.md). See [`/privacy`](https://www.fmind.dev/privacy).
 - **GA4**: Loads only on `www.fmind.dev` after explicit consent. **Cookie settings** revokes consent and clears `_ga` cookies.
 - **Logs**: Private Cloud Run logs expire after 30 days.
-- **FinOps**: Covered by [finops-analytics](.agents/skills/finops-analytics/SKILL.md) (`TF_VAR_billing_account` and `TF_VAR_budget_shared_project_numbers` stay uncommitted).
+- **FinOps**: Covered by [finops-analytics](.agents/skills/finops-analytics/SKILL.md) (`TF_VAR_billing_account`, `TF_VAR_budget_shared_project_numbers`, and off-domain `TF_VAR_fallback_notification_email` stay uncommitted in ignored `mise.local.toml`).
 
 ## Development
 

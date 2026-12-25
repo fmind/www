@@ -75,9 +75,12 @@ resource "google_billing_budget" "website" {
     spend_basis       = "FORECASTED_SPEND"
   }
 
-  # Billing administrators keep the default email; the alert channel adds the owner.
+  # Billing administrators keep the default email; both alert channels add the owner and fallback.
   all_updates_rule {
-    monitoring_notification_channels = [google_monitoring_notification_channel.email.id]
+    monitoring_notification_channels = [
+      google_monitoring_notification_channel.email.id,
+      google_monitoring_notification_channel.email_fallback.id,
+    ]
   }
 
   depends_on = [time_sleep.wait_for_apis]

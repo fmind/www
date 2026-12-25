@@ -44,10 +44,12 @@
 | [google_monitoring_alert_policy.cloudrun_5xx_errors](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/monitoring_alert_policy) | resource |
 | [google_monitoring_alert_policy.error_logs](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/monitoring_alert_policy) | resource |
 | [google_monitoring_alert_policy.instance_saturation](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/monitoring_alert_policy) | resource |
+| [google_monitoring_alert_policy.request_flood](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/monitoring_alert_policy) | resource |
 | [google_monitoring_alert_policy.request_latency](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/monitoring_alert_policy) | resource |
 | [google_monitoring_alert_policy.tls_expiry](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/monitoring_alert_policy) | resource |
 | [google_monitoring_alert_policy.uptime_health](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/monitoring_alert_policy) | resource |
 | [google_monitoring_notification_channel.email](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/monitoring_notification_channel) | resource |
+| [google_monitoring_notification_channel.email_fallback](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/monitoring_notification_channel) | resource |
 | [google_monitoring_uptime_check_config.apex](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/monitoring_uptime_check_config) | resource |
 | [google_monitoring_uptime_check_config.health](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/monitoring_uptime_check_config) | resource |
 | [google_monitoring_uptime_check_config.mta_sts](https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/monitoring_uptime_check_config) | resource |
@@ -79,6 +81,7 @@
 | <a name="input_apex_domain"></a> [apex\_domain](#input\_apex\_domain) | The registered domain; Cloud Run serves it, its www host, and its mta-sts host | `string` | `"fmind.dev"` | no |
 | <a name="input_billing_account"></a> [billing\_account](#input\_billing\_account) | Cloud Billing account ID that pays for the project (supplied at plan/apply via TF\_VAR\_billing\_account, never committed) | `string` | n/a | yes |
 | <a name="input_budget_shared_project_numbers"></a> [budget\_shared\_project\_numbers](#input\_budget\_shared\_project\_numbers) | Numeric project IDs of companion projects sharing this gross-cost budget (supplied at plan/apply via TF\_VAR\_budget\_shared\_project\_numbers, never committed) | `list(string)` | n/a | yes |
+| <a name="input_fallback_notification_email"></a> [fallback\_notification\_email](#input\_fallback\_notification\_email) | Off-domain fallback email address for alert and budget notifications (supplied at plan/apply via TF\_VAR\_fallback\_notification\_email, never committed) | `string` | n/a | yes |
 | <a name="input_github_owner_numeric_id"></a> [github\_owner\_numeric\_id](#input\_github\_owner\_numeric\_id) | Immutable GitHub owner ID used by Workload Identity Federation | `string` | `"3929438"` | no |
 | <a name="input_github_repository"></a> [github\_repository](#input\_github\_repository) | The GitHub repository in the format owner/repo | `string` | `"fmind/www"` | no |
 | <a name="input_github_repository_numeric_id"></a> [github\_repository\_numeric\_id](#input\_github\_repository\_numeric\_id) | Immutable GitHub repository ID used by Workload Identity Federation | `string` | `"1261133438"` | no |

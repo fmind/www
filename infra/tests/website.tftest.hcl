@@ -26,6 +26,7 @@ mock_provider "time" {}
 variables {
   billing_account               = "000000-AAAAAA-000000"
   budget_shared_project_numbers = []
+  fallback_notification_email   = "alerts@example.com"
 }
 
 run "website_cost_and_recovery_contract" {
@@ -226,9 +227,10 @@ run "budget_alert_contract" {
       google_billing_budget.website.amount[0].specified_amount[0].currency_code == "EUR" &&
       google_billing_budget.website.amount[0].specified_amount[0].units == "10" &&
       [for rule in google_billing_budget.website.threshold_rules : rule.threshold_percent] == [0.5, 0.8, 0.9, 1.0, 1.0] &&
-      google_billing_budget.website.threshold_rules[4].spend_basis == "FORECASTED_SPEND"
+      google_billing_budget.website.threshold_rules[4].spend_basis == "FORECASTED_SPEND" &&
+      length(google_billing_budget.website.all_updates_rule[0].monitoring_notification_channels) == 2
     )
-    error_message = "The project needs a monthly gross-cost budget with deduplicated shared-project support and 50/80/90/100% actual plus 100% forecast alerts."
+    error_message = "The project needs a monthly gross-cost budget with deduplicated shared-project support, 50/80/90/100% actual plus 100% forecast alerts, and both notification channels."
   }
 }
 
@@ -276,6 +278,25 @@ run "alerting_contract" {
   override_resource {
     target = google_monitoring_uptime_check_config.mta_sts
     values = { uptime_check_id = "mta-sts-check" }
+  }
+  override_resource {
+    target = google_monitoring_notification_channel.email
+    values = {
+      name = "projects/www-fmind-dev/notificationChannels/primary"
+      id   = "projects/www-fmind-dev/notificationChannels/primary"
+    }
+  }
+  override_resource {
+    target = google_monitoring_notification_channel.email_fallback
+    values = {
+      name = "projects/www-fmind-dev/notificationChannels/fallback"
+      id   = "projects/www-fmind-dev/notificationChannels/fallback"
+    }
+  }
+
+  assert {
+    condition     = nonsensitive(google_monitoring_notification_channel.email_fallback.labels["email_address"]) == "alerts@example.com"
+    error_message = "The off-domain fallback notification channel must use fallback_notification_email."
   }
 
   assert {
@@ -358,6 +379,18 @@ run "alerting_contract" {
   }
 
   assert {
+    condition = (
+      strcontains(google_monitoring_alert_policy.request_flood.conditions[0].condition_threshold[0].filter, "run.googleapis.com/request_count") &&
+      google_monitoring_alert_policy.request_flood.conditions[0].condition_threshold[0].aggregations[0].per_series_aligner == "ALIGN_RATE" &&
+      google_monitoring_alert_policy.request_flood.conditions[0].condition_threshold[0].aggregations[0].cross_series_reducer == "REDUCE_SUM" &&
+      google_monitoring_alert_policy.request_flood.conditions[0].condition_threshold[0].threshold_value == 50 &&
+      google_monitoring_alert_policy.request_flood.conditions[0].condition_threshold[0].duration == "300s" &&
+      google_monitoring_alert_policy.request_flood.severity == "WARNING"
+    )
+    error_message = "Request flood must alert at WARNING when request rate exceeds 50 req/s for 300s."
+  }
+
+  assert {
     condition = alltrue([for policy in [
       google_monitoring_alert_policy.uptime_health,
       google_monitoring_alert_policy.tls_expiry,
@@ -365,8 +398,33 @@ run "alerting_contract" {
       google_monitoring_alert_policy.error_logs,
       google_monitoring_alert_policy.instance_saturation,
       google_monitoring_alert_policy.request_latency,
-      ] : policy.severity != null && length(policy.documentation) == 1 && length(policy.documentation[0].content) > 0
+      google_monitoring_alert_policy.request_flood,
+      ] : policy.severity != null && length(policy.documentation) == 1 && length(policy.documentation[0].content) > 0 && length(policy.notification_channels) == 2
     ])
-    error_message = "Every alert policy needs a severity and a runbook."
+    error_message = "Every alert policy needs a severity, a runbook, and both notification channels."
   }
+}
+
+run "reject_apex_fallback_notification_email" {
+  command = plan
+
+  variables {
+    fallback_notification_email = "alerts@fmind.dev"
+  }
+
+  expect_failures = [
+    var.fallback_notification_email,
+  ]
+}
+
+run "reject_subdomain_fallback_notification_email" {
+  command = plan
+
+  variables {
+    fallback_notification_email = "alerts@mail.fmind.dev"
+  }
+
+  expect_failures = [
+    var.fallback_notification_email,
+  ]
 }
