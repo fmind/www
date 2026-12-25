@@ -1,0 +1,38 @@
+# :schema https://www.schemastore.org/ruff.json
+# Docs: https://docs.astral.sh/ruff/configuration/
+
+line-length = 120
+output-format = "concise"
+target-version = "py314"
+
+[format]
+docstring-code-format = true
+
+[lint]
+extend-select = [
+  "ARG",
+  "B904",
+  "B905",
+  "C90",
+  "DTZ",
+  "E",
+  "ERA",
+  "N",
+  "PERF",
+  "PGH",
+  "PTH",
+  "RET",
+  "RSE",
+  "RUF",
+  "S",
+  "SIM",
+  "SLOT",
+  "UP042",
+  "W",
+]
+ignore = [
+  "E501", # allow long URLs, strings, and inline templates
+  "EXE001", # allow PEP 723 scripts invoked via `uv run` without chmod +x
+  "S101", # allow type-narrowing asserts in offline asset scripts
+  "S603", # rely on S602/S604-S607/PLW1510 rather than flagging every variable argv
+]
